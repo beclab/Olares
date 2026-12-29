@@ -12,46 +12,34 @@ import (
 
 const wizardPolicy = "wizard-entry"
 
-// Use only the enrolled node's connected private network, never an inferred
-// public address or a Pod network. Local NodePort preserves the source address.
-func wizardLAN(node string, nodes []core.Node, pin string) string {
-	var lan string
-	for _, n := range nodes {
-		if n.Name != node || n.UID == "" || n.DeletionTimestamp != nil {
+// The node pin identifies the installer, not the clients of its NodePort.
+func wizardSources(in Inputs) ([]net.NetworkPolicyPeer, error) {
+	if in.Nodes == nil || in.Wizard == nil || in.Nodes.Continue != "" || in.Nodes.RemainingItemCount != nil && *in.Nodes.RemainingItemCount != 0 {
+		return nil, fmt.Errorf("incomplete wizard inventory")
+	}
+	block, err := nodePortBlock(in.Nodes.Items)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range in.Nodes.Items {
+		if n.Name != in.Wizard.Node || n.UID == "" || n.DeletionTimestamp != nil {
 			continue
 		}
 		p, err := netip.ParsePrefix(n.Annotations["projectcalico.org/IPv4Address"])
-		if err != nil || string(n.UID)+"@"+p.String() != pin || !p.Addr().Is4() || !p.Addr().IsGlobalUnicast() {
-			return ""
+		if err != nil || string(n.UID)+"@"+p.String() != in.Wizard.Pin || !p.Addr().Is4() || !p.Addr().IsGlobalUnicast() ||
+			!slices.ContainsFunc(n.Status.Addresses, func(a core.NodeAddress) bool { return a.Type == core.NodeInternalIP && a.Address == p.Addr().String() }) {
+			break
 		}
-		if !slices.ContainsFunc(n.Status.Addresses, func(a core.NodeAddress) bool { return a.Type == core.NodeInternalIP && a.Address == p.Addr().String() }) {
-			return ""
-		}
-		// Never infer a LAN from a public address, a host route or a broad prefix.
-		lan = p.Masked().String()
-		if !p.Addr().IsPrivate() || p.Bits() < 16 || p.Bits() > 30 {
-			lan = netip.PrefixFrom(p.Addr(), 32).String()
-		}
-	}
-	if lan == "" {
-		return ""
-	}
-	p, _ := netip.ParsePrefix(lan)
-	for _, n := range nodes {
-		for _, raw := range append(slices.Clone(n.Spec.PodCIDRs), n.Spec.PodCIDR) {
-			if raw == "" {
-				continue
-			}
-			q, err := netip.ParsePrefix(raw)
-			if err != nil || q.Overlaps(p) {
-				return ""
+		for _, raw := range block.Except {
+			if netip.MustParsePrefix(raw).Contains(p.Addr()) {
+				return nil, fmt.Errorf("wizard node overlaps Pod network")
 			}
 		}
-		if ip, err := netip.ParseAddr(n.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"]); err == nil && p.Contains(ip) {
-			return ""
-		}
+		// Calico may source cross-node forwarding from a node's tunnel address.
+		tunnels, _ := nodePeers(in.Nodes)
+		return append([]net.NetworkPolicyPeer{{IPBlock: block}}, tunnels...), nil
 	}
-	return lan
+	return nil, fmt.Errorf("unverified wizard node")
 }
 
 // Bootstrap is issued only for the currently enrolling Wizard.
@@ -66,12 +54,12 @@ func nodeRules(in Inputs) ([]net.NetworkPolicy, error) {
 		if role(in.Target) != "user-space" || len(in.WebhookHosts)+len(in.ProbeHosts) > 0 {
 			return nil, fmt.Errorf("invalid wizard target")
 		}
-		cidr := wizardLAN(in.Wizard.Node, in.Nodes.Items, in.Wizard.Pin)
-		if cidr == "" {
-			return nil, fmt.Errorf("unverified wizard network")
+		sources, err := wizardSources(in)
+		if err != nil {
+			return nil, err
 		}
 		p := policy(ns, wizardPolicy, meshed(selector{"app": "wizard"}))
-		p.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: []net.NetworkPolicyPeer{{IPBlock: &net.IPBlock{CIDR: cidr}}}, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 80)}}}
+		p.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: sources, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 80)}}}
 		return []net.NetworkPolicy{p}, nil
 	}
 	trusted := map[string]bool{}
