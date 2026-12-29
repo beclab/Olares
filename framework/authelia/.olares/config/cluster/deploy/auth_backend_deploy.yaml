@@ -301,7 +301,7 @@ spec:
           privileged: true
       containers:      
       - name: authelia
-        image: beclab/auth:pre-1844d217
+        image: beclab/auth:1.12.9-ec39492b7
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
