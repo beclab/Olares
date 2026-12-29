@@ -427,17 +427,18 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			if err != nil {
 				return err
 			}
-			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
-			err = rollout.WaitForAccess(ready, direct, user.Name, user.UID)
-			if err == nil && wizardNeedUpgrade && user.Name == adminUser {
+			if wizardNeedUpgrade && user.Name == adminUser {
+				ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 				err = rollout.WaitWizard(ready, runtime.GetSystemInfo().GetLocalIp())
+				stop()
+				if err != nil {
+					return err
+				}
 			}
-			stop()
-			if err != nil {
-				return err
-			}
-			ready, stop = context.WithTimeout(context.Background(), 5*time.Minute)
-			err = retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, user.UID)
+			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
+			err = retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, user.UID, func() error {
+				return rollout.WaitForAccess(ready, direct, runtime.GetInstallerDir(), user.Name, user.UID)
+			})
 			stop()
 			if err != nil {
 				return fmt.Errorf("switch %s to direct receivers: %w", ns, err)

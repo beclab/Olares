@@ -20,18 +20,6 @@ func helmOwned(obj meta.Object, name, namespace string) bool {
 }
 
 func (w Worker) resolve(ctx context.Context, plan *Installation) error {
-	if w.tenants != nil {
-		dynamic, err := w.tenants(ctx)
-		if err != nil {
-			return err
-		}
-		for name, uid := range dynamic {
-			if prior := plan.Sources[name]; prior != "" && prior != uid {
-				return fmt.Errorf("tenant identity changed")
-			}
-			plan.Sources[name] = uid
-		}
-	}
 	// Both informers are confined to os-app-access. Resolve sets first so a
 	// missing target can never redirect a grant into another namespace.
 	sets := map[string]bool{}
@@ -62,6 +50,18 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 				continue
 			}
 			plan.Pins = append(plan.Pins, o)
+		}
+	}
+	if w.tenants != nil {
+		dynamic, err := w.tenants(ctx)
+		if err != nil {
+			return err
+		}
+		for name, uid := range dynamic {
+			if prior := plan.Sources[name]; prior != "" && prior != uid {
+				return fmt.Errorf("tenant identity changed")
+			}
+			plan.Sources[name] = uid
 		}
 	}
 	return nil
