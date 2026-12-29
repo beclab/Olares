@@ -188,7 +188,8 @@ metadata:
     access.olares.io/installation: {{ .Values.traffic.installationUID | quote }}
 data:
   proxyImage: {{ required "missing L4 image" .Values.traffic.l4Image | quote }}
-  receiverImage: {{ required "missing caller readiness image" .Values.traffic.receiverImage | quote }}
+  # Existing desktop charts use this key to run /wait-access.
+  receiverImage: {{ required "missing caller readiness image" .Values.traffic.waitAccessImage | quote }}
   # Older launchers read this field while the framework is being upgraded.
   bflAppList: "true"
 ---

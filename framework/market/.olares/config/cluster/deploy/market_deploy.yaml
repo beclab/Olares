@@ -188,7 +188,7 @@ spec:
           name: check-auth
       {{- if (default dict .Values.traffic).entryMTLS }}
         - name: check-market-access
-          image: {{ required "missing wait-access image" .Values.traffic.receiverImage | quote }}
+          image: {{ required "missing wait-access image" .Values.traffic.waitAccessImage | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/wait-access", "market"]
           env:
