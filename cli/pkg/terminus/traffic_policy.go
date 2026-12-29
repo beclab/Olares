@@ -13,7 +13,6 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/cache"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
-	"github.com/beclab/Olares/cli/pkg/internal/meshimage"
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"helm.sh/helm/v3/pkg/chart/loader"
@@ -37,6 +36,21 @@ func (m *InstallTrafficPolicyModule) Init() {
 	m.Tasks = []task.Interface{&task.LocalTask{Name: m.Name, Action: new(InstallTrafficPolicy)}}
 }
 
+func controllerImage(annotations map[string]string, version string) string {
+	if image, ok := annotations["access.olares.io/controller-image"]; ok {
+		return image
+	}
+	// Earlier wizards stored only a tag or digest in appVersion.
+	switch {
+	case version == "" || version == "unpublished":
+		return ""
+	case strings.HasPrefix(version, "sha256:"):
+		return "beclab/app-service@" + version
+	default:
+		return "beclab/app-service:" + version
+	}
+}
+
 func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	dir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
 	cfg, err := ctrl.GetConfig()
@@ -54,7 +68,7 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return fmt.Errorf("load traffic policy chart: %w", err)
 	}
-	image := meshimage.Controller(chart.Metadata.AppVersion)
+	image := controllerImage(chart.Metadata.Annotations, chart.Metadata.AppVersion)
 	if err = policy.WaitPrerequisites(ctx, k); err != nil {
 		return err
 	}

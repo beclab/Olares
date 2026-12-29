@@ -1,8 +1,7 @@
 {{- define "traffic.identity" -}}
 {{- $image := required "missing controller image" .Values.image }}
-{{- $validImage := regexMatch "^beclab/app-service(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$" $image }}
-{{- if or (ne .Release.Name "traffic-policy-controller") (ne .Release.Namespace "os-app-access")
-          (not $validImage) (eq $image "beclab/app-service:latest" "beclab/app-service:unpublished") }}
+{{- $packaged := index .Chart.Annotations "access.olares.io/controller-image" }}
+{{- if or (ne .Release.Name "traffic-policy-controller") (ne .Release.Namespace "os-app-access") (ne $image $packaged) }}
 {{- fail "invalid executor release or image reference" }}
 {{- end }}
 {{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}

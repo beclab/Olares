@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"bytetrade.io/web3os/bfl/pkg/apis/iam/v1alpha1/operator"
@@ -257,7 +257,7 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 		return fmt.Errorf("invalid L4 port")
 	}
 	image, entry := os.LookupEnv("TRAFFIC_ENTRY_L4_IMAGE")
-	if entry && (namespace != "os-network" || !validEntryImage(image)) {
+	if entry && (namespace != "os-network" || strings.TrimSpace(image) == "") {
 		return fmt.Errorf("invalid Entry deployment")
 	}
 	deployments := s.client.Kubernetes().AppsV1().Deployments(namespace)
@@ -309,26 +309,19 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 	return s.waitDeploymentReadyOnce(ctx, namespace, settingsv1alpha1.L4ProxyDeploymentName, settingsv1alpha1.L4ProxyDeploymentReplicas)
 }
 
-var entryTag = regexp.MustCompile("^beclab/l4-bfl-proxy:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$")
-var entryDigest = regexp.MustCompile("^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$")
-
-func validEntryImage(image string) bool {
-	return entryDigest.MatchString(image) || (entryTag.MatchString(image) && image != "beclab/l4-bfl-proxy:latest" && image != "beclab/l4-bfl-proxy:unpublished")
-}
-
 // A legacy Deployment must still be the BFL-owned host-network proxy. Keep
 // its resourceVersion so a concurrent upgrade cannot silently lose changes.
 func upgradeEntry(d *appsv1.Deployment, image string) (bool, error) {
 	name := settingsv1alpha1.L4ProxyDeploymentName
 	p := &d.Spec.Template.Spec
 	if d.Namespace != "os-network" || d.Name != name || d.UID == "" || d.ResourceVersion == "" || d.DeletionTimestamp != nil || d.Labels["app"] != name || d.Labels["tier"] != "bfl" ||
-		!validEntryImage(image) || !p.HostNetwork || len(p.Containers) != 1 || p.Containers[0].Name != "proxy" || len(p.Containers[0].Command) == 0 || p.Containers[0].Command[0] != "/l4-bfl-proxy" ||
+		strings.TrimSpace(image) == "" || !p.HostNetwork || len(p.Containers) != 1 || p.Containers[0].Name != "proxy" || len(p.Containers[0].Command) == 0 || p.Containers[0].Command[0] != "/l4-bfl-proxy" ||
 		(p.ServiceAccountName != "os-network-internal" && p.ServiceAccountName != name) {
 		return false, fmt.Errorf("unexpected L4 deployment")
 	}
 	c := &p.Containers[0]
 	// The CLI owns image upgrades. Only migrate the selected release in place.
-	if c.Image != image && (c.Image != os.Getenv("TRAFFIC_ENTRY_L4_TAG") || !entryTag.MatchString(c.Image) || c.Image == "beclab/l4-bfl-proxy:latest") {
+	if c.Image == "" || (c.Image != image && c.Image != os.Getenv("TRAFFIC_ENTRY_L4_TAG")) {
 		return false, fmt.Errorf("waiting for the release L4 image")
 	}
 	found := false

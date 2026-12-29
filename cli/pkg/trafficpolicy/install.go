@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/beclab/Olares/cli/pkg/internal/meshimage"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -81,8 +80,8 @@ func WaitPrerequisites(ctx context.Context, k kubernetes.Interface) error {
 }
 
 func Prepare(ctx context.Context, k kubernetes.Interface, image string) (*Rollout, error) {
-	if !meshimage.Valid("beclab/app-service", image) {
-		return nil, fmt.Errorf("unverified network image")
+	if image == "" {
+		return nil, fmt.Errorf("missing controller image")
 	}
 	r := &Rollout{image: image}
 	ns, sa, err := bootstrap(ctx, k)

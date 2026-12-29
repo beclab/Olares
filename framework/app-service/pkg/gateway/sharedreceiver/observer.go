@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/distribution/reference"
@@ -28,20 +27,11 @@ const (
 	credentialVolume = containerName + "-token"
 )
 
-func validObserverImage(image string) bool {
-	const repo = "beclab/app-service"
-	if !strings.HasPrefix(image, repo+":") && !strings.HasPrefix(image, repo+"@sha256:") {
-		return false
-	}
-	ref, err := reference.ParseDockerRef(image)
-	return err == nil && ref.Name() == "docker.io/"+repo && ref.String() == "docker.io/"+image && image != repo+":latest" && image != repo+":unpublished"
-}
-
 // Keep the admin socket and audience-restricted credential out of application
 // containers. The caller compares the complete receiver spec on reinjection.
 func injectObserver(t *core.PodTemplateSpec, envoy *core.Container, ca string) error {
 	image := os.Getenv(observerImageEnv)
-	if !validObserverImage(image) || !x509.NewCertPool().AppendCertsFromPEM([]byte(ca)) {
+	if _, err := reference.ParseDockerRef(image); err != nil || !x509.NewCertPool().AppendCertsFromPEM([]byte(ca)) {
 		return errProbe
 	}
 	socket := core.Volume{Name: socketVolume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}}

@@ -14,7 +14,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/beclab/Olares/cli/pkg/internal/meshimage"
+	"github.com/beclab/Olares/cli/pkg/release/manifest"
+	dockerref "github.com/containerd/containerd/reference/docker"
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -28,35 +29,79 @@ type bundle struct {
 	capabilities map[string]map[string]object
 }
 
-// chartImage reads a literal image from the component's existing release input.
-// The app-service deployment contains Helm templates, so it is not plain YAML.
-func chartImage(root, file, key, repo string) (string, error) {
+// The deployment contains Helm directives. Select the app-service container,
+// not a registry prefix or an unrelated image in another workload.
+func controllerImage(root string) (string, string, error) {
+	const file = "framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml"
+	data, err := os.ReadFile(filepath.Join(root, file))
+	if err != nil {
+		return "", "", err
+	}
+	var image string
+	indent := -1
+	for line := range strings.Lines(string(data)) {
+		field := strings.TrimSpace(line)
+		depth := len(line) - len(strings.TrimLeft(line, " "))
+		if field == "- name: app-service" {
+			indent = depth
+			continue
+		}
+		if depth <= indent && field != "" && !strings.HasPrefix(field, "#") {
+			indent = -1
+		}
+		if indent < 0 || depth != indent+2 || !strings.HasPrefix(field, "image:") {
+			continue
+		}
+		if image != "" {
+			return "", "", fmt.Errorf("ambiguous app-service image in %s", file)
+		}
+		image = strings.Trim(strings.TrimSpace(strings.TrimPrefix(field, "image:")), "'\"")
+	}
+	if strings.EqualFold(image, "nonexisting") {
+		return "", "", fmt.Errorf("placeholder app-service image in %s", file)
+	}
+	// Preserve the literal archive key. appVersion is only display metadata.
+	ref, err := dockerref.ParseDockerRef(image)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid app-service image in %s: %w", file, err)
+	}
+	if d, ok := ref.(dockerref.Digested); ok {
+		return image, d.Digest().String(), nil
+	}
+	if t, ok := ref.(dockerref.Tagged); ok {
+		return image, t.Tag(), nil
+	}
+	return "", "", fmt.Errorf("missing app-service version in %s", file)
+}
+
+func proxyImage(root string) (string, error) {
+	const file = "framework/l4-bfl-proxy/.olares/Olares.yaml"
 	data, err := os.ReadFile(filepath.Join(root, file))
 	if err != nil {
 		return "", err
 	}
-	for line := range strings.Lines(string(data)) {
-		field, value, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "- "), ":")
-		if !ok || field != key {
-			continue
-		}
-		image := strings.Trim(strings.TrimSpace(value), "'\"")
-		if meshimage.Valid(repo, image) {
-			return image, nil
-		}
+	var m manifest.OlaresManifest
+	if err := yaml.Unmarshal(data, &m); err != nil {
+		return "", fmt.Errorf("%s: %w", file, err)
 	}
-	return "", fmt.Errorf("missing valid %s image in %s", repo, file)
+	if len(m.Output.Containers) != 1 {
+		return "", fmt.Errorf("expected one proxy image in %s", file)
+	}
+	image := strings.TrimSpace(m.Output.Containers[0].Name)
+	if _, err := dockerref.ParseDockerRef(image); err != nil {
+		return "", fmt.Errorf("invalid proxy image in %s: %w", file, err)
+	}
+	return image, nil
 }
 
 // Package builds the controller chart before replacing any previous output.
 // Keep untrusted declaration text outside templates, including strings with braces.
 func Package(root, dist string) error {
-	const controller = "beclab/app-service"
-	image, err := chartImage(root, "framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml", "image", controller)
+	image, version, err := controllerImage(root)
 	if err != nil {
 		return err
 	}
-	l4, err := chartImage(root, "framework/l4-bfl-proxy/.olares/Olares.yaml", "name", "beclab/l4-bfl-proxy")
+	l4, err := proxyImage(root)
 	if err != nil {
 		return err
 	}
@@ -96,9 +141,9 @@ func Package(root, dist string) error {
 	if bytes.Count(data, []byte(unpublished)) != 1 {
 		return fmt.Errorf("unexpected controller chart version")
 	}
-	version := strings.TrimLeft(strings.TrimPrefix(image, controller), ":@")
 	data = bytes.Replace(data, []byte(unpublished), []byte(fmt.Sprintf("appVersion: %q", version)), 1)
 	data = fmt.Appendf(data, "\nannotations:\n  access.olares.io/bundle: \"%x\"\n", sha256.Sum256(raw))
+	data = fmt.Appendf(data, "  access.olares.io/controller-image: %q\n", image)
 	data = fmt.Appendf(data, "  access.olares.io/l4-image: %q\n", l4)
 	if err = os.WriteFile(file, data, 0644); err != nil {
 		return err

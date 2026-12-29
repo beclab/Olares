@@ -569,11 +569,7 @@ spec:
           value: "true"
         {{- end }}
         {{- $entryData := default dict $entry.data }}
-        {{- $proxyImage := default "" $entryData.proxyImage }}
-        {{- if or (not (regexMatch "^beclab/l4-bfl-proxy(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$" $proxyImage))
-                  (eq $proxyImage "beclab/l4-bfl-proxy:latest" "beclab/l4-bfl-proxy:unpublished") }}
-        {{- fail "L4 Entry requires the release image reference" }}
-        {{- end }}
+        {{- $proxyImage := required "L4 Entry requires the release image reference" $entryData.proxyImage }}
         - name: TRAFFIC_BFL_LIST
           value: "true"
         - name: OLARES_MESH_NAMESPACE
