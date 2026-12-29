@@ -42,6 +42,12 @@ spec:
             {{- if .Values.accessMode }}
             - name: TRAFFIC_SHARED_OBSERVER_IMAGE
               value: {{ $id.image | quote }}
+            - name: TRAFFIC_NAMESPACES
+              value: {{ default dict .Values.namespaceUIDs | mustToJson | quote }}
+            {{- with .Values.wizard }}
+            - name: TRAFFIC_WIZARD
+              value: {{ . | mustToJson | quote }}
+            {{- end }}
             - name: TRAFFIC_ACCESS_MODE
               value: {{ .Values.accessMode | quote }}
             {{- end }}

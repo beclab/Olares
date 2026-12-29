@@ -120,9 +120,22 @@ func (c *Controller) affected(ctx context.Context, obj client.Object) []reconcil
 	for i := range plans.Items {
 		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&plans.Items[i])})
 	}
-	if ns, ok := obj.(*core.Namespace); ok && (ns.Annotations[RuntimeTenant] != "" || ns.Annotations[Installation] != "" && ns.Labels["bytetrade.io/ns-owner"] != "") {
-		for _, name := range []string{"os-protected", "os-mesh", "os-gateway", "os-framework", "os-platform", "os-network"} {
-			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: Control, Name: prefix + name}})
+	enqueue := func(name string) {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: Control, Name: prefix + name}})
+	}
+	switch o := obj.(type) {
+	case *core.Node:
+		for name := range c.release.namespaces {
+			enqueue(name)
+		}
+	case *core.Namespace:
+		if c.release.namespaces[key] != "" || key == "os-gpu" {
+			enqueue(key)
+		}
+		if o.Annotations[RuntimeTenant] != "" || o.Annotations[Installation] != "" && o.Labels["bytetrade.io/ns-owner"] != "" {
+			for _, name := range platforms {
+				enqueue(name)
+			}
 		}
 	}
 	return requests
@@ -155,6 +168,11 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		return err
 	}
 	c := &Controller{nodes: mgr.GetCache(), Client: mgr.GetClient(), Live: mgr.GetAPIReader(), Installation: installation, Account: account}
+	if mode != "" {
+		if err := c.configureRelease(os.Getenv("TRAFFIC_NAMESPACES"), os.Getenv("TRAFFIC_WIZARD")); err != nil {
+			return err
+		}
+	}
 	if err = mgr.GetFieldIndexer().IndexField(ctx, &core.ConfigMap{}, sourceIndex, sources); err != nil {
 		return err
 	}

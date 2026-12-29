@@ -42,7 +42,16 @@ type Rollout struct {
 }
 
 func (r *Rollout) Values() map[string]any {
-	return map[string]any{"image": r.image, "accessMode": defaultAccessMode}
+	values := map[string]any{"image": r.image, "accessMode": defaultAccessMode, "entryNamespaces": r.EntryNamespaces()}
+	identities := map[string]any{}
+	for name, id := range r.sources {
+		identities[name] = string(id)
+	}
+	values["namespaceUIDs"] = identities
+	if r.wizard != nil {
+		values["wizard"] = map[string]any{"namespace": r.userSpace, "node": r.wizard.Node, "pin": r.wizard.Pin}
+	}
+	return values
 }
 
 func CheckPrerequisites(ctx context.Context, k kubernetes.Interface) error {
