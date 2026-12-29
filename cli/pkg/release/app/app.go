@@ -24,13 +24,7 @@ func NewManager(olaresRepoRoot, distPath string) *Manager {
 
 func (m *Manager) Package() error {
 	modules := []string{"apps", "framework", "daemon", "infrastructure", "platform", "vendor"}
-	buildTemplate := filepath.Join(m.olaresRepoRoot, "build/base-package")
-
-	if src, err := os.Stat(buildTemplate); err != nil {
-		return err
-	} else if dst, e := os.Stat(m.distPath); e == nil && os.SameFile(src, dst) {
-		return fmt.Errorf("package output cannot replace the build template")
-	}
+	buildTemplate := "build/base-package"
 
 	// Copy template files
 	if err := util.CopyDirectory(buildTemplate, m.distPath); err != nil {
@@ -51,13 +45,6 @@ func (m *Manager) Package() error {
 	// Package modules
 	for _, mod := range modules {
 		if err := m.packageModule(mod); err != nil {
-			return err
-		}
-	}
-
-	for name, module := range map[string]string{"linkerd": "app-gateway", "traffic-policy-controller": "app-service"} {
-		src := filepath.Join(m.olaresRepoRoot, "framework", module, ".olares/config", name)
-		if err := util.CopyDirectory(src, filepath.Join(m.distPath, "wizard/config", name)); err != nil {
 			return err
 		}
 	}
@@ -105,11 +92,8 @@ func (m *Manager) packageModule(mod string) error {
 
 		// Package user app charts
 		chartPath := filepath.Join(path, "config/user/helm-charts")
-		// The retired tenant proxy still has Helm metadata, but no chart.
-		if path != filepath.Join(m.olaresRepoRoot, "framework/system-server/.olares") {
-			if err := util.CopyDirectoryIfExists(chartPath, filepath.Join(m.distPath, "wizard/config/apps")); err != nil {
-				return err
-			}
+		if err := util.CopyDirectoryIfExists(chartPath, filepath.Join(m.distPath, "wizard/config/apps")); err != nil {
+			return err
 		}
 
 		// Package cluster CRDs
