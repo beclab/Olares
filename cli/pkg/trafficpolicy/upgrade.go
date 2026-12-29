@@ -173,7 +173,14 @@ func WaitForTenantUpgrade(ctx context.Context, c client.Reader, user string, uid
 		if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + ns}, &receipt); err != nil {
 			return false, err
 		}
-		for _, name := range []string{"sys-auth", "sys-desktop", "sys-settings", "sys-market", "sys-files", "sys-headscale", "sys-vault"} {
+		required := receipt.Data["required-entries"]
+		if required == "" {
+			return false, nil
+		}
+		for _, name := range strings.Split(required, ",") {
+			if len(validation.IsDNS1123Label(name)) != 0 {
+				return false, fmt.Errorf("invalid entry requirement")
+			}
 			var reg unstructured.Unstructured
 			reg.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.olares.io", Version: "v1alpha1", Kind: "SharedRouteRegistry"})
 			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &reg); err != nil {

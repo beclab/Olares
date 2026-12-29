@@ -30,22 +30,23 @@ const (
 type systemTarget struct {
 	host, service string
 	port          int32
+	required      bool
 }
 
 var systems = map[string]systemTarget{
-	"sys-auth":           {"auth.", "authelia-svc", 80},
-	"sys-desktop":        {"desktop.", "edge-desktop", 80},
-	"sys-wizard":         {"wizard.", "wizard", 80},
-	"sys-profile":        {"", "profile-service", 3000},
-	"sys-dashboard":      {"dashboard.", "dashboard-service", 80},
-	"sys-control-hub":    {"control-hub.", "control-hub-service", 80},
-	"sys-profile-editor": {"profile.", "profile-service", 80},
-	"sys-headscale":      {"headscale.", "headscale-svc", 80},
-	"sys-settings":       {"settings.", "settings-service", 80},
-	"sys-files":          {"files.", "files-fe-service", 80},
-	"sys-vault":          {"vault.", "vault-service", 80},
-	"sys-market":         {"market.", "appstore-fe-service", 80},
-	"sys-share":          {"share.", "share-fe-service", 80},
+	"sys-auth":           {"auth.", "authelia-svc", 80, true},
+	"sys-desktop":        {"desktop.", "edge-desktop", 80, true},
+	"sys-wizard":         {"wizard.", "wizard", 80, false},
+	"sys-profile":        {"", "profile-service", 3000, false},
+	"sys-dashboard":      {"dashboard.", "dashboard-service", 80, false},
+	"sys-control-hub":    {"control-hub.", "control-hub-service", 80, false},
+	"sys-profile-editor": {"profile.", "profile-service", 80, false},
+	"sys-headscale":      {"headscale.", "headscale-svc", 80, true},
+	"sys-settings":       {"settings.", "settings-service", 80, true},
+	"sys-files":          {"files.", "files-fe-service", 80, true},
+	"sys-vault":          {"vault.", "vault-service", 80, true},
+	"sys-market":         {"market.", "appstore-fe-service", 80, true},
+	"sys-share":          {"share.", "share-fe-service", 80, false},
 }
 
 // EntryBinding is an attestation of the enrolled route, receiver
