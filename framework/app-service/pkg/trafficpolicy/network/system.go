@@ -150,6 +150,12 @@ func directPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 		p.Spec = base.DeepCopy().Spec
 		p.Spec.PolicyTypes = []net.PolicyType{net.PolicyTypeIngress}
 		unmeshed(&p)
+		// Never let the general NodePort rule expose a Wizard missing its proxy.
+		if role(in.Target) == "user-space" {
+			p.Spec.PodSelector.MatchExpressions = append(p.Spec.PodSelector.MatchExpressions, meta.LabelSelectorRequirement{
+				Key: "app", Operator: meta.LabelSelectorOpNotIn, Values: []string{"wizard"},
+			})
+		}
 		out = append(out, p)
 	}
 	switch role(in.Target) {
@@ -178,8 +184,7 @@ func directPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 		add("user-space-np", base)
 		same := policy(ns, "same-namespace", nil)
 		same.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: []net.NetworkPolicyPeer{local}}}
-		unmeshed(&same)
-		out = append(out, same)
+		add("same-namespace", &same)
 	}
 	return out, nil
 }
