@@ -16,6 +16,9 @@ import (
 )
 
 const Installation = Group + "/network-installation"
+const RequestRevisionKey = Group + "/request-revision"
+const RequestDigestKey = Group + "/request-digest"
+const ReceiverNamespaceKey = Group + "/receiver-namespace"
 
 func (r Registry) VerifyExecutor(ctx context.Context, installation, executor types.UID) error {
 	ns, err := r.Client.CoreV1().Namespaces().Get(ctx, Namespace, meta.GetOptions{})
@@ -93,6 +96,13 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 		return zero, fmt.Errorf("invalid owner")
 	}
 	key := apps.AppResourceName(src["application"], ns.Name)
+	if strings.HasPrefix(req.GetName(), "install-") {
+		registered, err := r.Dynamic.Resource(Applications).Get(ctx, key, meta.GetOptions{})
+		revision := req.GetAnnotations()[RequestRevisionKey]
+		if err != nil || revision == "" || registered.GetAnnotations()[RequestRevisionKey] != revision || string(registered.GetUID()) != req.GetAnnotations()[Group+"/source-uid"] || req.GetLabels()[ReceiverNamespaceKey] != target.Namespace {
+			return zero, fmt.Errorf("withdrawn provider registration")
+		}
+	}
 	manager, err := r.Dynamic.Resource(apps.GroupVersion.WithResource("applicationmanagers")).Get(ctx, key, meta.GetOptions{})
 	if err != nil {
 		return zero, err
@@ -110,6 +120,6 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 	if caller.Instance.Owner != owner {
 		return zero, fmt.Errorf("caller owner mismatch")
 	}
-	a := Application{Request: req, Set: set, Target: target, Source: caller.Instance, OwnerUID: user.GetUID(), ManagerUID: manager.GetUID()}
+	a := Application{Request: req, Set: set, Target: target, Source: caller.Instance, Selector: caller.Selector, OwnerUID: user.GetUID(), ManagerUID: manager.GetUID()}
 	return a, a.validate()
 }
