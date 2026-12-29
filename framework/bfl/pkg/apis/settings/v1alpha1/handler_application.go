@@ -48,7 +48,7 @@ func (h *Handler) setupAppPolicy(req *restful.Request, resp *restful.Response) {
 		app_service.ApplicationSettingsPolicyKey: policy,
 	}
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	ret, err := appServiceClient.SetupAppPolicy(appname, token, settings)
 	if err != nil {
@@ -65,7 +65,7 @@ func (h *Handler) getAppPolicy(req *restful.Request, resp *restful.Response) {
 	// fetch token from request
 	token := req.Request.Header.Get(constants.UserAuthorizationTokenKey)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	settings, err := appServiceClient.GetAppPolicy(appname, token)
 	if err != nil {
@@ -176,7 +176,7 @@ func (h *Handler) setupAppCustomDomain(req *restful.Request, resp *restful.Respo
 	}
 
 	var settings app_service.ApplicationsSettings
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	var zone string
 	_, zone, err = h.getUserInfo()
@@ -369,7 +369,7 @@ func (h *Handler) finishAppCustomDomainCnameTarget(req *restful.Request, resp *r
 	var err error
 
 	var settings app_service.ApplicationsSettings
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 	ret, _ := appServiceClient.GetAppCustomDomain(appName, token)
 	if ret == nil {
 		response.HandleError(resp, errors.New("app custom domain not found"))
@@ -428,7 +428,7 @@ func (h *Handler) getAppCustomDomain(req *restful.Request, resp *restful.Respons
 	// fetch token from request
 	token := req.Request.Header.Get(constants.UserAuthorizationTokenKey)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 	entrances, err := appServiceClient.GetAppEntrances(appname, token)
 	if err != nil {
 		response.HandleError(resp, err)
@@ -488,7 +488,7 @@ func (h *Handler) getAppEntrances(req *restful.Request, resp *restful.Response) 
 	// fetch token from request
 	token := req.Request.Header.Get(constants.UserAuthorizationTokenKey)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	entrances, err := appServiceClient.GetAppEntrances(appName, token)
 	if err != nil {
@@ -523,7 +523,7 @@ func (h *Handler) setupAppAuthorizationLevel(req *restful.Request, resp *restful
 		app_service.ApplicationAuthorizationLevelKey: authLevel,
 	}
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	ret, err := appServiceClient.SetupAppAuthorizationLevel(appName, entranceName, token, settings)
 	if err != nil {
@@ -552,7 +552,7 @@ func (h *Handler) setupAppEntrancePolicy(req *restful.Request, resp *restful.Res
 		app_service.ApplicationSettingsPolicyKey: policy,
 	}
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	ret, err := appServiceClient.SetupAppEntrancePolicy(appName, entranceName, token, settings)
 	if err != nil {
@@ -722,7 +722,7 @@ func (h *Handler) applicationPermissionList(req *restful.Request, resp *restful.
 	// fetch token from request
 	token := req.Request.Header.Get(constants.UserAuthorizationTokenKey)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	aps, err := appServiceClient.GetApplicationPermissionList(token)
 	if err != nil {
@@ -737,7 +737,7 @@ func (h *Handler) getApplicationProviderList(req *restful.Request, resp *restful
 	token := req.Request.Header.Get(constants.UserAuthorizationTokenKey)
 	appName := req.PathParameter(ParamAppName)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	aps, err := appServiceClient.GetApplicationProviderList(appName, token)
 	if err != nil {
@@ -752,7 +752,7 @@ func (h *Handler) getApplicationSubjectList(req *restful.Request, resp *restful.
 	token := req.Request.Header.Get(constants.UserAuthorizationTokenKey)
 	appName := req.PathParameter(ParamAppName)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	aps, err := appServiceClient.GetApplicationSubjectList(appName, token)
 	if err != nil {
@@ -768,7 +768,7 @@ func (h *Handler) applicationPermission(req *restful.Request, resp *restful.Resp
 	// fetch token from request
 	token := req.Request.Header.Get(constants.UserAuthorizationTokenKey)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	ap, err := appServiceClient.GetApplicationPermission(token, appName)
 	if err != nil {
@@ -786,7 +786,7 @@ func (h *Handler) getProviderRegistry(req *restful.Request, resp *restful.Respon
 	group := req.PathParameter(ParamGroup)
 	version := req.PathParameter(ParamVersion)
 
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	pr, err := appServiceClient.GetProviderRegistry(token, dataType, group, version)
 	if err != nil {
