@@ -30,6 +30,7 @@ type directoryUserClient interface {
 // Handler include several fields that used for managing interactions with associated services.
 type Handler struct {
 	apiReader          client.Reader
+	desktopOnly        bool
 	identityReader     client.Reader
 	admissionSample    func(context.Context) context.Context
 	kubeHost           string
