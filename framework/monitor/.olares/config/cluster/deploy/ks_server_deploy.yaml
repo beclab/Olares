@@ -1,6 +1,14 @@
 
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: monitoring-server
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,9 +25,14 @@ spec:
       app: monitoring-server
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: all-authenticated
       labels:
         app: monitoring-server
     spec:
+      serviceAccountName: monitoring-server
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
