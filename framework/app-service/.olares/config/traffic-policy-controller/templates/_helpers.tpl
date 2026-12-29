@@ -33,11 +33,14 @@
 
 {{- define "traffic.declarations" -}}
 {{- $objects := dict -}}
-{{- range $path, $_ := .Files.Glob "access/*.yaml" -}}
+{{- range $path, $_ := .Files.Glob "access/*/*.yaml" -}}
   {{- range $doc := splitList "\n---" ($.Files.Get $path) -}}
     {{- $o := fromYaml $doc -}}
     {{- if or (ne $o.apiVersion "access.olares.io/v1alpha1") (ne $o.metadata.namespace "os-app-access") (not (has $o.kind (list "AppCapabilitySet" "AppAccessPolicy"))) -}}
       {{- fail (printf "invalid access declaration in %s" $path) -}}
+    {{- end -}}
+    {{- if or (ne (len $o) 4) (ne (len $o.metadata) 2) (empty $o.metadata.name) (empty $o.spec) -}}
+      {{- fail (printf "expected only name, namespace and spec for %s in %s" $o.kind $path) -}}
     {{- end -}}
     {{- $key := printf "%s/%s" $o.kind $o.metadata.name -}}
     {{- if hasKey $objects $key }}{{ fail (printf "duplicate %s" $key) }}{{ end -}}

@@ -37,6 +37,13 @@ CRD_DIST=${SETTINGS_DIST}/crds
 mkdir -p ${APP_DIST}
 mkdir -p ${CRD_DIST}
 
+# An incremental build must not keep grants from a removed module.
+ACCESS_DIST="${DIST}/wizard/config/traffic-policy-controller/access"
+for dir in "$DIST/wizard" "$DIST/wizard/config" "${ACCESS_DIST%/*}"; do
+    [[ ! -L "$dir" ]] || { echo "Invalid chart output: $dir" >&2; exit 1; }
+done
+rm -rf -- "$ACCESS_DIST"
+
 for mod in "${PACKAGE_MODULE[@]}";do
     echo "packaging ${mod} ..."
     SYSTEM_DIST=${DIST}/wizard/config/os-framework/templates
@@ -55,6 +62,18 @@ for mod in "${PACKAGE_MODULE[@]}";do
                 # Do not ship a retired chart's leftover Helm metadata.
                 [ "$chart_path/$chart" != "framework/system-server/.olares/config/user/helm-charts/systemserver" ] || continue
                 run_cmd "cp -rf ${chart_path}/${chart} ${APP_DIST}"
+            done
+        fi
+
+        # Keep framework declarations as module-scoped data in the TPC chart.
+        if [[ ! -L "$app/config" && ! -L "$app/config/cluster" && ! -L "$app/config/cluster/access" &&
+              "$app" =~ ^framework/([^/]+)/\.olares$ ]]; then
+            dst="$ACCESS_DIST/${BASH_REMATCH[1]}"
+            for file in "$app"/config/cluster/access/*.yaml; do
+                [[ -e "$file" || -L "$file" ]] || continue
+                [[ -f "$file" && ! -L "$file" ]] || { echo "Invalid access file: $file" >&2; exit 1; }
+                mkdir -p "$dst"
+                cp "$file" "$dst/"
             done
         fi
 
