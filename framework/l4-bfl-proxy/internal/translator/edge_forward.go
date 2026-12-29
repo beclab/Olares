@@ -30,14 +30,10 @@ func (t *Translator) buildEdgeForwardVirtualHosts(user *message.UserInfo, zone s
 	// Login and activation must reach their own handlers without an ExtAuth
 	// check. Shared routes keep the AGW caller-JWT contract.
 	withoutExtAuth := map[string]bool{}
-	for _, domain := range append([]string{zone}, user.ServerNameDomains...) {
-		if domain != "" {
-			withoutExtAuth["auth."+domain] = true
-			withoutExtAuth["wizard."+domain] = true
-		}
-	}
-	if local := toLocalDomain("auth." + zone); zone != "" {
-		withoutExtAuth[local] = true
+	if zone != "" {
+		withoutExtAuth["auth."+zone] = true
+		withoutExtAuth["wizard."+zone] = true
+		withoutExtAuth[toLocalDomain("auth."+zone)] = true
 		withoutExtAuth[toLocalDomain("wizard."+zone)] = true
 	}
 	// Application-defined aliases must never create an authentication exception.
@@ -82,7 +78,7 @@ func (t *Translator) buildEdgeForwardVirtualHosts(user *message.UserInfo, zone s
 		}
 	}
 	selected := make(map[string]bool, len(domains))
-	for _, domain := range domains {
+	for domain := range domains {
 		selected[domain] = true
 		if suffix, wildcard := strings.CutPrefix(domain, "*."); wildcard {
 			for host := range withoutExtAuth {
@@ -107,6 +103,9 @@ func (t *Translator) buildEdgeForwardVirtualHosts(user *message.UserInfo, zone s
 	} {
 		var hosts []string
 		for host := range selected {
+			if domains[host] != (edgeResponse{}) && !withoutExtAuth[host] {
+				continue
+			}
 			if group.check == !withoutExtAuth[host] && group.public == (user.DenyAll && allowed[host]) {
 				hosts = append(hosts, host)
 			}
@@ -116,6 +115,23 @@ func (t *Translator) buildEdgeForwardVirtualHosts(user *message.UserInfo, zone s
 			out = append(out, makeVHost(group.suffix, hosts, group.check))
 		}
 	}
+	// Never apply one entrance's cookies, response headers or Lua to a
+	// wildcard or to a different origin sharing a certificate.
+	var exact []string
+	for host, response := range domains {
+		if response != (edgeResponse{}) && !withoutExtAuth[host] {
+			exact = append(exact, host)
+		}
+	}
+	slices.Sort(exact)
+	for _, host := range exact {
+		response := domains[host]
+		vh := makeVHost("_host_"+host, []string{host}, true)
+		vh.EnableOIDC, vh.EnableWindowPushState = response.oidc, response.pushState
+		vh.IsFileserver, vh.IsCustomDomain = response.files, response.custom
+		out = append(out, vh)
+	}
+
 	// Exact retired hosts take precedence over *.zone. Never replace a live
 	// Wizard or an explicit domain claim. All other paths retain ExtAuth.
 	var handoffs []string
@@ -148,52 +164,76 @@ func (t *Translator) buildEdgeForwardVirtualHosts(user *message.UserInfo, zone s
 	return out
 }
 
-func edgeForwardDomains(user *message.UserInfo, zone string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(d string) {
-		d = strings.TrimSpace(strings.ToLower(d))
-		if d == "" {
-			return
-		}
-		if _, ok := seen[d]; ok {
-			return
-		}
-		seen[d] = struct{}{}
-		out = append(out, d)
-	}
+type edgeResponse struct {
+	oidc, pushState, files, custom bool
+}
 
+func edgeForwardDomains(user *message.UserInfo, zone string) map[string]edgeResponse {
+	out := make(map[string]edgeResponse)
+	local, _, _ := strings.Cut(zone, ".")
+	local += ".olares.local"
 	if zone != "" {
-		// Zone apex serves profile; wildcards cover auth/desktop/wizard/apps.
-		add(zone)
-		add("*." + zone)
-		tokens := strings.Split(zone, ".")
-		if len(tokens) > 1 {
-			localZone := tokens[0] + ".olares.local"
-			add(localZone)
-			add("*." + localZone)
+		out[zone], out["*."+zone] = edgeResponse{}, edgeResponse{}
+		if strings.Contains(zone, ".") {
+			out[local], out["*."+local] = edgeResponse{}, edgeResponse{}
 		}
 	}
-
+	custom := func(host string) {
+		if host == "" {
+			return
+		}
+		host = strings.ToLower(host)
+		if len(validation.IsDNS1123Subdomain(host)) != 0 {
+			return
+		}
+		// A configured alias must not change platform hosts' response policy.
+		if host == zone || host == local || strings.HasSuffix(host, "."+zone) || strings.HasSuffix(host, "."+local) {
+			if _, exists := out[host]; !exists {
+				out[host] = edgeResponse{}
+			}
+			return
+		}
+		out[host] = edgeResponse{custom: true}
+	}
 	for _, app := range user.Apps {
 		if app == nil {
 			continue
 		}
-		customDomainMap := parseSettingsJSON(app.Settings, settingsCustomDomain)
-		for _, entrance := range app.Entrances {
-			if entrance == nil {
+		_, oidc := app.Settings["oidc.client.id"]
+		if !oidc && !app.IsSysApp && app.Settings[settingsCustomDomain] == "" &&
+			!slices.ContainsFunc(app.Entrances, func(e *message.EntranceInfo) bool { return e != nil && e.WindowPushState }) {
+			continue
+		}
+		for _, origin := range appEntranceHosts(user, app, zone, false) {
+			custom(origin.thirdParty)
+			if origin.entrance.Host == "" || zone == "" {
 				continue
 			}
-			if entranceMap, ok := customDomainMap[entrance.Name]; ok {
-				if cd := strings.ToLower(entranceMap[settingsCustomDomainThirdPartyDomain]); len(validation.IsDNS1123Subdomain(cd)) == 0 {
-					add(cd)
+			response := edgeResponse{oidc: oidc, pushState: origin.entrance.WindowPushState}
+			if response == (edgeResponse{}) && !filesCORSApps[origin.prefix] {
+				continue
+			}
+			for _, host := range origin.domains {
+				label, suffix, _ := strings.Cut(host, ".")
+				if len(validation.IsDNS1123Label(label)) != 0 || (suffix != zone && suffix != local) ||
+					label == "auth" || label == "desktop" || label == "wizard" || strings.HasPrefix(label, "wizard-") {
+					continue
+				}
+				if filesCORSApps[label] {
+					if app.IsSysApp && app.Appid == "olares-app" && origin.entrance.Name == label && origin.prefix == label {
+						out[host] = edgeResponse{files: true, oidc: oidc, pushState: origin.entrance.WindowPushState}
+					}
+					continue
+				}
+				if response != (edgeResponse{}) {
+					out[host] = response
 				}
 			}
 		}
 	}
 	for _, cert := range user.CustomDomainCerts {
-		if cert != nil && len(validation.IsDNS1123Subdomain(strings.ToLower(cert.Domain))) == 0 {
-			add(cert.Domain)
+		if cert != nil {
+			custom(cert.Domain)
 		}
 	}
 	return out
