@@ -341,7 +341,7 @@ spec:
           command:
             - /samba_share
         - name: files
-          image: beclab/files-server:v0.2.225
+          image: docker.io/beclab/files-server:preview-files-rag-existing-auth-20261229@sha256:e7076ec008f7c272b29c541dc37b13fcdcf74145f688430cc7ca9999111d4ece
           imagePullPolicy: IfNotPresent
           ports:
             # The internal listener: routes only services call, served
@@ -404,6 +404,8 @@ spec:
                   key: files_secret_key
             - name: FB_ADDRESS
               value: "127.0.0.1"
+            - name: OLARES_KNOWLEDGE_AUTH_URL_TEMPLATE
+              value: "http://authelia-backend.user-system-{user}:9091/api/verify"
             # files matches mount state reports against this node's IP.
             - name: NODE_IP
               valueFrom:

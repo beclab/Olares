@@ -54,6 +54,16 @@ data:
   files.conf: |-
     server {
         listen 8080;
+        server_name files-knowledge-provider.{{ .Release.Namespace }} files-knowledge-provider.{{ .Release.Namespace }}.svc.cluster.local;
+        client_max_body_size 32k;
+        location /knowledge/bases {
+          proxy_pass http://files-service.{{ .Release.Namespace }}:8081;
+          proxy_read_timeout 45s;
+        }
+        location / { return 404; }
+    }
+    server {
+        listen 8080;
         server_name  files-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;

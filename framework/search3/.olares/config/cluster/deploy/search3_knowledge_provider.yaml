@@ -1,0 +1,115 @@
+# Existing platform APIs only: receivers verify caller tokens and check live
+# user provisioning state; no new Authelia endpoint or signing authority.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: files-knowledge-existing-auth
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: ["users"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: files-knowledge-existing-auth
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: files-knowledge-existing-auth
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: os-internal
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: search3-knowledge-provider
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: system-provider
+  ports:
+    - name: knowledge
+      port: 28080
+      targetPort: 28080
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: backend:search3-knowledge
+  annotations:
+    provider-registry-ref: {{ .Release.Namespace }}/search3-knowledge-provider
+    provider-service-ref: search3-knowledge-provider.{{ .Release.Namespace }}:28080
+rules:
+  - nonResourceURLs: ["/internal/files-knowledge/bases", "/internal/files-knowledge/bases/*"]
+    # kube-rbac-proxy maps HTTP POST to the Kubernetes verb create.
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: files-search3-knowledge
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backend:search3-knowledge
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: files-search3-knowledge-discovery
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["backend:search3-knowledge"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: files-search3-knowledge-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: files-search3-knowledge-discovery
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: files-search3-knowledge-discovery
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["search3-knowledge-provider"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: files-search3-knowledge-discovery
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: files-search3-knowledge-discovery
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
