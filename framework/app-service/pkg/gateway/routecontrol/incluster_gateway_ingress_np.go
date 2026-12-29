@@ -2,9 +2,13 @@ package routecontrol
 
 import (
 	"context"
+	"net/netip"
+	"reflect"
+	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
-	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
+	core "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -58,7 +62,34 @@ func (r *GatewayInClusterIngressNPReconciler) Reconcile(ctx context.Context, _ r
 
 // EnsureInClusterCallerIngressNP creates or updates the managed ingress NP.
 func EnsureInClusterCallerIngressNP(ctx context.Context, c client.Client) error {
+	var ns core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: defaultGatewayNS}, &ns); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	if ns.UID != "" && ns.Labels["access.olares.io/network-uid"] == string(ns.UID) && ns.Annotations["access.olares.io/network-installation"] != "" {
+		return nil
+	}
+	var nodes core.NodeList
+	if err := c.List(ctx, &nodes); err != nil {
+		return err
+	}
 	desired := desiredInClusterCallerIngressNP()
+	var hosts []string
+	for _, node := range nodes.Items {
+		addr, err := netip.ParseAddr(node.Annotations[utils.CalicoTunnelAddrAnnotation])
+		if err == nil && node.UID != "" && node.DeletionTimestamp == nil && addr.Is4() && addr.IsGlobalUnicast() {
+			hosts = append(hosts, addr.String())
+		}
+	}
+	// Empty From means every source, including untrusted clients.
+	if len(hosts) > 0 {
+		slices.Sort(hosts)
+		var rule networkingv1.NetworkPolicyIngressRule
+		for _, host := range slices.Compact(hosts) {
+			rule.From = append(rule.From, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: host + "/32"}})
+		}
+		desired.Spec.Ingress = append(desired.Spec.Ingress, rule)
+	}
 	current := &networkingv1.NetworkPolicy{}
 	key := types.NamespacedName{Namespace: defaultGatewayNS, Name: InClusterCallerIngressNPName}
 	err := c.Get(ctx, key, current)
@@ -67,6 +98,9 @@ func EnsureInClusterCallerIngressNP(ctx context.Context, c client.Client) error 
 		return c.Create(ctx, desired)
 	case err != nil:
 		return err
+	}
+	if reflect.DeepEqual(current.Spec, desired.Spec) && current.Labels[ManagedByLabel] == ManagedByValue && current.Labels[RouteControlComponentLabel] == RouteControlComponentValue {
+		return nil
 	}
 	current.Spec = desired.Spec
 	if current.Labels == nil {
@@ -116,9 +150,6 @@ func desiredInClusterCallerIngressNP() *networkingv1.NetworkPolicy {
 							},
 						},
 					},
-				},
-				{
-					From: security.NodeTunnelRule(),
 				},
 			},
 		},

@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"os"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -20,6 +21,7 @@ import (
 // SRR garbage-collects the route and re-creates it on drift.
 type SharedRouteReconciler struct {
 	Client client.Client
+	entry  client.Client
 }
 
 // Reconcile applies the route objects for one SRR.
@@ -32,6 +34,14 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		// Deleted: owner-ref GC removes the HTTPRoute; the shared NP/RG are
 		// reclaimed when sibling SRRs reconcile.
 		return reconcile.Result{}, client.IgnoreNotFound(err)
+	}
+
+	if r.entry != nil && systemRegistry(srr) {
+		var live srrv1alpha1.SharedRouteRegistry
+		if err := r.entry.Get(ctx, req.NamespacedName, &live); err != nil {
+			return reconcile.Result{}, client.IgnoreNotFound(err)
+		}
+		return reconcileSystemEntry(ctx, r.entry, &live)
 	}
 
 	res, rerr := ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
@@ -57,6 +67,16 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	if r.Client == nil {
 		r.Client = mgr.GetClient()
+	}
+	if os.Getenv("TRAFFIC_ENTRY_MTLS") == "true" {
+		live, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper()})
+		if err != nil {
+			return err
+		}
+		r.entry = live
+		if err := setupSystemEntries(mgr, live); err != nil {
+			return err
+		}
 	}
 	ownedRoute := &unstructured.Unstructured{}
 	ownedRoute.SetGroupVersionKind(schema.GroupVersionKind{
