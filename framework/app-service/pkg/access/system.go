@@ -129,7 +129,7 @@ func (r SystemRelease) SystemScope(set, policy *unstructured.Unstructured, regis
 	return routes, slices.Compact(callers), nil
 }
 
-func systemMatches(set, policy *unstructured.Unstructured) ([]HTTPMatch, error) {
+func SystemMatches(set, policy *unstructured.Unstructured) ([]HTTPMatch, error) {
 	source, err := SystemSource(policy)
 	if err != nil {
 		return nil, err

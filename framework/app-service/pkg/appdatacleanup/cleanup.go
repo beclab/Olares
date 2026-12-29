@@ -150,3 +150,35 @@ func valid(rec Record) error {
 	}
 	return nil
 }
+
+// RetryDeparted uses the immutable identity in the protected cleanup ledger.
+// Never recover a path from a workload looked up by a recycled username.
+func RetryDeparted(ctx context.Context, kube kubernetes.Interface, uid string) error {
+	if uid == "" {
+		return fmt.Errorf("missing owner UID")
+	}
+	opts := metav1.ListOptions{LabelSelector: labelKey + "=true", Limit: 128}
+	for {
+		page, err := kube.CoreV1().ConfigMaps(namespace).List(ctx, opts)
+		if err != nil {
+			return err
+		}
+		for i := range page.Items {
+			cm := &page.Items[i]
+			if cm.Data["uid"] != uid {
+				continue
+			}
+			rec, err := decode(cm, cm.Data["owner"], cm.Data["app"])
+			if err != nil {
+				return err
+			}
+			if err := Finish(ctx, kube, *rec); err != nil {
+				return err
+			}
+		}
+		if page.Continue == "" {
+			return nil
+		}
+		opts.Continue = page.Continue
+	}
+}
