@@ -69,12 +69,25 @@ spec:
       expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
     - name: priorRole
       expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
+    - name: approvalMode
+      expression: >-
+        has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/approval-mode'] : optional.none()
+    - name: previousApprovalMode
+      expression: >-
+        oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/approval-mode'] : optional.none()
     - name: canEnroll
       expression: >-
         request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
         variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
         authorizer.group('').resource('namespaces').name(request.name).check('enroll-network').allowed()
   validations:
+    - expression: >-
+        object.metadata.name != 'os-app-access' || variables.approvalMode == variables.previousApprovalMode ||
+        (variables.approvalMode.orValue('') in ['automatic', 'manual'] &&
+         !request.userInfo.username.startsWith('system:serviceaccount:') &&
+         request.userInfo.username != 'system:anonymous' &&
+         authorizer.group('access.olares.io').resource('appaccessrequests').namespace('os-app-access').check('configure-approval').allowed())
+      message: Changing the access approval mode requires configure-approval and an explicit automatic or manual value.
     - expression: >-
         variables.role == variables.priorRole ||
         (variables.role == 'peer' && object.metadata.name in
