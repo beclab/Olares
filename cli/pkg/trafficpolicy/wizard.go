@@ -19,7 +19,7 @@ import (
 const wizardPin = "access.olares.io/wizard-entry"
 
 // Register only the initial, release-owned listener after the access
-// handoff. Neither a tenant chart nor a Service label grants LAN access.
+// handoff. Neither a tenant chart nor a Service label grants external access.
 func (r *Rollout) RegisterWizard(ctx context.Context, k kubernetes.Interface, user, localIP string) error {
 	if r.activated {
 		return nil
@@ -71,9 +71,10 @@ func (r *Rollout) RegisterWizard(ctx context.Context, k kubernetes.Interface, us
 			return fmt.Errorf("Wizard registration changed")
 		}
 	}
-	if svc.Annotations[wizardPin] != pin || svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyLocal {
+	// Restore the default NodePort forwarding mode on retries of a Local release.
+	if svc.Annotations[wizardPin] != pin || svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyCluster {
 		svc.Annotations[wizardPin] = pin
-		svc.Spec.ExternalTrafficPolicy = core.ServiceExternalTrafficPolicyLocal
+		svc.Spec.ExternalTrafficPolicy = core.ServiceExternalTrafficPolicyCluster
 		if _, err = k.CoreV1().Services(ns).Update(ctx, svc, meta.UpdateOptions{}); err != nil {
 			return err
 		}
@@ -90,8 +91,17 @@ func (r *Rollout) RegisterWizard(ctx context.Context, k kubernetes.Interface, us
 		if err != nil {
 			return false, err
 		}
-		if p.DeletionTimestamp != nil || p.Annotations[installation] != string(r.uid) || p.Labels["access.olares.io/network-uid"] != string(space.UID) {
+		if !r.owned(p, space.UID) {
 			return false, fmt.Errorf("unverified Wizard entry policy")
+		}
+		// A node-local probe also succeeds against the previous LAN-only rule.
+		if len(p.Spec.Ingress) != 1 || len(p.Spec.Ingress[0].From) == 0 {
+			return false, fmt.Errorf("invalid Wizard entry rule")
+		}
+		external := p.Spec.Ingress[0].From[0].IPBlock
+		if external == nil || external.CIDR != "0.0.0.0/0" || len(external.Except) == 0 {
+			last = fmt.Errorf("waiting for external Wizard access")
+			return false, nil
 		}
 		last = probeWizard(ctx, client, "http://"+localIP+":30180")
 		return last == nil, nil

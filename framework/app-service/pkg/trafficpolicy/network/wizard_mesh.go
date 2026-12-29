@@ -3,19 +3,21 @@ package network
 import (
 	"context"
 	"fmt"
-	core "k8s.io/api/core/v1"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 	"maps"
 	"net/netip"
 	"reflect"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 )
 
 const wizardGroup = "policy.linkerd.io"
@@ -26,7 +28,7 @@ type wizardResource struct {
 	obj *unstructured.Unstructured
 }
 
-func wizardObjects(namespace, owner string, uid types.UID, lan, tunnel string) []wizardResource {
+func wizardObjects(namespace, owner string, uid types.UID, sources []net.NetworkPolicyPeer) []wizardResource {
 	type obj = map[string]any
 	var resources []wizardResource
 	add := func(group, version, kind, plural, name string, spec obj) {
@@ -52,13 +54,20 @@ func wizardObjects(namespace, owner string, uid types.UID, lan, tunnel string) [
 		}
 		return obj{"matches": matches}
 	}
-	// Keep the kubelet's node-side probe separate from the activation APIs.
-	nets := []any{obj{"cidr": lan}, obj{"cidr": "127.0.0.1/32"}}
-	probes := append([]any{}, nets...)
-	if ip, err := netip.ParseAddr(tunnel); err == nil && ip.Is4() && ip.IsGlobalUnicast() {
-		probes = append(probes, obj{"cidr": ip.String() + "/32"})
+	// Use the same source ranges for the page, assets and activation APIs.
+	nets := make([]any, 0, len(sources))
+	for _, peer := range sources {
+		network := obj{"cidr": peer.IPBlock.CIDR}
+		if len(peer.IPBlock.Except) > 0 {
+			except := make([]any, len(peer.IPBlock.Except))
+			for i, cidr := range peer.IPBlock.Except {
+				except[i] = cidr
+			}
+			network["except"] = except
+		}
+		nets = append(nets, network)
 	}
-	route("wizard-entry-index", probes, []any{rule("GET", "Exact", "/"), rule("HEAD", "Exact", "/")})
+	route("wizard-entry-index", nets, []any{rule("GET", "Exact", "/"), rule("HEAD", "Exact", "/")})
 	const assets = "^/((js|css|img|icons|fonts|auth/icons)/([a-zA-Z0-9_@-]+/)*[a-zA-Z0-9_@-][a-zA-Z0-9_.@-]*[.](js|css|png|jpg|jpeg|svg|webp|ico|woff2?|ttf|wasm)|[a-f0-9]{32}[.]js)$"
 	reads := []string{"/bfl/info/v1/olares-info", "/bfl/backend/v1/ip", "/bfl/settings/v1alpha1/ssl/task-state"}
 	posts := []string{"/bfl/settings/v1alpha1/activate", "/api/firstfactor", "/api/secondfactor/totp", "/api/refresh", "/server", "/server/"}
@@ -136,16 +145,19 @@ func acceptedMeshRoute(route *unstructured.Unstructured, name string) bool {
 	return false
 }
 
-// SyncWizard keeps the LAN rule closed until the installer has pinned every
+// SyncWizard keeps the NodePort rule closed until the installer has pinned every
 // endpoint identity and both routes have been accepted for this generation.
 func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface, in Inputs, installation, owner types.UID, open bool) (bool, error) {
 	if in.Nodes == nil || in.Wizard == nil || in.Target.Namespace == nil || in.Target.UID == "" || in.Target.Owner == "" || installation == "" || owner == "" {
 		return false, fmt.Errorf("incomplete wizard enrollment")
 	}
 	ns := in.Target.Namespace.Name
-	lan := wizardLAN(in.Wizard.Node, in.Nodes.Items, in.Wizard.Pin)
-	if ns != "user-space-"+in.Target.Owner || lan == "" {
-		return false, fmt.Errorf("invalid wizard namespace or LAN")
+	if ns != "user-space-"+in.Target.Owner {
+		return false, fmt.Errorf("invalid wizard namespace")
+	}
+	sources, err := wizardSources(in)
+	if err != nil {
+		return false, err
 	}
 	get := meta.GetOptions{}
 	svc, err := k.CoreV1().Services(ns).Get(ctx, "wizard", get)
@@ -174,16 +186,34 @@ func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface
 	}
 	want := strings.Join([]string{string(installation), string(in.Target.UID), string(owner), string(svc.UID), string(dep.UID), string(sa.UID), in.Wizard.Pin}, "/")
 	tpl := dep.Spec.Template
-	if svc.Annotations[pin] != want || svc.Spec.Type != core.ServiceTypeNodePort || svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyLocal ||
+	// The initial policy handoff precedes RegisterWizard. Wait with the entry
+	// closed while the installer refreshes the same node or migrates Local.
+	if svc.Annotations[pin] != want {
+		old, raw, ok := strings.Cut(svc.Annotations[pin], "@")
+		prefix, _, _ := strings.Cut(want, "@")
+		if _, err := netip.ParsePrefix(raw); ok && err == nil && old == prefix {
+			return false, nil
+		}
+		return false, fmt.Errorf("changed wizard registration")
+	}
+	if svc.Spec.Type != core.ServiceTypeNodePort || svc.Spec.PublishNotReadyAddresses ||
 		len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].NodePort != 30180 || svc.Spec.Ports[0].Port != 80 || svc.Spec.Ports[0].TargetPort.IntVal != 80 || svc.Spec.Ports[0].Protocol != core.ProtocolTCP || len(svc.Spec.ExternalIPs) > 0 ||
 		!maps.Equal(svc.Spec.Selector, map[string]string{"app": "wizard"}) || tpl.Spec.ServiceAccountName != sa.Name || tpl.Labels["app"] != "wizard" || tpl.Annotations["linkerd.io/inject"] != "enabled" || tpl.Annotations["config.linkerd.io/default-inbound-policy"] != "cluster-authenticated" {
 		return false, fmt.Errorf("changed wizard listener")
 	}
-	var tunnel string
-	for _, node := range in.Nodes.Items {
-		if node.Name == in.Wizard.Node {
-			tunnel = node.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"]
-		}
+	if svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyCluster {
+		return false, nil
 	}
-	return ensureWizard(ctx, d, wizardObjects(ns, in.Target.Owner, dep.UID, lan, tunnel), open)
+	ready, err := ensureWizard(ctx, d, wizardObjects(ns, in.Target.Owner, dep.UID, sources), open)
+	if !ready || err != nil {
+		return false, err
+	}
+	// A ready route alone does not prove which Pod receives the NodePort.
+	receiver := access.Receiver{
+		Instance: access.Instance{Namespace: ns, NamespaceUID: in.Target.UID, Owner: in.Target.Owner, NamespaceType: "UserSpace",
+			Application: "wizard", Account: sa.Name, AccountUID: sa.UID, InstallationUID: dep.UID, WorkloadUID: dep.UID},
+		Service: svc.Name, ServiceUID: svc.UID, Port: 80, PortName: svc.Spec.Ports[0].Name, TargetPort: 80, Selector: svc.Spec.Selector,
+	}
+	live, ok, err := receiver.Observe(ctx, k, nil)
+	return ok && live.Service.ResourceVersion == svc.ResourceVersion && receiver.WizardReady(live), err
 }

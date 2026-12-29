@@ -242,16 +242,6 @@ func wizardTarget(nodes *core.NodeList, ip string) (*Bootstrap, error) {
 	return &Bootstrap{Node: n.Name, Pin: string(n.UID) + "@" + p.String()}, nil
 }
 
-// WizardHostOnly indicates that activation requires a connection from the node.
-func (r *Rollout) WizardHostOnly() bool {
-	if r.wizard == nil {
-		return false
-	}
-	_, raw, _ := strings.Cut(r.wizard.Pin, "@")
-	p, err := netip.ParsePrefix(raw)
-	return err != nil || !p.Addr().IsPrivate() || p.Bits() < 16 || p.Bits() > 30
-}
-
 func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user string) error {
 	if r.owner == "" {
 		return fmt.Errorf("missing account identity")

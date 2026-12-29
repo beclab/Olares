@@ -157,7 +157,11 @@ func Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	}
 	out = append(out, grants...)
 	if ns.Annotations["access.olares.io/network-installation"] != "" && (ns.Name == "os-protected" || ns.Name == "user-space-"+in.Target.Owner) && len(in.Dependencies) > 0 {
-		out = append(out, directPolicies(in)...)
+		direct, err := directPolicies(in)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, direct...)
 	}
 	if len(in.WebhookHosts)+len(in.ProbeHosts) > 0 || in.Wizard != nil {
 		hosts, err := nodeRules(in)
