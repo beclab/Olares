@@ -189,6 +189,11 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		}
 	}
 
+	// Admission fences concurrent legacy writes once the installer transfers this UID.
+	if namespace.UID != "" && namespace.Labels["access.olares.io/network-uid"] == string(namespace.UID) &&
+		namespace.Annotations["access.olares.io/network-installation"] != "" {
+		return ctrl.Result{}, nil
+	}
 	if err := r.reconcileNetworkPolicy(ctx, namespace); err != nil {
 		if apierrors.IsConflict(err) {
 			logger.Info("Conflict while update namespace network policy.")
