@@ -1,6 +1,6 @@
 
 
-{{ $backupVersion := "0.3.75" }}
+{{ $backupVersion := "0.3.76-mesh-a3268d34c" }}
 {{ $backup_server_rootpath := printf "%s%s" .Values.rootPath "/rootfs/backup-server" }}
 
 {{- $backup_nats_secret := (lookup "v1" "Secret" .Release.Namespace "backup-nats-secret") -}}
@@ -133,6 +133,10 @@ spec:
       tier: backup
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: deny
       labels:
         tier: backup
     spec:
@@ -292,7 +296,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   ports:
-  - port: 8082
+  - name: backup-api
+    port: 8082
     targetPort: 8082
     protocol: TCP
   selector:

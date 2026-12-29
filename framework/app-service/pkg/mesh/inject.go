@@ -43,7 +43,27 @@ func AnnotatePodForLinkerdInject(pod *corev1.Pod, enable bool) {
 	if pod.Annotations == nil {
 		pod.Annotations = map[string]string{}
 	}
-	pod.Annotations[LinkerdInjectAnnotation] = LinkerdInjectEnabled
+	requireAuthenticatedProxy(pod.Annotations)
+}
+
+// SecureSharedNamespace is applied before Helm creates the first Pod and
+// again when an older shared application is enrolled.
+func SecureSharedNamespace(ns *corev1.Namespace) {
+	if ns.Annotations == nil {
+		ns.Annotations = map[string]string{}
+	}
+	requireAuthenticatedProxy(ns.Annotations)
+}
+
+func requireAuthenticatedProxy(annotations map[string]string) {
+	annotations[LinkerdInjectAnnotation] = LinkerdInjectEnabled
+	annotations[NativeSidecarAnnotation] = "true"
+	const policy = "config.linkerd.io/default-inbound-policy"
+	switch annotations[policy] {
+	case "deny", "cluster-authenticated", "all-authenticated":
+	default:
+		annotations[policy] = "all-authenticated"
+	}
 }
 
 // NamespaceHasDecideTrueCaller reports whether any Application with Spec.Namespace
@@ -199,6 +219,10 @@ func mutatePodTemplateAnnotations(meta *metav1.ObjectMeta, enable bool) bool {
 	ann := meta.Annotations
 	if enable {
 		changed := false
+		if ann[NativeSidecarAnnotation] != "true" {
+			ann[NativeSidecarAnnotation] = "true"
+			changed = true
+		}
 		if ann[LinkerdInjectAnnotation] != LinkerdInjectEnabled {
 			ann[LinkerdInjectAnnotation] = LinkerdInjectEnabled
 			changed = true
@@ -213,6 +237,7 @@ func mutatePodTemplateAnnotations(meta *metav1.ObjectMeta, enable bool) bool {
 		return false
 	}
 	delete(ann, LinkerdInjectAnnotation)
+	delete(ann, NativeSidecarAnnotation)
 	delete(ann, CallerLinkerdInjectManagedAnnotation)
 	return true
 }
