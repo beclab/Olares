@@ -35,6 +35,49 @@ type Endpoints struct {
 	parents   map[types.UID]types.UID
 }
 
+func (r Receiver) marketUser() bool {
+	return r.Namespace == "os-framework" && r.Service == "market-user" && r.Account == "market-sa"
+}
+
+// The user Service selects only injected Pods. Keep the workload selector
+// unchanged for Linkerd so its deny policy covers the whole Deployment.
+func (r Receiver) serviceSelector() map[string]string {
+	if !r.marketUser() {
+		return r.Selector
+	}
+	selector := maps.Clone(r.Selector)
+	selector["linkerd.io/control-plane-ns"] = "os-mesh"
+	return selector
+}
+
+// Check the same port ownership in the workload template and in each live Pod.
+// Neither an application container nor a one-shot init may host the JWT listener.
+func (r Receiver) listenerPort(spec *core.PodSpec, target intstr.IntOrString) (int32, error) {
+	if !r.marketUser() {
+		return ContainerPort(spec.Containers, target)
+	}
+	if target != intstr.FromInt32(8191) {
+		return 0, fmt.Errorf("unexpected Market user port")
+	}
+	ownsPort := func(c core.Container) bool {
+		return slices.ContainsFunc(c.Ports, func(p core.ContainerPort) bool {
+			return p.Protocol == core.ProtocolTCP && p.ContainerPort == target.IntVal
+		})
+	}
+	if slices.ContainsFunc(spec.Containers, ownsPort) {
+		return 0, fmt.Errorf("Market user port conflicts with application")
+	}
+	i := slices.IndexFunc(spec.InitContainers, ownsPort)
+	if i < 0 {
+		return 0, fmt.Errorf("missing Market user listener")
+	}
+	c := &spec.InitContainers[i]
+	if c.Name != "olares-mesh-receiver" || c.RestartPolicy == nil || *c.RestartPolicy != core.ContainerRestartPolicyAlways {
+		return 0, fmt.Errorf("expected native Market user receiver")
+	}
+	return ContainerPort(spec.InitContainers, target)
+}
+
 func (r Receiver) registration(set *unstructured.Unstructured) error {
 	if !Current(set, "AppCapabilitySet") || !r.complete() || r.ServiceUID == "" || len(r.Selector) == 0 || r.TargetPort < 1 || r.TargetPort > 65535 {
 		return fmt.Errorf("incomplete receiver registration")
@@ -55,7 +98,7 @@ func (r Receiver) Validate(set *unstructured.Unstructured, live Endpoints) error
 	if ns.Name != r.Namespace || ns.UID != r.NamespaceUID || ns.DeletionTimestamp != nil || sa.Namespace != ns.Name || sa.Name != r.Account || sa.UID != r.AccountUID || sa.DeletionTimestamp != nil {
 		return fmt.Errorf("receiver namespace or account changed")
 	}
-	if svc.Namespace != ns.Name || svc.Name != r.Service || svc.UID != r.ServiceUID || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, r.Selector) || svc.Spec.PublishNotReadyAddresses {
+	if svc.Namespace != ns.Name || svc.Name != r.Service || svc.UID != r.ServiceUID || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, r.serviceSelector()) || svc.Spec.PublishNotReadyAddresses {
 		return fmt.Errorf("unrecognized receiver service")
 	}
 	target, err := Target(set)
@@ -102,7 +145,7 @@ func (r Receiver) accepts(p core.Pod, target intstr.IntOrString, live Endpoints)
 	if !podReady(&p) {
 		return false
 	}
-	port, err := ContainerPort(p.Spec.Containers, target)
+	port, err := r.listenerPort(&p.Spec, target)
 	return err == nil && port == r.TargetPort && !opaquePort(p.Annotations["config.linkerd.io/opaque-ports"], port)
 }
 

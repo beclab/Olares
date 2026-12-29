@@ -6,10 +6,10 @@ grants:
 receivers:
   - phases: [install, upgrade]
     namespace: os-framework
-    service: market-desktop
+    service: appstore-service
     serviceAccount: market-sa
     workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
-    portName: http
+    portName: appstore-backend
     port: 81
     targetPort: 8080
   - phases: [install, upgrade]

@@ -84,7 +84,7 @@ spec:
             mountPath: /etc/certs
       containers:
       - name: app-admission
-        image: beclab/app-admission:1.12.9-e32cac2bc
+        image: beclab/app-admission:1.12.9-mesh-617b33a45
         ports:
         - name: webhook
           containerPort: 8433
@@ -126,7 +126,7 @@ spec:
         - name: TRAFFIC_SHARED_JWKS_UID
           value: {{ required "missing shared key UID" .Values.traffic.sharedJWKSUID | quote }}
         - name: TRAFFIC_SHARED_OBSERVER_IMAGE
-          value: {{ required "missing receiver digest" .Values.traffic.receiverImage | quote }}
+          value: {{ required "missing receiver image" .Values.traffic.receiverImage | quote }}
         - name: TRAFFIC_GUARD_UID
           value: {{ required "missing access installation" .Values.traffic.installationUID | quote }}
         - name: TRAFFIC_ENTRY_UID
@@ -145,9 +145,7 @@ spec:
         - name: BLUETOOTH_AUDIO_PROXY_IMAGE
           value: "beclab/bluetooth-audio-proxy:0.1.2"
         - name: MESH_IN_AGENT_IMAGE
-          value: "beclab/mesh-in-agent:1.30.9-r1"
-        - name: MESH_OUT_AGENT_IMAGE
-          value: "beclab/mesh-out-agent:1.30.0-r4"
+          value: "beclab/mesh-in-agent:1.30.9-r1-check-3ded6a558"
         volumeMounts:
         - name: certs
           mountPath: /etc/certs
