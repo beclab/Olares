@@ -116,8 +116,32 @@ func namespace(name string) net.NetworkPolicyPeer {
 	return net.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{MatchLabels: selector{core.LabelMetadataName: name}}}
 }
 
+// Keep the release NodePort source range and exclude all assigned IPv4 Pod
+// networks. Both the direct listeners and the Wizard use this same boundary.
+func nodePortBlock(nodes []core.Node) (*net.IPBlock, error) {
+	external := security.NPUserSpace.Spec.Ingress[1].From[0].IPBlock.DeepCopy()
+	defaultPods := netip.MustParsePrefix(external.Except[0])
+	for _, node := range nodes {
+		for _, raw := range append(slices.Clone(node.Spec.PodCIDRs), node.Spec.PodCIDR) {
+			if raw == "" {
+				continue
+			}
+			cidr, err := netip.ParsePrefix(raw)
+			if err != nil || cidr.Bits() == 0 || cidr.Addr().Is4In6() {
+				return nil, fmt.Errorf("invalid node Pod CIDR")
+			}
+			if cidr.Addr().Is4() && (cidr.Bits() < defaultPods.Bits() || !defaultPods.Contains(cidr.Addr())) {
+				external.Except = append(external.Except, cidr.Masked().String())
+			}
+		}
+	}
+	slices.Sort(external.Except)
+	external.Except = slices.Compact(external.Except)
+	return external, nil
+}
+
 // Partition direct listeners from proxy traffic. Keep isolation on every Pod.
-func directPolicies(in Inputs) []net.NetworkPolicy {
+func directPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 	ns := in.Target.Namespace
 	var out []net.NetworkPolicy
 	local := net.NetworkPolicyPeer{PodSelector: &meta.LabelSelector{}}
@@ -143,19 +167,11 @@ func directPolicies(in Inputs) []net.NetworkPolicy {
 		}
 		base.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels[ownerLabel] = in.Target.Owner
 		if in.Nodes != nil {
-			// Retain NodePort traffic while excluding non-default cluster Pod CIDRs.
-			external := base.Spec.Ingress[1].From[0].IPBlock
-			defaultPods := netip.MustParsePrefix(external.Except[0])
-			for _, node := range in.Nodes.Items {
-				for _, raw := range append(slices.Clone(node.Spec.PodCIDRs), node.Spec.PodCIDR) {
-					cidr, err := netip.ParsePrefix(raw)
-					if err == nil && cidr.Addr().Is4() && cidr.Bits() > 0 && (cidr.Bits() < defaultPods.Bits() || !defaultPods.Contains(cidr.Addr())) {
-						external.Except = append(external.Except, cidr.Masked().String())
-					}
-				}
+			external, err := nodePortBlock(in.Nodes.Items)
+			if err != nil {
+				return nil, err
 			}
-			slices.Sort(external.Except)
-			external.Except = slices.Compact(external.Except)
+			base.Spec.Ingress[1].From[0].IPBlock = external
 			tunnels, _ := nodePeers(in.Nodes)
 			security.AppendNodeTunnelIngressRule(base, tunnels)
 		}
@@ -165,5 +181,5 @@ func directPolicies(in Inputs) []net.NetworkPolicy {
 		unmeshed(&same)
 		out = append(out, same)
 	}
-	return out
+	return out, nil
 }
