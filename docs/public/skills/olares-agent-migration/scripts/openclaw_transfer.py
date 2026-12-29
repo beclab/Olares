@@ -50,7 +50,7 @@ def valid_installation(app, row):
         row.get("name") == app
         and isinstance(version, str)
         and bool(version.strip())
-        and (app == old or (app == new and re.fullmatch(r"1\.\d+\.\d+", version) is not None))
+        and (app == old or (app == new and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is not None))
     )
 
 
