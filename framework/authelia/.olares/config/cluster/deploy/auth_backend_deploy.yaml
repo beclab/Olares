@@ -341,6 +341,10 @@ spec:
           value: "os.notification"
         - name: NATS_SUBJECT_FOR_GROUPS
           value: "os.groups"
+        - name: AUTHELIA_VAULT_HOST
+          value: "vault-server.{{ .Release.Namespace }}.svc.cluster.local:3199"
+        - name: AUTHELIA_VPN_ENABLED
+          value: "true"
 
         volumeMounts:
         - name: config

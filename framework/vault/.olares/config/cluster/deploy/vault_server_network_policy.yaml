@@ -1,0 +1,34 @@
+# Regular Kubernetes ingress allows are additive with os-system-np. Restrict
+# the internal port first, before the namespace-wide allows are evaluated.
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-service-ingress
+  namespace: os-framework
+spec:
+  order: 100
+  selector: "app == 'vault-server'"
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: "projectcalico.org/name == 'os-framework'"
+        selector: "app == 'authelia-backend'"
+        serviceAccounts:
+          names: [authelia-backend]
+      destination:
+        ports: [3199]
+    - action: Deny
+      protocol: TCP
+      destination:
+        ports: [3199]
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: "bytetrade.io/ns-type == 'user-space'"
+        selector: "app == 'olares-app' && io.bytetrade.app == 'true'"
+        serviceAccounts:
+          names: [system-frontend]
+      destination:
+        ports: [3000]
