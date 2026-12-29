@@ -15,7 +15,7 @@ rules:
     verbs: [get]
   - apiGroups: [iam.kubesphere.io]
     resources: [users]
-    verbs: [get]
+    verbs: [get, list]
   {{- end }}
 ---
 # Bind this role only in namespaces whose writer has been handed off.
@@ -128,6 +128,14 @@ rules:
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]
     verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-shared-listener}
+rules:
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

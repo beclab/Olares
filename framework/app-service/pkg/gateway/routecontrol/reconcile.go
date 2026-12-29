@@ -3,6 +3,7 @@ package routecontrol
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -107,11 +108,13 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 		if err := deleteHTTPRoute(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete HTTPRoute: %w", err)
 		}
-		if err := deleteNetworkPolicy(ctx, c, srr); err != nil {
-			return ReconcileResult{}, fmt.Errorf("delete NetworkPolicy: %w", err)
-		}
-		if err := deleteSharedLinkerdMeshNetworkPolicy(ctx, c, srr); err != nil {
-			return ReconcileResult{}, fmt.Errorf("delete shared linkerd mesh NetworkPolicy: %w", err)
+		if os.Getenv("TRAFFIC_ENTRY_UID") == "" {
+			if err := deleteNetworkPolicy(ctx, c, srr); err != nil {
+				return ReconcileResult{}, fmt.Errorf("delete NetworkPolicy: %w", err)
+			}
+			if err := deleteSharedLinkerdMeshNetworkPolicy(ctx, c, srr); err != nil {
+				return ReconcileResult{}, fmt.Errorf("delete shared linkerd mesh NetworkPolicy: %w", err)
+			}
 		}
 		if err := deleteReferenceGrant(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete ReferenceGrant: %w", err)
@@ -187,11 +190,13 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	if err := applyReferenceGrant(ctx, c, srr, upstreamNS, srr.Spec.Upstream.ServiceName); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply ReferenceGrant: %w", err)
 	}
-	if err := applyNetworkPolicy(ctx, c, gw, srr, svc, port); err != nil {
-		return ReconcileResult{}, fmt.Errorf("apply NetworkPolicy: %w", err)
-	}
-	if err := applySharedLinkerdMeshNetworkPolicy(ctx, c, srr, svc); err != nil {
-		return ReconcileResult{}, fmt.Errorf("apply shared linkerd mesh NetworkPolicy: %w", err)
+	if os.Getenv("TRAFFIC_ENTRY_UID") == "" {
+		if err := applyNetworkPolicy(ctx, c, gw, srr, svc, port); err != nil {
+			return ReconcileResult{}, fmt.Errorf("apply NetworkPolicy: %w", err)
+		}
+		if err := applySharedLinkerdMeshNetworkPolicy(ctx, c, srr, svc); err != nil {
+			return ReconcileResult{}, fmt.Errorf("apply shared linkerd mesh NetworkPolicy: %w", err)
+		}
 	}
 	injectNS := networkPolicyNamespace(srr, svc)
 	if err := ensureSharedNamespaceLinkerdInject(ctx, c, injectNS, true); err != nil {

@@ -3,6 +3,7 @@ package callerjwt
 import (
 	"context"
 	"fmt"
+	"os"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -16,7 +17,7 @@ import (
 // reconcileJWKSIngressNP ensures a NetworkPolicy so Envoy Gateway pods in
 // os-gateway can reach the JWKS listen port on app-service pods.
 func (r *IssuerReconciler) reconcileJWKSIngressNP(ctx context.Context) error {
-	if r == nil || r.Client == nil {
+	if r == nil || r.Client == nil || os.Getenv("TRAFFIC_ENTRY_UID") != "" {
 		return nil
 	}
 	_, targetPort := JWKSListenPort()

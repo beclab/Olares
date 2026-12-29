@@ -14,13 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -50,6 +51,7 @@ type Source struct {
 }
 
 type Controller struct {
+	stage func(context.Context, *core.ConfigMap) error
 	client.Client
 	Live                  client.Reader
 	Installation, Account types.UID
@@ -98,6 +100,22 @@ func parse(cm *core.ConfigMap) (Inventory, error) {
 
 func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (result reconcile.Result, err error) {
 	key := req.NamespacedName
+	if key.Namespace == Control && c.stage != nil && strings.HasPrefix(key.Name, routecontrol.PrivatePrefix) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		var cm core.ConfigMap
+		if err = c.Live.Get(ctx, key, &cm); err != nil {
+			return result, client.IgnoreNotFound(err)
+		}
+		if err = c.identity(ctx); err != nil {
+			return result, err
+		}
+		if err = c.stage(ctx, &cm); err != nil {
+			log.FromContext(ctx).V(1).Info("Shared entry pending", "receipt", key.Name, "reason", fmt.Sprintf("%T", err))
+			return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
+		}
+		return reconcile.Result{RequeueAfter: 20 * time.Second}, nil
+	}
 	if key.Namespace != Control || !strings.HasPrefix(key.Name, prefix) {
 		return result, nil
 	}
