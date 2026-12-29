@@ -52,7 +52,7 @@ spec:
           env:
             {{- if .Values.accessMode }}
             - name: TRAFFIC_SHARED_OBSERVER_IMAGE
-              value: {{ $id.image | quote }}
+              value: {{ $id.receiver | quote }}
             - name: TRAFFIC_PROJECTION
               value: {{ printf "%s:%v:%s" $id.uid .Release.Revision $id.image | sha256sum | quote }}
             - name: TRAFFIC_NAMESPACES

@@ -218,7 +218,7 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user string
 	if err != nil {
 		return err
 	}
-	if cm.UID == "" || cm.DeletionTimestamp != nil || cm.Annotations["access.olares.io/installation"] != string(r.uid) || cm.Annotations["access.olares.io/receiver-image"] != r.image {
+	if cm.UID == "" || cm.DeletionTimestamp != nil || cm.Annotations["access.olares.io/installation"] != string(r.uid) || cm.Annotations["access.olares.io/receiver-image"] != r.receiver {
 		return fmt.Errorf("unverified key projection")
 	}
 	r.key = cm.UID
@@ -285,7 +285,8 @@ func (r *Rollout) Platform(values map[string]any) {
 	traffic := maps.Clone(r.System.Traffic)
 	traffic["entryNamespaces"], traffic["accessMode"] = r.EntryNamespaces(), r.AccessMode
 	traffic["installationUID"], traffic["sharedJWKSUID"] = string(r.uid), string(r.key)
-	traffic["receiverImage"], traffic["l4Image"] = r.image, r.l4
+	traffic["receiverImage"], traffic["l4Image"] = r.receiver, r.l4
+	traffic["waitAccessImage"] = r.image
 	values["traffic"] = traffic
 }
 

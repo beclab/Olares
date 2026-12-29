@@ -4,6 +4,7 @@
 {{- if or (ne .Release.Name "traffic-policy-controller") (ne .Release.Namespace "os-app-access") (ne $image $packaged) }}
 {{- fail "invalid executor release or image reference" }}
 {{- end }}
+{{- $receiver := required "missing receiver image" (index .Chart.Annotations "access.olares.io/receiver-image") }}
 {{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}
 {{- $nsMeta := default dict $ns.metadata }}
 {{- if or (not $ns) $nsMeta.deletionTimestamp (not $nsMeta.uid) }}
@@ -28,5 +29,5 @@
 {{- if or (ne (index $ref "access.olares.io/network-installation") $uid) (ne (index $ref "access.olares.io/controller-owner") $saMeta.name) }}
 {{- fail "traffic executor belongs to another installation" }}
 {{- end }}
-{{- mustToJson (dict "uid" $uid "account" $account "image" $image) -}}
+{{- mustToJson (dict "uid" $uid "account" $account "image" $image "receiver" $receiver) -}}
 {{- end -}}

@@ -39,6 +39,7 @@ type Rollout struct {
 	userSpace    string
 	uid, account types.UID
 	image        string
+	receiver     string
 	owner        types.UID
 	sources      map[string]types.UID
 	l4           string
@@ -162,7 +163,11 @@ func Prepare(ctx context.Context, k kubernetes.Interface, ch *chart.Chart) (*Rol
 	if image == "" {
 		return nil, fmt.Errorf("missing controller image")
 	}
-	r := &Rollout{image: image, installValues: settings}
+	receiver := ch.Metadata.Annotations["access.olares.io/receiver-image"]
+	if receiver == "" {
+		return nil, fmt.Errorf("missing receiver image")
+	}
+	r := &Rollout{image: image, receiver: receiver, installValues: settings}
 	ns, sa, err := bootstrap(ctx, k, settings.AccessMode)
 	if err != nil {
 		return nil, err
