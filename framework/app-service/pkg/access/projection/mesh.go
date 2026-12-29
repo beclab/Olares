@@ -160,11 +160,16 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 }
 
 func authorization(ns, key string) unstructured.Unstructured {
-	return resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, key, object{
-		"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": key},
-		"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": "MeshTLSAuthentication", "name": key}},
+	return routeAuthorization(ns, key, key, "MeshTLSAuthentication")
+}
+
+func routeAuthorization(ns, name, route, kind string) unstructured.Unstructured {
+	return resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, name, object{
+		"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": route},
+		"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": kind, "name": name}},
 	})
 }
+
 func objectName(prefix string, key any) string {
 	// Keys are internal structs containing strings, labels and port numbers.
 	raw, err := json.Marshal(key)

@@ -14,7 +14,7 @@ import (
 
 // The node CLI has no mesh identity. Provider still authenticates the original
 // SA token and authorizes the API path. Never exempt the shared provider port.
-func (w Worker) provider(ctx context.Context, listeners []Listener) ([]unstructured.Unstructured, error) {
+func (w Worker) provider(ctx context.Context, plan *Installation, mesh *Output) ([]unstructured.Unstructured, error) {
 	control, err := w.Registry.VerifyExecutor(ctx, w.Installation, w.Executor)
 	if err != nil {
 		return nil, err
@@ -23,8 +23,9 @@ func (w Worker) provider(ctx context.Context, listeners []Listener) ([]unstructu
 	if err != nil {
 		return nil, err
 	}
+	mesh.addProbes(plan.probes, nodeNetworks(nodes))
 	out := providerRoutes(control, nodes)
-	for _, l := range listeners {
+	for _, l := range plan.Listeners {
 		if l.Namespace == "os-framework" && l.Port == 9091 && len(l.Selector) == 1 && l.Selector["app"] == "authelia-backend" {
 			return append(out, w.tokenVerification(ctx, l, nodes)...), nil
 		}
@@ -72,34 +73,48 @@ func authorizedRoute(ns string, parent object, name, kind string, rule, auth obj
 	return []unstructured.Unstructured{
 		resource(gatewayGroup+"/v1", "HTTPRoute", ns, name, object{"parentRefs": []any{parent}, "rules": []any{rule}}),
 		resource(policyGroup+"/v1alpha1", kind, ns, name, auth),
-		resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, name, object{
-			"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": name},
-			"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": kind, "name": name}},
-		}),
+		routeAuthorization(ns, name, name, kind),
 	}
+}
+
+func addHost(cidrs map[string]bool, raw string) {
+	if ip, err := netip.ParseAddr(raw); err == nil && ip.IsGlobalUnicast() && !ip.Is4In6() && ip.Zone() == "" {
+		cidrs[netip.PrefixFrom(ip, ip.BitLen()).String()] = true
+	}
+}
+
+func nodeNetworks(nodes *core.NodeList) map[string]bool {
+	if nodes == nil || nodes.Continue != "" || nodes.RemainingItemCount != nil && *nodes.RemainingItemCount != 0 {
+		return nil
+	}
+	cidrs := map[string]bool{}
+	for _, n := range nodes.Items {
+		if n.UID != "" && n.DeletionTimestamp == nil {
+			for _, a := range n.Status.Addresses {
+				if a.Type == core.NodeInternalIP {
+					addHost(cidrs, a.Address)
+				}
+			}
+		}
+	}
+	return cidrs
+}
+
+func networksFor(cidrs map[string]bool) []any {
+	networks := make([]any, 0, len(cidrs))
+	for _, cidr := range slices.Sorted(maps.Keys(cidrs)) {
+		networks = append(networks, object{"cidr": cidr})
+	}
+	return networks
 }
 
 // The host daemon, Headscale and Zot have no proxy. Authorize only the token
 // verifier, never the Auth Server or the user and credential APIs. The paired
 // network policies still require the original namespace and Pod labels.
 func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.NodeList) []unstructured.Unstructured {
-	if nodes.Continue != "" || nodes.RemainingItemCount != nil && *nodes.RemainingItemCount != 0 {
+	cidrs := nodeNetworks(nodes)
+	if cidrs == nil {
 		return nil
-	}
-	cidrs := map[string]bool{}
-	add := func(raw string) {
-		if ip, err := netip.ParseAddr(raw); err == nil && ip.IsGlobalUnicast() && !ip.Is4In6() {
-			cidrs[netip.PrefixFrom(ip, ip.BitLen()).String()] = true
-		}
-	}
-	for _, n := range nodes.Items {
-		if n.UID != "" && n.DeletionTimestamp == nil {
-			for _, a := range n.Status.Addresses {
-				if a.Type == core.NodeInternalIP {
-					add(a.Address)
-				}
-			}
-		}
 	}
 	k := w.Registry.Client.CoreV1()
 	for _, src := range []struct{ ns, app, sa string }{
@@ -123,18 +138,14 @@ func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.N
 				continue
 			}
 			for _, addr := range p.Status.PodIPs {
-				add(addr.IP)
+				addHost(cidrs, addr.IP)
 			}
 		}
 	}
 	if len(cidrs) == 0 {
 		return nil
 	}
-	var networks []any
-	for _, cidr := range slices.Sorted(maps.Keys(cidrs)) {
-		networks = append(networks, object{"cidr": cidr})
-	}
 	parent := object{"group": policyGroup, "kind": "Server", "name": l.name()}
 	match := object{"method": "POST", "path": object{"type": "Exact", "value": "/auth/token/verify"}}
-	return authorizedRoute(l.Namespace, parent, "auth-token-verify", "NetworkAuthentication", object{"matches": []any{match}}, object{"networks": networks})
+	return authorizedRoute(l.Namespace, parent, "auth-token-verify", "NetworkAuthentication", object{"matches": []any{match}}, object{"networks": networksFor(cidrs)})
 }

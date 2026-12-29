@@ -137,14 +137,13 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 			}
 			stable := sameMesh(o, want[key])
 			if kind == "AuthorizationPolicy" {
-				auth := "MeshTLSAuthentication/"
+				// Kubelet and mTLS grants may target the same exact HTTPRoute.
+				route := "HTTPRoute/" + value(o, "spec", "targetRef", "name")
+				auth := "MeshTLSAuthentication/" + o.GetName()
 				if want["NetworkAuthentication/"+o.GetName()] != nil {
-					auth = "NetworkAuthentication/"
+					auth = "NetworkAuthentication/" + o.GetName()
 				}
-				for _, dependency := range []string{"HTTPRoute/", auth} {
-					k := dependency + o.GetName()
-					stable = stable && sameMesh(live[k], want[k])
-				}
+				stable = stable && sameMesh(live[route], want[route]) && sameMesh(live[auth], want[auth])
 			}
 			if stable {
 				continue

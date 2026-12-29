@@ -131,7 +131,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		out, observeErr = plan.desired(ctx, w.Registry, w.Installation, w.Executor)
 	}
 	if observeErr == nil && name == "os-framework" {
-		provider, e := w.provider(ctx, plan.Listeners)
+		provider, e := w.provider(ctx, &plan, &out)
 		observeErr = e
 		out.Mesh = append(out.Mesh, provider...)
 	}
