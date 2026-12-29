@@ -119,6 +119,10 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        {{- with (default dict .Values.traffic).accessMode }}
+        - name: TRAFFIC_ACCESS_MODE
+          value: {{ . | quote }}
+        {{- end }}
         - name: SHARED_LIB_PATH
           value: "{{ .Values.sharedlib }}"
         - name: BLUEZ_DBUS_PROXY_IMAGE
