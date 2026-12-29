@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/beclab/Olares/cli/cmd/ctl/settings/internal/preflight"
@@ -418,12 +420,37 @@ func userIsOwner(info *userInfo) bool {
 }
 
 func fetchUserForDelete(ctx context.Context, d Doer, username string) (*userInfo, error) {
-	path := "/api/users/" + url.PathEscape(username)
+	path := userRecordPath(username)
 	var info userInfo
 	if err := decodeObjectResult(ctx, d, path, &info); err != nil {
 		return nil, err
 	}
 	return &info, nil
+}
+
+// Keep the directory identity read before confirmation, including on transport retries.
+// A Kubernetes UID identifies the projection and cannot replace the directory UUID.
+func deleteUserPath(ctx context.Context, d Doer, username string, info *userInfo) (string, error) {
+	if info == nil || info.Name != username {
+		return "", fmt.Errorf("user details changed for %q", username)
+	}
+	path := userRecordPath(username)
+	if info.UUID != "" {
+		id, err := uuid.Parse(info.UUID)
+		if err != nil || id == uuid.Nil || id.String() != info.UUID {
+			return "", fmt.Errorf("invalid directory UUID for %q", username)
+		}
+		return path + "?uuid=" + url.QueryEscape(info.UUID), nil
+	}
+	var probe olaresInfoProbe
+	if err := decodeObjectResult(ctx, d, "/api/olares-info", &probe); err != nil {
+		return "", fmt.Errorf("check legacy user deletion support: %w", err)
+	}
+	version, err := semver.StrictNewVersion(strings.TrimPrefix(probe.OsVersion, "v"))
+	if err != nil || version.Major() != 1 || version.Minor() != 12 || version.Patch() != 8 {
+		return "", fmt.Errorf("missing directory UUID for %q", username)
+	}
+	return path, nil
 }
 
 func validateUserDeletable(username string, info *userInfo) error {
@@ -455,6 +482,10 @@ func runDelete(ctx context.Context, f *cmdutil.Factory, p deleteParams) error {
 	if err := validateUserDeletable(p.username, info); err != nil {
 		return err
 	}
+	path, err := deleteUserPath(ctx, pc.Doer, p.username, info)
+	if err != nil {
+		return err
+	}
 
 	if !p.skipConfirm {
 		fmt.Fprintf(os.Stderr, "This will permanently delete Olares user %q.\n"+
@@ -468,7 +499,6 @@ func runDelete(ctx context.Context, f *cmdutil.Factory, p deleteParams) error {
 		}
 	}
 
-	path := "/api/users/" + url.PathEscape(p.username)
 	var resp struct {
 		Name string `json:"name"`
 	}

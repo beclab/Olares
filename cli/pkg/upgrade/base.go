@@ -138,6 +138,12 @@ func (u upgraderBase) UpdateReleaseFile() []task.Interface {
 }
 
 func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
+	return u.systemComponentTasks()
+}
+
+// Run release-specific readiness checks after Helm submits both charts,
+// before updating user environments or proxies.
+func (u upgraderBase) systemComponentTasks(afterFramework ...task.Interface) []task.Interface {
 	// this task updates the version in the CR
 	// so put this at last to make the whole pipeline
 	// reentrant
@@ -169,6 +175,9 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 			Retry:  10,
 			Delay:  15 * time.Second,
 		},
+	)
+	tasks = append(tasks, afterFramework...)
+	tasks = append(tasks,
 		&task.LocalTask{
 			Name:   "UpgradeUserEnvs",
 			Action: new(terminus.CreateUserEnvConfigMap),
@@ -177,7 +186,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 		},
 		&task.LocalTask{
 			Name:   "UpgradeL4BFLProxy",
-			Action: &upgradeL4BFLProxy{Tag: "1.12.9-91599c757"},
+			Action: &upgradeL4BFLProxy{Tag: "1.12.9-ef43c22a0"},
 			Retry:  6,
 			Delay:  15 * time.Second,
 		},

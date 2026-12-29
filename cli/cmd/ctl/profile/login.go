@@ -6,16 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
 	"github.com/beclab/Olares/cli/pkg/auth"
 	"github.com/beclab/Olares/cli/pkg/cliconfig"
+	"github.com/beclab/Olares/cli/pkg/whoami"
 )
 
 type loginOptions struct {
@@ -34,7 +38,7 @@ type loginOptions struct {
 //
 // Password is read from stdin when --password-stdin is set, otherwise from
 // the controlling terminal (with input echoing disabled). Two-factor accounts
-// must supply --totp.
+// may supply --totp or enter the code at the interactive prompt.
 func NewLoginCommand() *cobra.Command {
 	o := &loginOptions{}
 	cmd := &cobra.Command{
@@ -82,6 +86,7 @@ func runLogin(ctx context.Context, o *loginOptions) error {
 	// "local@domain" (or unqualified) strings; a terminus name string would
 	// mis-parse. See auth.LoginRequest and pkg/olares.ID.
 	olaresID := string(id)
+	o.olaresID = olaresID
 
 	cfg, err := cliconfig.LoadMultiProfileConfig()
 	if err != nil {
@@ -98,12 +103,17 @@ func runLogin(ctx context.Context, o *loginOptions) error {
 		return err
 	}
 
+	// Keep the candidate in memory until both factors succeed.
+	if profile.ClientID == "" {
+		profile.ClientID = uuid.NewString()
+	}
 	tok, err := loginWithTOTPPrompt(ctx, auth.LoginRequest{
-		AuthURL:   authURL,
-		LocalName: id.Local(),
-		OlaresID:  olaresID,
-		Password:  password,
-		TOTP:      o.totp,
+		CLIClientID: profile.ClientID,
+		AuthURL:     authURL,
+		LocalName:   id.Local(),
+		OlaresID:    olaresID,
+		Password:    password,
+		TOTP:        o.totp,
 		// NeedTwoFactor=true sends targetURL=desktop.<name>/ on
 		// /api/firstfactor so Authelia evaluates its 2FA access policy
 		// and reports `fa2=true` for accounts that actually have 2FA
@@ -142,38 +152,46 @@ func runLogin(ctx context.Context, o *loginOptions) error {
 	// Best-effort: pre-fill the backend-version cache so version-aware help
 	// / subcommand visibility (settings gpu, settings network overlay) is
 	// accurate from the first command. Same downgrade-to-warning contract.
-	eagerBackendVersion(ctx, cfg, profile, tok.AccessToken)
+	result := eagerBackendVersion(ctx, cfg, profile, tok.AccessToken)
+	client := whoami.NewHTTPClientWithToken(id.SettingsURL(profile.LocalURLPrefix), profile.OlaresID, tok.AccessToken, profile.InsecureSkipVerify)
+	reportCLIName(ctx, client, result, profile)
 	return nil
 }
 
-// loginWithTOTPPrompt wraps auth.Login with one round of interactive TOTP
-// recovery: if the first attempt comes back ErrTOTPRequired (meaning the
-// account has 2FA enabled and the caller didn't supply --totp) AND we're
-// running on a TTY, prompt the user for the 6-digit code and retry once.
-//
-// If --totp was already supplied OR stdin is not a TTY (e.g. piped via
-// --password-stdin from a script), we degrade to the original error so the
-// caller knows to re-run with --totp explicitly.
-//
-// Note the retry re-issues /api/firstfactor — the server doesn't keep
-// transitional state between the two factor steps from our perspective, and
-// re-validating the password is cheap. We do NOT re-prompt the password.
+// The existing report endpoint fills an empty name but preserves user edits.
+// Earlier releases use a different device model. Never write to it.
+func reportCLIName(ctx context.Context, client whoami.Doer, backend *whoami.VersionResult, profile cliconfig.ProfileConfig) {
+	if profile.Managed || profile.ClientID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if backend == nil {
+		// Desktop may be temporarily unreachable while Settings is available.
+		// Verify the same backend through Settings before attempting any write.
+		var err error
+		backend, err = whoami.FetchAndCacheVersion(ctx, client, nil, profile.OlaresID, time.Now)
+		if err != nil {
+			return
+		}
+	}
+	if backend.Version == nil || backend.Version.LessThan(semver.MustParse("1.12.9-0")) {
+		return
+	}
+	name, err := os.Hostname()
+	if err != nil || name == "" {
+		return
+	}
+	body := map[string]string{"client_type": "cli", "client_id": profile.ClientID, "device_name": name}
+	if err := client.DoJSON(ctx, http.MethodPost, "/api/device", body, nil); err != nil {
+		fmt.Fprintln(os.Stderr, "warning: unable to report CLI device name")
+	}
+}
+
 func loginWithTOTPPrompt(ctx context.Context, req auth.LoginRequest, olaresID string) (*auth.Token, error) {
-	tok, err := auth.Login(ctx, req)
-	if err == nil {
-		return tok, nil
+	if req.TOTP == "" && term.IsTerminal(int(syscall.Stdin)) {
+		req.PromptTOTP = func() (string, error) { return promptTOTP(olaresID) }
 	}
-	if !errors.Is(err, auth.ErrTOTPRequired) || req.TOTP != "" {
-		return nil, err
-	}
-	if !term.IsTerminal(int(syscall.Stdin)) {
-		return nil, fmt.Errorf("two-factor authentication required: re-run with --totp <code>")
-	}
-	totp, perr := promptTOTP(olaresID)
-	if perr != nil {
-		return nil, perr
-	}
-	req.TOTP = totp
 	return auth.Login(ctx, req)
 }
 

@@ -77,6 +77,7 @@ last_login_time, and zone.
 //     identity.
 type userInfo struct {
 	UID               string   `json:"uid"`
+	UUID              string   `json:"uuid,omitempty"`
 	Name              string   `json:"name"`
 	DisplayName       string   `json:"display_name"`
 	Description       string   `json:"description"`

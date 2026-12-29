@@ -80,6 +80,8 @@ spec:
       labels:
         app: vault-server
     spec:
+      serviceAccountName: bfl-vault
+      automountServiceAccountToken: false
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -109,11 +111,29 @@ spec:
             value: os_framework_vault
       containers:
       - name: vault-server
-        image: beclab/vault-server:v1.13.13
+        image: beclab/vault-server:v1.13.37
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
+        - name: vault-revoke
+          containerPort: 3199
         env:
+        - name: DEVICE_SERVICE_URL
+          value: http://device.{{ .Release.Namespace }}.svc.cluster.local
+        - name: PL_VAULT_CLEANUP_SA_DIR
+          value: /var/run/secrets/olares/vault
+        - name: PL_VAULT_CLEANUP_MODE
+          value: deletions
+        - name: PL_VAULT_DEVICE_SA_DIR
+          value: /var/run/secrets/olares/vault
+        - name: PL_VAULT_REVOKE_SA_DIR
+          value: /var/run/secrets/olares/vault
+        - name: PL_VAULT_REVOKE_PORT
+          value: "3199"
+        - name: PL_VAULT_VPN_PROVIDER_URL
+          value: http://headscale-authkey-svc.os-network.svc:9000
+        - name: PL_VAULT_VPN_SA_DIR
+          value: /var/run/secrets/olares/headscale
         - name: AUTH_URL
           value: http://authelia-backend:9091
         - name: PL_DATA_BACKEND
@@ -151,12 +171,18 @@ spec:
         - name: TERMINUSD_HOST
           value: master-node:18088
         volumeMounts:
+        - name: vault-identity
+          mountPath: /var/run/secrets/olares/vault
+          readOnly: true
+        - name: vault-headscale
+          mountPath: /var/run/secrets/olares/headscale
+          readOnly: true
         - name: vault-data
           mountPath: /padloc/packages/server/data
         - name: vault-attach
           mountPath: /padloc/packages/server/attachments
       - name: vault-admin
-        image: beclab/vault-admin:v1.13.1
+        image: beclab/vault-admin:v1.13.37
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3010
@@ -177,6 +203,24 @@ spec:
         options:
           - name: single-request-reopen
       volumes:
+      - name: vault-identity
+        projected:
+          sources:
+          - serviceAccountToken:
+              expirationSeconds: 3600
+              path: token
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+              - key: ca.crt
+                path: ca.crt
+      - name: vault-headscale
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: headscale-authkey-svc.os-network.svc
+              expirationSeconds: 600
+              path: token
       - name: vault-data
         hostPath:
           type: DirectoryOrCreate
@@ -204,17 +248,10 @@ spec:
       protocol: TCP
       port: 3010
       targetPort: 3010
-
----
-apiVersion: apr.bytetrade.io/v1alpha1
-kind: SysEventRegistry
-metadata:
-  name: vault-user-delete-cb
-  namespace: {{ .Release.Namespace }}
-spec:
-  type: subscriber
-  event: user.delete
-  callback: http://vault-server.{{ .Release.Namespace }}:3010/callback/delete
+    - name: vault-revoke
+      protocol: TCP
+      port: 3199
+      targetPort: vault-revoke
 
 ---
 apiVersion: apr.bytetrade.io/v1alpha1
@@ -258,4 +295,3 @@ spec:
           pub: allow
           sub: deny
     user: os-vault-server
-

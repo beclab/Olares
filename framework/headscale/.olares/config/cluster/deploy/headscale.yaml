@@ -106,7 +106,7 @@ rules:
   - apiGroups: ["app.bytetrade.io"]
     resources: ["applications"]
     verbs: ["list", "watch"]
-  # The API wrapper authenticates Tailscale bootstrap requests with TokenReview.
+  # The wrapper reviews separate Tailscale bootstrap and Vault audiences.
   - apiGroups: ["authentication.k8s.io"]
     resources: ["tokenreviews"]
     verbs: ["create"]
@@ -1021,11 +1021,15 @@ spec:
               mountPath: /etc/nginx/conf.d
               readOnly: true
         - name: headscale-api-wrapper
-          image: beclab/headscale-api-wrapper:v0.2.14
+          image: beclab/headscale-api-wrapper:v0.2.15
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
             - |
+              until wget -q -T 5 -O /dev/null http://authelia-backend.os-framework.svc:9091/readyz; do
+                echo "waiting for Authelia session takeover"
+                sleep 2
+              done
               key_file=/var/run/headscale-auth/headscale.apikey
               until test -s "$key_file"; do
                 echo "waiting for the Headscale API-wrapper key"
@@ -1047,9 +1051,13 @@ spec:
             - name: authkey
               containerPort: 9000
               protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: authkey
+            periodSeconds: 5
           env:
             - name: TOKEN_VERIFY_URL
-              value: http://lldap-service.os-platform:17170/auth/token/verify
+              value: http://authelia-backend.os-framework.svc.cluster.local:9091/auth/token/verify
             - name: LLDAP_READONLY_URL
               value: http://lldap-service.os-platform:17171
             - name: HEADSCALE_USER_SYNC_INTERVAL
@@ -1658,3 +1666,50 @@ spec:
             name: tailscale-dns
         - name: dns-runtime
           emptyDir: {}
+
+# os-network-np also grants access to user-internal namespaces. An ordered
+# Calico rule protects port 9000 even when that namespace policy is recreated.
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: headscale-vault-ingress
+  namespace: os-network
+spec:
+  order: 100
+  selector: "app == 'headscale'"
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: "projectcalico.org/name == 'os-framework'"
+        selector: "app == 'vault-server'"
+        serviceAccounts:
+          names: [bfl-vault]
+      destination:
+        ports: [9000]
+    - action: Deny
+      protocol: TCP
+      destination:
+        ports: [9000]
+---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: headscale-verify-via-authelia
+  namespace: os-framework
+spec:
+  order: 100
+  selector: "app == 'authelia-backend'"
+  types: [Ingress]
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: "projectcalico.org/name == 'os-network'"
+        selector: "app == 'headscale'"
+        serviceAccounts:
+          names: [headscale-dns-renderer]
+      destination:
+        ports: [9091]
