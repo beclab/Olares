@@ -233,6 +233,9 @@ metadata:
     helm.sh/hook: pre-install,pre-upgrade
     helm.sh/hook-weight: "-10"
     helm.sh/hook-delete-policy: before-hook-creation
+    # An earlier release may still list the same name as a regular resource.
+    # Preserve the new hook when Helm prunes that old manifest during upgrade.
+    helm.sh/resource-policy: keep
   # Keep these policies during app-service security controller reconciliation.
   labels:
     app.kubernetes.io/managed-by: app-service

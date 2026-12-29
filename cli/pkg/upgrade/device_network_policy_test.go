@@ -43,6 +43,7 @@ func TestDeviceUserServiceNetworkPolicies(t *testing.T) {
 					Metadata   struct {
 						Name, Namespace string
 						Labels          map[string]string
+						Annotations     map[string]string
 					}
 					Spec map[string]any
 				}
@@ -61,6 +62,12 @@ func TestDeviceUserServiceNetworkPolicies(t *testing.T) {
 				require.Equal(t, "allow-user-service-to-"+target, doc.Metadata.Name)
 				require.Equal(t, "networking.k8s.io/v1", doc.APIVersion)
 				require.Equal(t, "os-framework", doc.Metadata.Namespace)
+				require.Equal(t, map[string]string{
+					"helm.sh/hook":               "pre-install,pre-upgrade",
+					"helm.sh/hook-weight":        "-10",
+					"helm.sh/hook-delete-policy": "before-hook-creation",
+					"helm.sh/resource-policy":    "keep",
+				}, doc.Metadata.Annotations)
 				require.Equal(t, map[string]string{
 					"app.kubernetes.io/managed-by": "app-service",
 					"app.kubernetes.io/component":  "route-control",
