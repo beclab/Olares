@@ -27,9 +27,19 @@ spec:
            (object == null ||
              (has(object.metadata.labels) &&
               object.metadata.labels[?'access.olares.io/network-uid'].orValue('') == namespaceObject.metadata.labels['access.olares.io/network-uid'] &&
-              object.spec.policyTypes == ['Ingress'] &&
-              (!has(object.spec.egress) || size(object.spec.egress) == 0)))) :
+              ((object.spec.policyTypes == ['Ingress'] && (!has(object.spec.egress) || size(object.spec.egress) == 0)) ||
+               (object.metadata.name.matches('^egress-[a-f0-9]{32}$') && object.spec.policyTypes == ['Egress'] &&
+                (!has(object.spec.ingress) || size(object.spec.ingress) == 0)))))) :
           (!variables.enrolled ||
+           (request.operation == 'UPDATE' && has(oldObject.metadata.deletionTimestamp) &&
+            has(oldObject.metadata.finalizers) && object.spec == oldObject.spec &&
+            has(object.metadata.labels) == has(oldObject.metadata.labels) &&
+            (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+            has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+            (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+            (!has(object.metadata.finalizers) ||
+             (size(object.metadata.finalizers) < size(oldObject.metadata.finalizers) &&
+              object.metadata.finalizers.all(f, f in oldObject.metadata.finalizers)))) ||
            (request.operation == 'DELETE' && namespaceObject.status.phase == 'Terminating' &&
             request.userInfo.username in ['system:serviceaccount:kube-system:namespace-controller','system:kube-controller-manager']))
       message: The enrolled namespace has a single network writer.
@@ -55,12 +65,24 @@ spec:
       expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
     - name: priorInstallation
       expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
+    - name: role
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
+    - name: priorRole
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
+    - name: canEnroll
+      expression: >-
+        request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
+        variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
+        authorizer.group('').resource('namespaces').name(request.name).check('enroll-network').allowed()
   validations:
     - expression: >-
+        variables.role == variables.priorRole ||
+        (variables.role == 'peer' && object.metadata.name in
+         ['os-platform','os-framework','os-network','os-gateway','os-mesh'] && variables.canEnroll)
+      message: Only the installer may register a platform peer before network transfer.
+    - expression: >-
         (variables.scope == variables.priorScope && variables.installation == variables.priorInstallation) ||
-        (request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
-         variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
-         authorizer.requestResource.check('enroll-network').allowed())
+        variables.canEnroll
       message: Network enrollment is bound to the current namespace generation.
 {{- range $policy := list "olares-network-writer" "olares-network-enrollment" }}
 ---

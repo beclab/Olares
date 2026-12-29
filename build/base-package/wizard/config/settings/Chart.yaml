@@ -1,5 +1,7 @@
 apiVersion: v2
 name: settings
+annotations:
+  access.olares.io/traffic-controller: "true"
 description: A Helm chart for Kubernetes
 maintainers:
 - name: bytetrade

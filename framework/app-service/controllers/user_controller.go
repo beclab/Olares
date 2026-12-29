@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"time"
 
 	natsevent "github.com/beclab/Olares/framework/app-service/pkg/event"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	traffic "github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/controller"
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
@@ -355,6 +358,9 @@ func (r *UserController) handleUserCreation(ctx context.Context, user *iamv1alph
 
 	// Create user resources
 	err = r.createUserResources(ctx, user)
+	if errors.Is(err, traffic.ErrTenantPending) {
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
 	if err != nil {
 		klog.Errorf("failed to create user resource %v", err)
 		updateErr := r.updateUserStatus(ctx, user, "Failed", fmt.Sprintf("Failed to create user resources: %v", err))
@@ -516,10 +522,26 @@ func (r *UserController) createNamespace(ctx context.Context, user *iamv1alpha2.
 			},
 		},
 	}
+	pin := os.Getenv("TRAFFIC_ENTRY_UID")
+	if pin != "" {
+		ns.Annotations[traffic.RuntimeTenant] = pin
+		ns.Annotations[traffic.TenantUID] = string(user.UID)
+		ns.Labels = map[string]string{security.NamespaceTypeLabel: security.UserSpace, security.NamespaceOwnerLabel: user.Name}
+	}
 	err = r.Create(ctx, &ns)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
 		klog.Errorf("failed to create user-space namespace %v", err)
 		return err
+	}
+
+	if pin != "" {
+		live, err := client.New(r.KubeConfig, client.Options{Scheme: r.Scheme()})
+		if err != nil {
+			return err
+		}
+		if err = traffic.EnrollTenant(ctx, live, user, creatorUser.Name, types.UID(pin)); err != nil {
+			return err
+		}
 	}
 
 	// create user-system namespace

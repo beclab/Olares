@@ -3,6 +3,7 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -33,7 +35,8 @@ const (
 
 // Inventory lives in the controller namespace. It carries references, never live policy specs.
 type Inventory struct {
-	Previous                 map[string]string
+	Workload                 types.UID         `json:"Workload,omitempty"`
+	Previous                 map[string]string `json:"Previous,omitempty"` // Legacy inventory, never a source of grants.
 	Withdrawn                []types.UID
 	UID                      types.UID
 	Owner                    string
@@ -51,7 +54,12 @@ type Source struct {
 }
 
 type Controller struct {
-	stage func(context.Context, *core.ConfigMap) error
+	nodes      client.Reader
+	reader     client.Reader
+	enroll     func(context.Context, network.Binding) error
+	sweep      func(context.Context, *core.ConfigMap, network.Binding) error
+	activation func(context.Context, network.Inputs, bool) (bool, error)
+	stage      func(context.Context, *core.ConfigMap) error
 	client.Client
 	Live                  client.Reader
 	Installation, Account types.UID
@@ -123,13 +131,30 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	tracked := false
 	defer func() {
 		if tracked {
-			c.status.record(name, err == nil)
+			c.status.record(name, err == nil || errors.Is(err, errRetired))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var cm core.ConfigMap
 	if err = c.Live.Get(ctx, key, &cm); err != nil {
+		if apierrors.IsNotFound(err) {
+			c.status.mu.Lock()
+			_, trackedBefore := c.status.success[name]
+			c.status.mu.Unlock()
+			if !trackedBefore {
+				return result, nil
+			}
+			var space core.Namespace
+			if e := c.Live.Get(ctx, client.ObjectKey{Name: name}, &space); apierrors.IsNotFound(e) || e == nil && space.DeletionTimestamp != nil {
+				c.status.swept.Delete(name)
+				c.status.verified.Delete(name)
+				c.status.mu.Lock()
+				delete(c.status.success, name)
+				c.status.mu.Unlock()
+				return result, nil
+			}
+		}
 		c.status.invalidate(name)
 		if apierrors.IsNotFound(err) {
 			return result, nil
@@ -152,9 +177,29 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 		return result, err
 	}
 	in := network.Inputs{Target: target, State: inv.State, Internal: inv.Internal, WebhookHosts: inv.WebhookHosts, ProbeHosts: inv.ProbeHosts, Wizard: inv.Wizard}
-	if inv.Wizard != nil || len(inv.WebhookHosts)+len(inv.ProbeHosts) > 0 {
+	var withdrawn error
+	if inv.Workload != "" {
+		if e := c.workload(ctx, &cm, &in, inv.Workload); e != nil {
+			if !gone(e) {
+				return result, e
+			}
+			// A lost identity may only retain default isolation. A transient
+			// read error above must never be interpreted as a revocation.
+			c.status.verified.Delete(name)
+			withdrawn = fmt.Errorf("%w: %s", errRetired, name)
+			in = network.Inputs{Target: target, State: network.Revoked}
+		}
+	}
+	if withdrawn == nil && (inv.Workload != "" || target.Owner != "" || network.SystemPeer(target.Namespace) || inv.Wizard != nil || len(inv.WebhookHosts)+len(inv.ProbeHosts) > 0) {
 		in.Nodes = &core.NodeList{}
-		if err = c.List(ctx, in.Nodes); err != nil {
+		if c.nodes != nil && inv.Wizard == nil && len(inv.WebhookHosts)+len(inv.ProbeHosts) == 0 {
+			// The manager cache is a complete local index; it has no API pages.
+			var cached core.NodeList
+			if err = c.nodes.List(ctx, &cached); err != nil {
+				return result, err
+			}
+			in.Nodes.Items = cached.Items
+		} else if err = c.Live.List(ctx, in.Nodes); err != nil {
 			return result, err
 		}
 	}
@@ -163,17 +208,15 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 		return result, err
 	}
 	current := map[string]*net.NetworkPolicy{}
-	if list.Continue != "" {
+	if list.Continue != "" || list.RemainingItemCount != nil && *list.RemainingItemCount != 0 {
 		return result, errors.New("partial network policy inventory")
 	}
 	for i := range list.Items {
 		p := &list.Items[i]
-		owned := p.Labels[network.ManagedBy] == network.Executor && p.Labels[network.ScopeLabel] == string(inv.UID) && p.Annotations[Installation] == string(c.Installation)
-		pinned := p.UID != "" && p.ResourceVersion != "" && inv.Previous[p.Name] == string(p.UID)+"/"+p.ResourceVersion
-		if (!owned && !pinned) || p.DeletionTimestamp != nil || len(p.OwnerReferences)+len(p.Finalizers) > 0 || len(p.Spec.Egress) > 0 || !slices.Equal(p.Spec.PolicyTypes, []net.PolicyType{net.PolicyTypeIngress}) {
-			return result, fmt.Errorf("unowned policy %s/%s", name, p.Name)
+		if p.UID == "" || p.ResourceVersion == "" || p.DeletionTimestamp != nil {
+			return result, fmt.Errorf("incomplete or terminating policy %s/%s", name, p.Name)
 		}
-		if inv.State == network.InitialIsolation && (p.Name != "others-np" || len(p.Spec.Ingress) != 0) {
+		if inv.State == network.InitialIsolation && (!c.owns(p, inv.UID) || p.Name != "others-np" || len(p.Spec.Ingress) != 0) {
 			return result, errors.New("cannot bootstrap over existing grants")
 		}
 		current[p.Name] = p
@@ -184,6 +227,9 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 			return result, errors.New("missing withdrawal generation")
 		}
 		for name, p := range current {
+			if !c.owns(p, inv.UID) {
+				continue
+			}
 			next := network.WithdrawSource(p, uid)
 			if next == nil {
 				continue
@@ -195,6 +241,11 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 				return result, err
 			}
 			current[name] = next
+		}
+	}
+	if (name == "os-protected" || network.SystemPeer(target.Namespace)) && inv.State == network.Complete && c.enroll != nil {
+		if err = c.runtimeSources(ctx, &inv, name); err != nil {
+			return result, err
 		}
 	}
 	for _, src := range inv.Dependencies {
@@ -213,8 +264,44 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	if err != nil {
 		return result, err
 	}
+	if c.sweep != nil && name != "os-framework" && name != "os-protected" {
+		if err = c.sweep(ctx, &cm, target); err != nil {
+			return result, err
+		}
+	}
+	var activationErr error
+	if inv.Wizard != nil {
+		ready := false
+		if c.activation != nil {
+			ready, activationErr = c.activation(ctx, in, current["wizard-entry"] != nil)
+		}
+		if !ready {
+			desired = slices.DeleteFunc(desired, func(p net.NetworkPolicy) bool { return p.Name == "wizard-entry" })
+		}
+	}
+	desired = preserveEgress(target.Namespace, current, desired)
 	if err = c.apply(ctx, &cm, target, current, desired); err != nil {
 		return result, err
+	}
+	if withdrawn != nil {
+		return result, withdrawn
+	}
+	if inv.Workload != "" {
+		c.status.verified.Store(name, workloadPin{inv.UID, inv.Workload})
+	}
+	if activationErr != nil {
+		return result, activationErr
+	}
+	if inv.Workload == "" && target.Owner != "" && c.enroll != nil && target.Namespace.Labels["gateway.olares.io/entry-enabled"] == "true" {
+		if err := c.enroll(ctx, target); err != nil {
+			return result, err
+		}
+	}
+	if inv.Workload != "" {
+		return reconcile.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+	if inv.Wizard != nil || target.Owner != "" && target.Namespace.Labels["gateway.olares.io/entry-enabled"] == "true" {
+		return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 	return reconcile.Result{RequeueAfter: time.Minute}, nil
 }
@@ -234,7 +321,62 @@ func (c *Controller) check(ctx context.Context, cm *core.ConfigMap, target netwo
 	if b.Namespace.ResourceVersion != target.Namespace.ResourceVersion {
 		return errors.New("target changed")
 	}
-	return ctx.Err()
+	return c.identity(ctx)
+}
+
+func hasIsolation(policies map[string]*net.NetworkPolicy) bool {
+	for _, p := range policies {
+		s := p.Spec
+		if slices.Contains(s.PolicyTypes, net.PolicyTypeIngress) && len(s.Ingress) == 0 && len(s.PodSelector.MatchLabels)+len(s.PodSelector.MatchExpressions) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) owns(p *net.NetworkPolicy, uid types.UID) bool {
+	return p.Labels[network.ManagedBy] == network.Executor && p.Labels[network.ScopeLabel] == string(uid) &&
+		p.Annotations[Installation] == string(c.Installation) && len(p.OwnerReferences) == 0 && len(p.Finalizers) == 0
+}
+
+func (c *Controller) remove(ctx context.Context, cm *core.ConfigMap, target network.Binding, p *net.NetworkPolicy) error {
+	if err := c.check(ctx, cm, target); err != nil {
+		return err
+	}
+	if p.UID == "" || p.ResourceVersion == "" {
+		return errors.New("policy missing deletion preconditions")
+	}
+	if err := c.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}); err != nil {
+		return err
+	}
+	if len(p.Finalizers) > 0 {
+		return fmt.Errorf("waiting for network policy %s/%s finalizers", p.Namespace, p.Name)
+	}
+	return nil
+}
+
+// Ingress takeover must not silently drop existing egress isolation. Rebuild
+// the independent egress half first, without inheriting labels or ingress grants.
+// Identical specs share a name so retries never accumulate duplicates.
+func preserveEgress(ns *core.Namespace, current map[string]*net.NetworkPolicy, desired []net.NetworkPolicy) []net.NetworkPolicy {
+	isolated := map[string]net.NetworkPolicy{}
+	for _, old := range current {
+		if !slices.Contains(old.Spec.PolicyTypes, net.PolicyTypeEgress) {
+			continue
+		}
+		spec := net.NetworkPolicySpec{PodSelector: old.Spec.PodSelector, PolicyTypes: []net.PolicyType{net.PolicyTypeEgress}, Egress: old.Spec.Egress}
+		raw, _ := json.Marshal(spec)
+		name := fmt.Sprintf("egress-%x", sha256.Sum256(raw))[:39]
+		isolated[name] = net.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Name, Labels: map[string]string{network.ManagedBy: network.Executor, network.ScopeLabel: string(ns.UID)}}, Spec: spec}
+	}
+	if len(isolated) == 0 {
+		return desired
+	}
+	rules := make([]net.NetworkPolicy, 0, len(isolated)+len(desired))
+	for _, k := range slices.Sorted(maps.Keys(isolated)) {
+		rules = append(rules, isolated[k])
+	}
+	return append(rules, desired...)
 }
 
 func (c *Controller) apply(ctx context.Context, cm *core.ConfigMap, target network.Binding, current map[string]*net.NetworkPolicy, desired []net.NetworkPolicy) error {
@@ -247,7 +389,28 @@ func (c *Controller) apply(ctx context.Context, cm *core.ConfigMap, target netwo
 			"access.olares.io/network-count":    strconv.Itoa(len(desired))}
 		old := current[want.Name]
 		delete(current, want.Name)
-		if old != nil && old.Labels[network.ManagedBy] == network.Executor && maps.Equal(old.Annotations, want.Annotations) && old.Labels[network.ScopeLabel] == string(target.UID) && reflect.DeepEqual(old.Spec, want.Spec) {
+		if old != nil && !c.owns(old, target.UID) {
+			// A colliding legacy default deny may be the last isolation policy.
+			// Keep an independent deny until the new baseline is in place.
+			if want.Name == "others-np" && !hasIsolation(current) {
+				if err := c.check(ctx, cm, target); err != nil {
+					return err
+				}
+				guard := want.DeepCopy()
+				guard.Name, guard.GenerateName = "", "olares-isolation-"
+				if err := c.Create(ctx, guard); err != nil {
+					return err
+				}
+				// Keep the guard across failures and retire it with the old policies
+				// once every replacement has been written.
+				current[guard.Name] = guard
+			}
+			if err := c.remove(ctx, cm, target, old); err != nil {
+				return err
+			}
+			old = nil
+		}
+		if old != nil && maps.Equal(old.Annotations, want.Annotations) && maps.Equal(old.Labels, want.Labels) && reflect.DeepEqual(old.Spec, want.Spec) {
 			continue
 		}
 		if err := c.check(ctx, cm, target); err != nil {
@@ -267,13 +430,7 @@ func (c *Controller) apply(ctx context.Context, cm *core.ConfigMap, target netwo
 		}
 	}
 	for _, old := range current {
-		if err := c.check(ctx, cm, target); err != nil {
-			return err
-		}
-		if old.UID == "" || old.ResourceVersion == "" {
-			return errors.New("policy missing deletion preconditions")
-		}
-		if err := c.Delete(ctx, old, client.Preconditions{UID: &old.UID, ResourceVersion: &old.ResourceVersion}); err != nil {
+		if err := c.remove(ctx, cm, target, old); err != nil {
 			return err
 		}
 	}

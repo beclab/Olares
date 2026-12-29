@@ -4,8 +4,6 @@ package trafficpolicy
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -23,18 +21,30 @@ const (
 	executorUID  = "access.olares.io/executor-uid"
 )
 
-var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
-
 type Rollout struct {
+	guarded      bool
+	projections  map[string]string
+	activated    bool
+	wizard       *Bootstrap
+	tenants      map[string]types.UID
+	workloads    map[string]types.UID
+	upgrade      bool
+	replicas     []ReplicaPin
+	userSpace    string
 	uid, account types.UID
 	image        string
+	owner        types.UID
+	sources      map[string]types.UID
+	bundle       []byte
+	l4           string
+	key          types.UID
 }
 
 func (r *Rollout) Values() map[string]any { return map[string]any{"image": r.image} }
 func CheckPrerequisites(ctx context.Context, k kubernetes.Interface) error {
 	ready := false
 	for _, agent := range []struct{ namespace, name string }{
-		{"kube-system", "calico-node"}, {"calico-system", "calico-node"}, {"kube-system", "cilium"},
+		{"kube-system", "calico-node"}, {"calico-system", "calico-node"},
 	} {
 		d, err := k.AppsV1().DaemonSets(agent.namespace).Get(ctx, agent.name, meta.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -49,7 +59,7 @@ func CheckPrerequisites(ctx context.Context, k kubernetes.Interface) error {
 		}
 	}
 	if !ready {
-		return fmt.Errorf("no ready Calico or Cilium policy agent")
+		return fmt.Errorf("no ready Calico policy agent")
 	}
 	dns, err := k.AppsV1().Deployments("kube-system").Get(ctx, "coredns", meta.GetOptions{})
 	if err != nil {
@@ -62,20 +72,30 @@ func CheckPrerequisites(ctx context.Context, k kubernetes.Interface) error {
 }
 
 func WaitPrerequisites(ctx context.Context, k kubernetes.Interface) error {
+	return waitReady(ctx, 5*time.Minute, "network prerequisites", func(ctx context.Context) error { return CheckPrerequisites(ctx, k) })
+}
+
+func waitReady(ctx context.Context, timeout time.Duration, what string, check func(context.Context) error) error {
 	var last error
-	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
-		last = CheckPrerequisites(ctx, k)
+	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
+		last = check(ctx)
+		if apierrors.IsForbidden(last) || apierrors.IsUnauthorized(last) || apierrors.IsInvalid(last) || apierrors.IsBadRequest(last) {
+			return false, last
+		}
 		return last == nil, nil
 	})
 	if err != nil {
-		return fmt.Errorf("network prerequisites (%v): %w", last, err)
+		if last != nil && ctx.Err() == nil && err == context.DeadlineExceeded {
+			return fmt.Errorf("%s: %w: %w", what, last, err)
+		}
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
 }
 
 func Prepare(ctx context.Context, k kubernetes.Interface, image string) (*Rollout, error) {
-	if !strings.HasPrefix(image, "beclab/app-service@") || !imageDigest.MatchString(strings.TrimPrefix(image, "beclab/app-service@")) {
-		return nil, fmt.Errorf("unverified network image")
+	if image == "" {
+		return nil, fmt.Errorf("missing controller image")
 	}
 	r := &Rollout{image: image}
 	ns, sa, err := bootstrap(ctx, k)
