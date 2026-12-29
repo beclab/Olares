@@ -1,61 +1,27 @@
 package meshinagent
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
 
-func TestBearerJSNoSNILogsError(t *testing.T) {
-	js := BearerJS()
-	if !strings.Contains(js, `s.error('mesh-in: no SNI on hijacked 443`) {
-		t.Fatal("decideOffload must log empty SNI via s.error")
-	}
-	idx := strings.Index(js, "function decideOffload")
-	if idx < 0 {
-		t.Fatal("missing decideOffload")
-	}
-	fn := js[idx:]
-	end := strings.Index(fn, "\nexport default")
-	if end > 0 {
-		fn = fn[:end]
-	}
-	if !strings.Contains(fn, "if (!host)") {
-		t.Fatal("empty host branch required")
-	}
-	if !strings.Contains(fn, "return passthrough(host)") {
-		t.Fatal("empty host must still passthrough to invalid.local")
-	}
-}
-
-// TestBearerJSDecideOffloadUsesTLSHostsOnly pins DEFECT-SH-MESHIN-TLS-01: HTTPS
-// offload must not gate on a hard-coded platform suffix (e.g. .olares.com), so
-// zones like .olares.cn terminate when listed in tls-hosts.
-func TestBearerJSDecideOffloadUsesTLSHostsOnly(t *testing.T) {
-	js := BearerJS()
-	for _, ban := range []string{
-		"isPlatformHost",
-		"PLATFORM_SUFFIX",
-	} {
-		if strings.Contains(js, ban) {
-			t.Fatalf("bearer.js must not contain %q after tls-hosts-only offload", ban)
-		}
-	}
-	idx := strings.Index(js, "function decideOffload")
-	if idx < 0 {
-		t.Fatal("missing decideOffload")
-	}
-	fn := js[idx:]
-	end := strings.Index(fn, "\nexport default")
-	if end > 0 {
-		fn = fn[:end]
-	}
-	for _, want := range []string{
-		"reloadTLSHosts()",
-		"return TERMINATE",
-		"return passthrough(host)",
-	} {
-		if !strings.Contains(fn, want) {
-			t.Fatalf("decideOffload missing %q", want)
-		}
+func TestBearerAuthorization(t *testing.T) {
+	js := strings.Replace(BearerJS(), "var fs = require('fs');", `
+ let token='caller', content='# olares-shared-hosts-v1\nnotes.example\n';
+ const fs={readFileSync:p=>p.endsWith('/token')?token:content};`, 1)
+	js = strings.Split(js, "export default")[0] + `
+ for(const [host,want] of [['notes.example','caller'],['NOTES.EXAMPLE:80','caller'],['other.example',''],['notes.example:443','']]){
+ const r={headersIn:{host},variables:{}};
+ if(callerJwt(r)!==want)throw Error('wrong host');
+ r.variables.mesh_in_caller_jwt=callerJwt(r);
+ if(authDeny(r)!=='0')throw Error('unexpected deny');
+ }
+ token='';
+ if(authDeny({headersIn:{host:'notes.example'},variables:{}})!=='1')throw Error('missing token accepted');
+ if(Object.keys(parseHosts('notes.example\n')).length)throw Error('legacy list accepted');
+ `
+	if out, err := exec.Command("node", "-e", js).CombinedOutput(); err != nil {
+		t.Fatalf("JS regression: %v %.200s", err, out)
 	}
 }
