@@ -2,9 +2,11 @@ package projection
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
@@ -15,6 +17,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/json"
 )
@@ -23,6 +26,8 @@ const PlanPrefix = "mesh-"
 
 type Worker struct {
 	access.RequestReconciler
+	candidates client.Reader
+	swept      *sync.Map
 }
 
 func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool) error {
@@ -41,7 +46,7 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 	if err := ctrl.NewControllerManagedBy(mgr).Named("access-request").For(req).Complete(r); err != nil {
 		return err
 	}
-	return ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").For(&core.ConfigMap{}).Complete(Worker{r})
+	return ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").For(&core.ConfigMap{}).Complete(Worker{RequestReconciler: r, candidates: mgr.GetAPIReader(), swept: &sync.Map{}})
 }
 
 // One inventory per receiver namespace. Retain its deny listeners even
@@ -90,6 +95,9 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	}
 	var out Output
 	observeErr := plan.enroll(ctx, w.Registry, w.Installation)
+	if observeErr == nil && len(plan.Pins) > 0 {
+		observeErr = plan.attachRequests(ctx, w.Registry, w.Installation, w.candidates)
+	}
 	if observeErr == nil {
 		out, observeErr = plan.desired(ctx, w.Registry, w.Installation, w.Executor)
 	}
@@ -99,6 +107,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 			return reconcile.Result{}, errors.Join(err, observeErr)
 		}
 	}
+	store.takeover = observeErr == nil && w.swept != nil && (name == "os-framework" || name == "os-protected")
 	done, err := store.Apply(ctx, out.Mesh)
 	if err != nil {
 		return reconcile.Result{}, errors.Join(err, observeErr)
@@ -112,6 +121,18 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	if err := check(ctx); err != nil {
 		return reconcile.Result{}, err
 	}
+	// Network bootstrap runs before receiver discovery. Only retire legacy
+	// receiver policies after reading back the replacement mesh projection.
+	if store.takeover {
+		revision := string(cm.UID) + "/" + cm.ResourceVersion
+		if prev, _ := w.swept.Load(name); prev != revision {
+			if err = store.PruneLegacy(ctx); err != nil {
+				return reconcile.Result{}, err
+			}
+			w.swept.Store(name, revision)
+		}
+	}
+	plan.projection = fmt.Sprintf("%x", sha256.Sum256([]byte(cm.Data["inventory"])))
 	reported, err := plan.report(ctx, w.Registry, out.matched)
 	if err != nil {
 		return reconcile.Result{}, err
