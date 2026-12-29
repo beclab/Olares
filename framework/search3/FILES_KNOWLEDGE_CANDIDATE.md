@@ -1,5 +1,18 @@
 # Files RAG candidate image integration (not a release)
 
+## Architecture change: no Authelia modifications
+
+Authelia #78 and #79 are CLOSED, unmerged, at the user's request. This
+candidate restores the unchanged baseline Authelia image. Do not deploy this
+image set yet: the Files/Search3 candidates and the stacked platform wiring
+still depend on the withdrawn `/api/knowledge/principal` interface. They must
+be replaced and re-tested against existing platform authentication first.
+
+The live test host has NOT been rolled back by this manifest change. The
+previous passing tests below are historical, not acceptance of the new design.
+Router/Lares application chart upgrades are deferred; do not merge this PR or
+upgrade the host OS. The remaining text records the previous candidate only.
+
 Stacked on Olares #4758. Merge the platform wiring first and retarget this PR
 to the personal release-1.12.9 baseline. Do not merge or upgrade an entire OS
 merely to test these three image substitutions. No Mesh platform upgrade is
