@@ -110,7 +110,7 @@ func label(s string) bool { return len(validation.IsDNS1123Label(s)) == 0 }
 func reservedPort(port int32) bool {
 	switch port {
 	case 4140, constants.LinkerdInboundPort, constants.LinkerdAdminPort, constants.LinkerdTapPort,
-		meshinagent.HTTPListenPort, meshinagent.HTTPSListenPort, meshinagent.HTTPSTerminatePort:
+		meshinagent.HTTPListenPort, 16443, 16444: // Reserve legacy listeners during rolling upgrades.
 		return true
 	}
 	return false

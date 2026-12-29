@@ -81,7 +81,7 @@ func TestMaterializeHostLogicalPattern(t *testing.T) {
 	}
 }
 
-func TestEnumerateHostsSplitsAuthAndTLSByEntranceClass(t *testing.T) {
+func TestEnumerateAuthorizedHosts(t *testing.T) {
 	srrs := []srrv1alpha1.SharedRouteRegistry{
 		{
 			Spec: srrv1alpha1.SharedRouteRegistrySpec{
@@ -104,7 +104,7 @@ func TestEnumerateHostsSplitsAuthAndTLSByEntranceClass(t *testing.T) {
 			},
 		},
 	}
-	auth, tlsHosts := enumerateHostsForViewer("alice", srrs, "olares.com")
+	auth := enumerateHostsForViewer("alice", srrs, "olares.com")
 	wantAuth := map[string]bool{
 		"abcd1234.alice.olares.com":  true,
 		"deadbeef.shared.olares.com": true,
@@ -118,77 +118,12 @@ func TestEnumerateHostsSplitsAuthAndTLSByEntranceClass(t *testing.T) {
 			t.Fatalf("unexpected auth host %q", h)
 		}
 	}
-	if len(tlsHosts) != 1 || tlsHosts[0] != "abcd1234.alice.olares.com" {
-		t.Fatalf("tls=%v, want only application viewer host", tlsHosts)
-	}
 }
 
-func TestBuildSharedHostsConfigMapDataWritesTLSKey(t *testing.T) {
-	data := buildSharedHostsConfigMapData([]SharedHostsTarget{{
-		CallerNamespace: "chat-alice",
-		Viewer:          "alice",
-		Hosts:           []string{"abcd1234.alice.olares.com", "deadbeef.shared.olares.com"},
-		TLSHosts:        []string{"abcd1234.alice.olares.com"},
-	}})
-	authBody := data[constants.MeshInSharedHostsFileName]
-	tlsBody := data[constants.MeshInTLSHostsFileName]
-	if !strings.Contains(authBody, "deadbeef.shared.olares.com") || !strings.Contains(authBody, "abcd1234.alice.olares.com") {
-		t.Fatalf("auth body=%q", authBody)
-	}
-	if !strings.Contains(tlsBody, "abcd1234.alice.olares.com") {
-		t.Fatalf("tls body missing application host: %q", tlsBody)
-	}
-	if strings.Contains(tlsBody, "deadbeef.shared.olares.com") {
-		t.Fatalf("tls body must not include shared host: %q", tlsBody)
-	}
-}
-
-func TestMeshInTLSSecretName(t *testing.T) {
-	if got := meshInTLSSecretName("Alice"); got != "olares-mesh-in-tls-alice" {
-		t.Fatalf("got %q", got)
-	}
-}
-
-func TestBuildDemandIndexTargetsCallerNS(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1.AddToScheme(scheme)
-	_ = appv1alpha1.AddToScheme(scheme)
-
-	callerNS := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "litellm-vodevall",
-			Labels: map[string]string{
-				security.NamespaceInClusterCallerLabel: "true",
-				"bytetrade.io/ns-owner":                "vodevall",
-			},
-		},
-	}
-	sharedNS := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "ollamallmbasev316f7cd-shared",
-			Labels: map[string]string{
-				"bytetrade.io/ns-shared": "true",
-				"bytetrade.io/ns-owner":  "vodevall",
-			},
-		},
-	}
-	sharedPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "llminit",
-			Namespace: "ollamallmbasev316f7cd-shared",
-			Labels:    map[string]string{constants.AppSharedEntrancesLabel: "true"},
-		},
-	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(callerNS, sharedNS, sharedPod).Build()
-	got, err := BuildDemandIndex(context.Background(), c, "olares.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("demand len=%d want 1: %+v", len(got), got)
-	}
-	if got[0].CallerNamespace != "litellm-vodevall" || got[0].CertViewer != "vodevall" {
-		t.Fatalf("got %+v", got[0])
+func TestSharedHostsProjectionOmitsTLS(t *testing.T) {
+	data := buildSharedHostsConfigMapData([]SharedHostsTarget{{Viewer: "alice", Hosts: []string{"app.alice.example.com"}}})
+	if _, ok := data[constants.MeshInTLSHostsFileName]; ok || !strings.HasPrefix(data[constants.MeshInSharedHostsFileName], "# olares-shared-hosts-v1\n") || !strings.Contains(data[constants.MeshInSharedHostsFileName], "\napp.alice.example.com\n") {
+		t.Fatal("unexpected shared host projection")
 	}
 }
 

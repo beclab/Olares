@@ -280,11 +280,7 @@ func (wh *Webhook) GetAdmissionRequestBody(req *restful.Request, resp *restful.R
 }
 
 func injectCaller(pod *corev1.Pod, cfg *appcfg.ApplicationConfig, ips func() string) error {
-	viewer := ""
-	if cfg != nil {
-		viewer = cfg.OwnerName
-	}
-	volumes := []corev1.Volume{meshinagent.JWTSecretVolume(), meshinagent.CertsVolumeForViewer(viewer), meshinagent.SharedHostsVolume()}
+	volumes := []corev1.Volume{meshinagent.JWTSecretVolume(), meshinagent.SharedHostsVolume()}
 	proxy := meshinagent.ContainerSpec()
 	spec := &pod.Spec
 	for _, containers := range [][]corev1.Container{spec.Containers, spec.InitContainers} {
@@ -293,7 +289,7 @@ func injectCaller(pod *corev1.Pod, cfg *appcfg.ApplicationConfig, ips func() str
 				continue
 			}
 			for _, mount := range c.VolumeMounts {
-				if mount.Name == meshinagent.JWTSecretVolumeName || mount.Name == meshinagent.CertsVolumeName {
+				if mount.Name == meshinagent.JWTSecretVolumeName || mount.Name == constants.MeshInCertsVolumeName {
 					return fmt.Errorf("mesh caller credentials are reserved")
 				}
 			}

@@ -184,7 +184,7 @@ func TestApplyNestedIfaceBypassRefreshesLegacyInitWithoutRedirectPorts(t *testin
 	if !ApplyNestedIfaceBypass(pod) {
 		t.Fatal("init without redirect ports env must be refreshed")
 	}
-	if got := nestedBypassEnvValue(pod, meshInRedirectPortsEnv); got != "16080,16443" {
+	if got := nestedBypassEnvValue(pod, meshInRedirectPortsEnv); got != "16080" {
 		t.Fatalf("redirect ports env=%q", got)
 	}
 }
@@ -203,7 +203,7 @@ func TestGetNestedIfaceBypassInitContainerSpec(t *testing.T) {
 			ports = e.Value
 		}
 	}
-	if ports != "16080,16443" {
+	if ports != "16080" {
 		t.Fatalf("%s=%q", meshInRedirectPortsEnv, ports)
 	}
 	if !strings.Contains(NestedIfaceBypassScript(), "iptables-nft") {
