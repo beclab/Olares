@@ -41,7 +41,8 @@ func (u upgrader_1_12_9) PrepareForUpgrade() []task.Interface {
 
 func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	tasks := upgradePrometheus()
-	tasks = append(tasks, memoryPolicyClusterTasks()...)
+	tasks = append(tasks, upgradeKubernetesPrometheusRule()...)
+	tasks = append(tasks, kubeletMemoryClusterTasks()...)
 	tasks = append(tasks, regenerateEtcdConfigTask())
 	tasks = append(tasks, upgradeNodeExporter()...)
 	tasks = append(tasks, u.upgraderBase.UpgradeSystemComponents()...)

@@ -34,14 +34,15 @@ func (upgrader_1_12_9_20261210) Version() *semver.Version {
 	return semver.MustParse("1.12.9-20261210")
 }
 
-func memoryPolicyClusterTasks() []task.Interface {
-	tasks := upgradeKubernetesPrometheusRule()
-	if phase.GetKubeType() != common.K3s {
-		// Join and upgrade both download the cluster-wide KubeletConfiguration.
-		tasks = append(tasks, &task.LocalTask{Name: "UpdateKubeletMemoryPolicy", Action: new(updateKubeletMemoryPolicy)},
-			&task.LocalTask{Name: "SyncLocalKubeadmMemoryPolicy", Action: new(syncLocalKubeadmMemoryPolicy)})
+func kubeletMemoryClusterTasks() []task.Interface {
+	if phase.GetKubeType() == common.K3s {
+		return nil
 	}
-	return tasks
+	// Join and upgrade both download the cluster-wide KubeletConfiguration.
+	return []task.Interface{
+		&task.LocalTask{Name: "UpdateKubeletMemoryPolicy", Action: new(updateKubeletMemoryPolicy)},
+		&task.LocalTask{Name: "SyncLocalKubeadmMemoryPolicy", Action: new(syncLocalKubeadmMemoryPolicy)},
+	}
 }
 
 type updateKubeletMemoryPolicy struct{ common.KubeAction }
@@ -214,7 +215,8 @@ func memoryPolicyNodeTasks() []task.Interface {
 
 func (u upgrader_1_12_9_20261210) UpgradeSystemComponents() []task.Interface {
 	tasks := []task.Interface{&task.LocalTask{Name: "CopyEmbeddedKSManifests", Action: new(plugins.CopyEmbedFiles)}}
-	tasks = append(tasks, memoryPolicyClusterTasks()...)
+	tasks = append(tasks, upgradeKubernetesPrometheusRule()...)
+	tasks = append(tasks, kubeletMemoryClusterTasks()...)
 	return append(tasks, u.upgraderBase.UpgradeSystemComponents()...)
 }
 
