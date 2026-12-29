@@ -154,10 +154,12 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		if mode != "manual" && mode != "automatic" {
 			return errors.New("invalid mesh approval mode")
 		}
-		req := new(unstructured.Unstructured)
-		req.SetAPIVersion(access.Group + "/" + access.Version)
-		req.SetKind("AppAccessRequest")
-		scoped[req] = cache.ByObject{Namespaces: map[string]cache.Config{Control: {}}}
+		for _, kind := range []string{"AppAccessRequest", "AppCapabilitySet", "AppAccessPolicy"} {
+			req := new(unstructured.Unstructured)
+			req.SetAPIVersion(access.Group + "/" + access.Version)
+			req.SetKind(kind)
+			scoped[req] = cache.ByObject{Namespaces: map[string]cache.Config{Control: {}}}
+		}
 	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		LeaderElection: true, LeaderElectionID: network.Executor, LeaderElectionNamespace: Control,
@@ -255,7 +257,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		c.stage = func(ctx context.Context, cm *core.ConfigMap) error {
 			return routecontrol.StagePrivate(ctx, live, cm, installation)
 		}
-		if err := projection.Register(mgr, installation, account, mode == "automatic"); err != nil {
+		if err := projection.Register(mgr, installation, account, mode == "automatic", c.release.namespaces, c.meshTenants); err != nil {
 			return err
 		}
 	}

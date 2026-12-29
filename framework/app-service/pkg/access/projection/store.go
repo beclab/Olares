@@ -24,6 +24,7 @@ const (
 )
 
 var resources = map[string]schema.GroupVersionResource{
+	"NetworkAuthentication": {Group: policyGroup, Version: "v1alpha1", Resource: "networkauthentications"},
 	"Server":                {Group: policyGroup, Version: "v1beta3", Resource: "servers"},
 	"HTTPRoute":             {Group: gatewayGroup, Version: "v1", Resource: "httproutes"},
 	"MeshTLSAuthentication": {Group: policyGroup, Version: "v1alpha1", Resource: "meshtlsauthentications"},
@@ -118,7 +119,7 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 	}
 	// Servers survive loss of every caller. A retired listener requires a
 	// separate workload retirement, never a transient grant reconciliation.
-	for _, kind := range []string{"AuthorizationPolicy", "HTTPRoute", "MeshTLSAuthentication"} {
+	for _, kind := range []string{"AuthorizationPolicy", "HTTPRoute", "MeshTLSAuthentication", "NetworkAuthentication"} {
 		removed := 0
 		for _, key := range slices.Sorted(maps.Keys(live)) {
 			o := live[key]
@@ -127,7 +128,11 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 			}
 			stable := sameMesh(o, want[key])
 			if kind == "AuthorizationPolicy" {
-				for _, dependency := range []string{"HTTPRoute/", "MeshTLSAuthentication/"} {
+				auth := "MeshTLSAuthentication/"
+				if want["NetworkAuthentication/"+o.GetName()] != nil {
+					auth = "NetworkAuthentication/"
+				}
+				for _, dependency := range []string{"HTTPRoute/", auth} {
 					k := dependency + o.GetName()
 					stable = stable && sameMesh(live[k], want[k])
 				}
@@ -151,7 +156,7 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 			return false, nil
 		}
 	}
-	for _, kind := range []string{"Server", "MeshTLSAuthentication", "HTTPRoute", "AuthorizationPolicy"} {
+	for _, kind := range []string{"Server", "MeshTLSAuthentication", "NetworkAuthentication", "HTTPRoute", "AuthorizationPolicy"} {
 		writes := 0
 		for _, key := range slices.Sorted(maps.Keys(want)) {
 			o := want[key]

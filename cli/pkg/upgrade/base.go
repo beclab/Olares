@@ -12,7 +12,6 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/gpu"
 	"github.com/beclab/Olares/cli/pkg/terminus"
-	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -364,7 +363,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			return fmt.Errorf("bfl statefulset for user %s not found", user.Name)
 		}
 		if accessRelease {
-			if err := trafficpolicy.BindUpgradeTenant(ctx, direct, user.Name, user.UID, sts); err != nil {
+			if err := BindUpgradeTenant(ctx, direct, user.Name, user.UID, sts); err != nil {
 				return err
 			}
 		}
@@ -414,21 +413,22 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 				return fmt.Errorf("failed to upgrade app %s: %v", app, err)
 			}
 		}
-		if accessRelease && wizardNeedUpgrade && user.Name == adminUser {
+		if accessRelease {
 			rollout, err := terminus.RequireTrafficRollout(u.PipelineCache)
 			if err != nil {
 				return err
 			}
 			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
-			err = rollout.RegisterWizard(ready, client, user.Name, runtime.GetSystemInfo().GetLocalIp())
+			err = rollout.WaitForAccess(ready, direct, user.Name, user.UID)
+			if err == nil && wizardNeedUpgrade && user.Name == adminUser {
+				err = rollout.WaitWizard(ready, runtime.GetSystemInfo().GetLocalIp())
+			}
 			stop()
 			if err != nil {
 				return err
 			}
-		}
-		if accessRelease {
-			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
-			err := retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, user.UID)
+			ready, stop = context.WithTimeout(context.Background(), 5*time.Minute)
+			err = retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, user.UID)
 			stop()
 			if err != nil {
 				return fmt.Errorf("switch %s to direct receivers: %w", ns, err)
@@ -436,7 +436,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 		}
 	}
 	if accessRelease {
-		return finishMeshUpgrade(u.PipelineCache, client, direct)
+		return finishMeshUpgrade(u.PipelineCache, client)
 	}
 	return nil
 }
