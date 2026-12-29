@@ -218,19 +218,28 @@ func (s *secretController) ListSecret(c *fiber.Ctx) error {
 		})
 	}
 
-	for _, nv := range list {
-		resData = append(resData, &Secret{
-			Environment: secret.Environment,
-			Name:        nv.name,
-			Value:       nv.value,
-		})
-	}
+	resData = visibleSecrets(list, secret.Environment, c.Locals(infisical.IntegrationReadKey{}) == true)
 
 	return c.JSON(fiber.Map{
 		"code":    StatusOK,
 		"message": "",
 		"data":    resData,
 	})
+}
+
+func visibleSecrets(list []*struct{ name, value string }, env string, accountsOnly bool) []*Secret {
+	resData := []*Secret{}
+	for _, nv := range list {
+		if accountsOnly && !infisical.IntegrationAccount(nv.name) {
+			continue
+		}
+		resData = append(resData, &Secret{
+			Environment: env,
+			Name:        nv.name,
+			Value:       nv.value,
+		})
+	}
+	return resData
 }
 
 func (s *secretController) DeleteSecret(c *fiber.Ctx) error {
