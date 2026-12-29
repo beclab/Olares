@@ -6,22 +6,18 @@ import (
 	"path"
 	"time"
 
-	"github.com/beclab/Olares/cli/pkg/core/logger"
-	"github.com/beclab/Olares/cli/pkg/storage"
-
 	"github.com/beclab/Olares/cli/pkg/clientset"
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
+	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/core/util"
-	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
+	"github.com/beclab/Olares/cli/pkg/storage"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 )
 
 var BuiltInApps = []string{"portfolio", "vault", "desktop", "message", "wise", "search", "appstore", "notification", "dashboard", "settings", "profile", "agent", "files", "studio"}
@@ -81,8 +77,8 @@ func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	stored, _ := a.PipelineCache.Get(trafficpolicy.Name)
-	rollout, _ := stored.(*trafficpolicy.Rollout)
+	stored, _ := a.PipelineCache.Get(Name)
+	rollout, _ := stored.(*Rollout)
 	if !enabled && rollout == nil {
 		return nil
 	}
@@ -99,14 +95,10 @@ func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if err := rollout.WaitForFirstTenant(ctx, c, a.KubeConf.Arg.User.UserName); err != nil {
+	if err := rollout.WaitForAccess(ctx, c, a.KubeConf.Arg.User.UserName, rollout.owner); err != nil {
 		return fmt.Errorf("waiting for initial tenant access: %w", err)
 	}
-	k, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	return rollout.RegisterWizard(ctx, k, a.KubeConf.Arg.User.UserName, runtime.GetSystemInfo().GetLocalIp())
+	return rollout.WaitWizard(ctx, runtime.GetSystemInfo().GetLocalIp())
 }
 
 type PrepareAppValues struct {

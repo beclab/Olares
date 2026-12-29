@@ -1,4 +1,4 @@
-package trafficpolicy
+package terminus
 
 import (
 	"context"
@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -18,8 +20,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
 )
-
-const platform = "os-platform"
 
 // Do not turn a missing Secret into a database password reset. Only an empty
 // installation can bootstrap. Storage and API errors are not evidence of absence.
@@ -111,4 +111,27 @@ func PrepareMedia(ctx context.Context, k kubernetes.Interface) error {
 		}
 	}
 	return nil
+}
+
+func (r *Rollout) PreparePlatform(ctx context.Context, k kubernetes.Interface, root string, fresh bool, values map[string]any) error {
+	id, err := PrepareCitus(ctx, k, root, r.uid, fresh)
+	if err != nil {
+		return err
+	}
+	r.Platform(values)
+	values["citusAdminUID"] = string(id)
+	return nil
+}
+func (r *Rollout) WaitMiddleware(ctx context.Context, k kubernetes.Interface) error {
+	return wait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		sts, e := k.AppsV1().StatefulSets(platform).Get(ctx, "citus", meta.GetOptions{})
+		if e != nil {
+			return false, ignoreMissing(e)
+		}
+		op, e := k.AppsV1().Deployments(platform).Get(ctx, "tapr-middleware", meta.GetOptions{})
+		if e != nil {
+			return false, ignoreMissing(e)
+		}
+		return sts.DeletionTimestamp == nil && sts.Status.ObservedGeneration == sts.Generation && sts.Status.ReadyReplicas > 0 && op.DeletionTimestamp == nil && op.Spec.Template.Spec.ServiceAccountName == "middleware-operator" && op.Status.ObservedGeneration == op.Generation && op.Status.AvailableReplicas > 0, nil
+	})
 }

@@ -1,8 +1,7 @@
-package trafficpolicy
+package terminus
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -19,13 +18,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
 )
 
 const (
+	platform     = "os-platform"
 	peerKey      = "access.olares.io/network-role"
 	registrar    = "access-registrar"
 	registrarUID = "access.olares.io/registrar-uid"
@@ -43,16 +42,20 @@ func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynam
 		return "", fmt.Errorf("invalid installer account")
 	}
 	r.l4 = ch.Metadata.Annotations["access.olares.io/l4-image"]
-	for _, f := range ch.Files {
-		if f.Name == "grants.json" {
-			r.bundle = f.Data
-		}
-	}
 	if r.l4 == "" {
 		return "", fmt.Errorf("missing proxy image")
 	}
-	if len(r.bundle) == 0 || fmt.Sprintf("%x", sha256.Sum256(r.bundle)) != ch.Metadata.Annotations["access.olares.io/bundle"] {
-		return "", fmt.Errorf("unverified entry package")
+	r.required = map[string]string{}
+	required, _ := ch.Values["requiredPolicies"].(map[string]any)
+	for name, raw := range required {
+		scope, ok := raw.(string)
+		if !ok || scope == "" {
+			return "", fmt.Errorf("invalid chart requirements")
+		}
+		r.required[name] = scope
+	}
+	if len(r.required) == 0 {
+		return "", fmt.Errorf("missing chart requirements")
 	}
 	review, err := k.AuthenticationV1().SelfSubjectReviews().Create(ctx, &auth.SelfSubjectReview{}, meta.CreateOptions{})
 	if err != nil {
@@ -329,10 +332,7 @@ func EnrollGPU(ctx context.Context, k kubernetes.Interface) error {
 		return fmt.Errorf("invalid traffic executor identity")
 	}
 	r := Rollout{uid: ns.UID, account: types.UID(ns.Annotations[executorUID])}
-	if err := r.grantWriter(ctx, k, gpu.Name, gpu.UID, ""); err != nil {
-		return err
-	}
-	return r.Wait(ctx, k, gpu.Name, gpu.UID)
+	return r.grantWriter(ctx, k, gpu.Name, gpu.UID, "")
 }
 
 func (r *Rollout) enableEntry(ctx context.Context, k kubernetes.Interface, space string) error {
@@ -353,29 +353,17 @@ func (r *Rollout) enableEntry(ctx context.Context, k kubernetes.Interface, space
 	return nil
 }
 
-func (r *Rollout) Platform(ctx context.Context, k kubernetes.Interface, root string, fresh bool, values map[string]any) error {
-	id, err := PrepareCitus(ctx, k, root, r.uid, fresh)
-	if err != nil {
-		return err
-	}
+func (r *Rollout) Platform(values map[string]any) {
 	values["trafficMiddleware"] = true
-	values["citusAdminUID"] = string(id)
-	values["traffic"] = map[string]any{"entryNamespaces": r.EntryNamespaces(), "accessMode": defaultAccessMode, "entryMTLS": true, "verifyUsers": true, "installationUID": string(r.uid), "sharedJWKSUID": string(r.key), "receiverImage": r.image, "l4Image": r.l4}
-	return nil
+	values["initialInstall"] = false
+	values["traffic"] = map[string]any{
+		"entryNamespaces": r.EntryNamespaces(), "accessMode": defaultAccessMode,
+		"entryMTLS": true, "verifyUsers": true,
+		"installationUID": string(r.uid), "sharedJWKSUID": string(r.key),
+		"receiverImage": r.image, "l4Image": r.l4,
+	}
 }
-func (r *Rollout) WaitMiddleware(ctx context.Context, k kubernetes.Interface) error {
-	return wait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
-		sts, e := k.AppsV1().StatefulSets(platform).Get(ctx, "citus", meta.GetOptions{})
-		if e != nil {
-			return false, ignoreMissing(e)
-		}
-		op, e := k.AppsV1().Deployments(platform).Get(ctx, "tapr-middleware", meta.GetOptions{})
-		if e != nil {
-			return false, ignoreMissing(e)
-		}
-		return sts.DeletionTimestamp == nil && sts.Status.ObservedGeneration == sts.Generation && sts.Status.ReadyReplicas > 0 && op.DeletionTimestamp == nil && op.Spec.Template.Spec.ServiceAccountName == "middleware-operator" && op.Status.ObservedGeneration == op.Generation && op.Status.AvailableReplicas > 0, nil
-	})
-}
+
 func ignoreMissing(err error) error {
 	if apierrors.IsNotFound(err) {
 		return nil

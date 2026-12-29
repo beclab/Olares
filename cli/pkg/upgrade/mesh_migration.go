@@ -1,14 +1,17 @@
-package trafficpolicy
+package upgrade
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/terminus"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/manifest"
 	apps "k8s.io/api/apps/v1"
@@ -25,9 +28,29 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+const (
+	Namespace    = terminus.Namespace
+	framework    = "os-framework"
+	installation = "access.olares.io/network-installation"
+	scope        = "access.olares.io/network-uid"
+	ownerUID     = "access.olares.io/owner-uid"
+	namespaceUID = "access.olares.io/namespace-uid"
+	managedBy    = "app.kubernetes.io/managed-by"
+)
+
+var users = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1alpha2", Resource: "users"}
+
+type meshMigration struct {
+	uid, owner         types.UID
+	tenants, workloads map[string]types.UID
+	userSpace, image   string
+	replicas           []ReplicaPin
+	upgrade            bool
+}
+
 // The migration journal contains identities only. A restart never enrolls a
 // replacement credential. NetworkPolicy migration belongs to the controller.
-func (r *Rollout) InventoryUpgrade(ctx context.Context, k kubernetes.Interface) error {
+func (r *meshMigration) InventoryUpgrade(ctx context.Context, k kubernetes.Interface) error {
 	if r.uid == "" || r.userSpace == "" {
 		return fmt.Errorf("missing upgrade identity")
 	}
@@ -44,7 +67,8 @@ func (r *Rollout) InventoryUpgrade(ctx context.Context, k kubernetes.Interface) 
 		if err != nil {
 			return err
 		}
-		if err = r.record(ctx, k, name, nil, map[string]string{"replicas": string(data)}); err != nil {
+		_, err = configs.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: Namespace, Annotations: map[string]string{installation: string(r.uid)}}, Data: map[string]string{"replicas": string(data)}}, meta.CreateOptions{})
+		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
 		}
 		log, err = configs.Get(ctx, name, meta.GetOptions{})
@@ -69,7 +93,7 @@ func (r *Rollout) InventoryUpgrade(ctx context.Context, k kubernetes.Interface) 
 	return nil
 }
 
-func (r *Rollout) FinishUpgrade(ctx context.Context, k kubernetes.Interface) error {
+func (r *meshMigration) FinishUpgrade(ctx context.Context, k kubernetes.Interface) error {
 	if !r.upgrade || r.uid == "" {
 		return fmt.Errorf("upgrade was not prepared")
 	}
@@ -109,13 +133,6 @@ func (r *Rollout) FinishUpgrade(ctx context.Context, k kubernetes.Interface) err
 		return fmt.Errorf("caller key inventory not empty")
 	}
 	return nil
-}
-
-func (r *Rollout) ProxyImage() (string, error) {
-	if !r.upgrade || r.l4 == "" {
-		return "", fmt.Errorf("missing verified proxy image")
-	}
-	return r.l4, nil
 }
 
 // Read both namespace generations and the reference in the control namespace.
@@ -184,7 +201,7 @@ func WaitForTenantUpgrade(ctx context.Context, c client.Reader, user string, uid
 			var reg unstructured.Unstructured
 			reg.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.olares.io", Version: "v1alpha1", Kind: "SharedRouteRegistry"})
 			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &reg); err != nil {
-				return false, ignoreMissing(err)
+				return false, client.IgnoreNotFound(err)
 			}
 			if !entryCurrent(&reg, &receipt, uid) {
 				return false, nil
@@ -214,16 +231,9 @@ func entryCurrent(o *unstructured.Unstructured, receipt *core.ConfigMap, uid typ
 	return false
 }
 
-func (r *Rollout) EntryNamespaces() []string {
-	if len(r.tenants) == 0 {
-		return []string{r.userSpace}
-	}
-	return slices.Sorted(maps.Keys(r.tenants))
-}
-
 // Use the same tenant list as the upgrade pipeline. Do not extend trust to
 // namespaces discovered by label, or silently skip an unverified launcher.
-func (r *Rollout) VerifyUpgradeTenants(ctx context.Context, k kubernetes.Interface, d dynamic.Interface, usersByName map[string]types.UID) error {
+func (r *meshMigration) VerifyUpgradeTenants(ctx context.Context, k kubernetes.Interface, d dynamic.Interface, usersByName map[string]types.UID) error {
 	found := map[string]types.UID{}
 	workloads := map[string]types.UID{}
 	for name, uid := range usersByName {
@@ -401,7 +411,7 @@ func (r *Rollout) VerifyUpgradeTenants(ctx context.Context, k kubernetes.Interfa
 
 const runtimeTenant = "access.olares.io/runtime-tenant"
 
-func (r *Rollout) verifyRuntimeSpace(ctx context.Context, k kubernetes.Interface, space *core.Namespace, owner types.UID) error {
+func (r *meshMigration) verifyRuntimeSpace(ctx context.Context, k kubernetes.Interface, space *core.Namespace, owner types.UID) error {
 	if r.uid == "" || owner == "" || space.UID == "" || space.DeletionTimestamp != nil || space.Status.Phase != core.NamespaceActive ||
 		space.Annotations[runtimeTenant] != string(r.uid) || space.Annotations[installation] != string(r.uid) || space.Annotations[ownerUID] != string(owner) ||
 		space.Labels[scope] != string(space.UID) || space.Name != "user-space-"+space.Labels["bytetrade.io/ns-owner"] || space.Labels["gateway.olares.io/entry-enabled"] != "true" {
@@ -419,6 +429,63 @@ func (r *Rollout) verifyRuntimeSpace(ctx context.Context, k kubernetes.Interface
 			prefix == "network-" && record.Labels[runtimeTenant] != string(r.uid) {
 			return fmt.Errorf("unverified runtime registration: %s", record.Name)
 		}
+	}
+	return nil
+}
+
+func (r *meshMigration) Wait(ctx context.Context, k kubernetes.Interface, name string, uid types.UID) error {
+	err := wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+		ns, err := k.CoreV1().Namespaces().Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		// New app-service enrollments may still be waiting for the tenant
+		// receipt. Never wait through a namespace replacement or a foreign pin.
+		if r.workloads[name] == uid && uid != "" && ns.UID == uid && ns.DeletionTimestamp == nil && ns.Labels[scope] == "" && ns.Annotations[installation] == "" {
+			return false, nil
+		}
+		if ns.UID != uid || ns.DeletionTimestamp != nil || ns.Labels[scope] != string(uid) || ns.Annotations[installation] != string(r.uid) {
+			return false, errors.New("enrollment replaced")
+		}
+		cm, err := k.CoreV1().ConfigMaps(Namespace).Get(ctx, "network-"+name, meta.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if cm.DeletionTimestamp != nil || cm.Annotations[installation] != string(r.uid) || cm.UID == "" || cm.ResourceVersion == "" {
+			return false, errors.New("network inventory replaced")
+		}
+		if r.workloads[name] == uid && ns.Annotations[runtimeTenant] == "" {
+			const workloadKey = "access.olares.io/workload-uid"
+			ref := meta.OwnerReference{APIVersion: "v1", Kind: "Namespace", Name: name, UID: uid}
+			if cm.Labels[workloadKey] == "" || cm.Labels[workloadKey] != cm.Annotations[workloadKey] || len(cm.OwnerReferences) != 1 || cm.OwnerReferences[0] != ref {
+				return false, errors.New("unverified workload inventory")
+			}
+		}
+		// Only the upgrade cutover needs to prove that no old writer's
+		// grants survived. Do not interpret service names, selectors or ports.
+		list, err := k.NetworkingV1().NetworkPolicies(name).List(ctx, meta.ListOptions{})
+		if err != nil {
+			return false, err
+		}
+		if len(list.Items) == 0 || list.Continue != "" || list.RemainingItemCount != nil && *list.RemainingItemCount != 0 {
+			return false, nil
+		}
+		revision := string(cm.UID) + "/" + cm.ResourceVersion
+		isolated := false
+		for i := range list.Items {
+			item := &list.Items[i]
+			if item.DeletionTimestamp != nil || item.Labels[scope] != string(uid) || item.Labels[managedBy] != terminus.Name || item.Annotations[installation] != string(r.uid) || item.Annotations["access.olares.io/network-revision"] != revision || item.Annotations["access.olares.io/network-count"] != strconv.Itoa(len(list.Items)) {
+				return false, nil
+			}
+			isolated = isolated || item.Name == "others-np"
+		}
+		return isolated, nil
+	})
+	if err != nil {
+		return fmt.Errorf("traffic isolation incomplete in %s: %w", name, err)
 	}
 	return nil
 }

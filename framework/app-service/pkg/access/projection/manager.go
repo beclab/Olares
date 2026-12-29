@@ -2,9 +2,11 @@ package projection
 
 import (
 	"context"
-	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -16,26 +18,35 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-	"sigs.k8s.io/json"
 )
-
-const PlanPrefix = "mesh-"
 
 type Worker struct {
 	access.RequestReconciler
-	candidates client.Reader
-	swept      *sync.Map
+	sources                  map[string]types.UID
+	projection               string
+	digests                  map[string]map[string]string
+	tenants                  func(context.Context) (map[string]types.UID, error)
+	declarations, candidates client.Reader
+	swept                    *sync.Map
 }
 
-func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool) error {
-	d, err := dynamic.NewForConfig(mgr.GetConfig())
+func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool, sources map[string]types.UID, tenants func(context.Context) (map[string]types.UID, error)) error {
+	// The bootstrap release projects hundreds of routes. Bound each client
+	// separately so writes cannot starve live workload verification.
+	cfg := rest.CopyConfig(mgr.GetConfig())
+	if cfg.RateLimiter == nil && cfg.QPS == 0 {
+		cfg.QPS, cfg.Burst = 40, 80
+	}
+	d, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
-	k, err := kubernetes.NewForConfig(mgr.GetConfig())
+	k, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
@@ -46,29 +57,43 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 	if err := ctrl.NewControllerManagedBy(mgr).Named("access-request").For(req).Complete(r); err != nil {
 		return err
 	}
-	return ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").For(&core.ConfigMap{}).Complete(Worker{RequestReconciler: r, candidates: mgr.GetAPIReader(), swept: &sync.Map{}})
+	w := Worker{RequestReconciler: r, sources: sources, tenants: tenants, declarations: mgr.GetCache(), candidates: mgr.GetAPIReader(), swept: &sync.Map{}}
+	w.projection = os.Getenv("TRAFFIC_PROJECTION")
+	if err := json.Unmarshal([]byte(os.Getenv("TRAFFIC_DIGESTS")), &w.digests); err != nil || len(w.digests) == 0 || len(w.projection) != 64 {
+		return fmt.Errorf("missing Helm declarations")
+	}
+	var keys []reconcile.Request
+	for ns, hashes := range w.digests {
+		if (ns != "os-framework" && ns != "os-protected") || sources[ns] == "" || len(hashes) == 0 {
+			return fmt.Errorf("invalid target namespace %s", ns)
+		}
+		keys = append(keys, reconcile.Request{NamespacedName: types.NamespacedName{Name: ns, Namespace: access.Namespace}})
+	}
+	enqueue := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
+		if _, ok := o.(*core.ConfigMap); ok && !strings.HasPrefix(o.GetName(), "network-user-space-") {
+			return nil
+		}
+		return keys
+	})
+	ctl := ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").Watches(&core.ConfigMap{}, enqueue)
+	for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy", "AppAccessRequest"} {
+		obj := req.DeepCopy()
+		obj.SetKind(kind)
+		ctl = ctl.Watches(obj, enqueue)
+	}
+	return ctl.Complete(w)
 }
 
-// One inventory per receiver namespace. Retain its deny listeners even
-// when a registration is missing or fails independent live verification.
+// Rebuild from the Helm declarations and live identities on each pass.
+// Store retains deny listeners even after the last declaration disappears.
 func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
-	name, ok := strings.CutPrefix(key.Name, PlanPrefix)
-	if !ok || key.Namespace != access.Namespace || name == "" {
+	name := key.Name
+	if key.Namespace != access.Namespace || len(w.digests[name]) == 0 {
 		return reconcile.Result{}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmAPI := w.Registry.Client.CoreV1().ConfigMaps(access.Namespace)
-	cm, err := cmAPI.Get(ctx, key.Name, meta.GetOptions{})
-	if err != nil {
-		return reconcile.Result{}, err
-	}
-	var plan Installation
-	if issues, e := json.UnmarshalStrict([]byte(cm.Data["inventory"]), &plan); e != nil || len(issues) != 0 ||
-		cm.UID == "" || cm.ResourceVersion == "" || cm.DeletionTimestamp != nil || cm.Annotations[access.Installation] != string(w.Installation) ||
-		plan.Namespace != name || plan.UID == "" || len(plan.Listeners) == 0 {
-		return reconcile.Result{}, fmt.Errorf("invalid mesh inventory")
-	}
+	plan := Installation{Namespace: name, UID: w.sources[name], Sources: maps.Clone(w.sources)}
 	check := func(ctx context.Context) error {
 		if _, err := w.Registry.VerifyExecutor(ctx, w.Installation, w.Executor); err != nil {
 			return err
@@ -80,13 +105,6 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		if ns.UID != plan.UID || ns.DeletionTimestamp != nil || ns.Annotations[access.Installation] != string(w.Installation) || ns.Labels[access.Group+"/network-uid"] != string(plan.UID) {
 			return fmt.Errorf("replaced mesh namespace")
 		}
-		latest, err := cmAPI.Get(ctx, key.Name, meta.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if latest.UID != cm.UID || latest.ResourceVersion != cm.ResourceVersion || latest.DeletionTimestamp != nil {
-			return fmt.Errorf("mesh inventory changed")
-		}
 		return nil
 	}
 	store := Store{Client: w.Registry.Dynamic, Namespace: name, UID: plan.UID, Installation: w.Installation, Check: check}
@@ -94,13 +112,23 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		return reconcile.Result{}, err
 	}
 	var out Output
-	observeErr := plan.enroll(ctx, w.Registry, w.Installation)
+	observeErr := w.resolve(ctx, &plan)
+	plan.reserveJWKS()
+	if observeErr == nil {
+		observeErr = plan.enroll(ctx, w.Registry, w.Installation)
+	}
 	if observeErr == nil && len(plan.Pins) > 0 {
 		observeErr = plan.attachRequests(ctx, w.Registry, w.Installation, w.candidates)
 	}
 	if observeErr == nil {
 		out, observeErr = plan.desired(ctx, w.Registry, w.Installation, w.Executor)
 	}
+	if observeErr == nil && name == "os-framework" {
+		provider, e := w.provider(ctx)
+		observeErr = e
+		out.Mesh = append(out.Mesh, provider...)
+	}
+	var err error
 	if observeErr != nil {
 		out.Mesh, err = Servers(plan.Listeners)
 		if err != nil {
@@ -123,8 +151,8 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	}
 	// Network bootstrap runs before receiver discovery. Only retire legacy
 	// receiver policies after reading back the replacement mesh projection.
-	if store.takeover {
-		revision := string(cm.UID) + "/" + cm.ResourceVersion
+	if store.takeover && len(plan.Listeners) > 0 {
+		revision := string(plan.UID)
 		if prev, _ := w.swept.Load(name); prev != revision {
 			if err = store.PruneLegacy(ctx); err != nil {
 				return reconcile.Result{}, err
@@ -132,7 +160,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 			w.swept.Store(name, revision)
 		}
 	}
-	plan.projection = fmt.Sprintf("%x", sha256.Sum256([]byte(cm.Data["inventory"])))
+	plan.projection = w.projection
 	reported, err := plan.report(ctx, w.Registry, out.matched)
 	if err != nil {
 		return reconcile.Result{}, err

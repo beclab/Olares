@@ -73,6 +73,7 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, list, watch]
+
   - apiGroups: [""]
     resources: [serviceaccounts]
     resourceNames: [olares-traffic-policy-controller]
@@ -159,7 +160,7 @@ rules:
     resources: [servers]
     verbs: [get, list, create, update]
   - apiGroups: [policy.linkerd.io]
-    resources: [meshtlsauthentications, authorizationpolicies]
+    resources: [meshtlsauthentications, networkauthentications, authorizationpolicies]
     verbs: [get, list, create, delete]
   - apiGroups: [gateway.networking.k8s.io]
     resources: [httproutes]

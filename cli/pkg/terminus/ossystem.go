@@ -24,7 +24,6 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/util"
 	"github.com/beclab/Olares/cli/pkg/systemcomponents"
 	configmaptemplates "github.com/beclab/Olares/cli/pkg/terminus/templates"
-	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
@@ -33,7 +32,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic"
+
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -82,17 +81,13 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	dyn, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return err
-	}
 	// Only a platform without Helm history may bootstrap Citus credentials.
 	_, err = actionConfig.Releases.Last(common.ChartNameOSPlatform)
 	fresh := errors.Is(err, driver.ErrReleaseNotFound)
 	if err != nil && !fresh {
 		return err
 	}
-	if err = rollout.Platform(ctx, k, storage.OlaresRootDir, fresh, vals); err != nil {
+	if err = rollout.PreparePlatform(ctx, k, storage.OlaresRootDir, fresh, vals); err != nil {
 		return err
 	}
 	if err = utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
@@ -104,7 +99,7 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	if err = rollout.WaitMiddleware(ctx, k); err != nil {
 		return err
 	}
-	if err = policy.PrepareMedia(ctx, k); err != nil {
+	if err = PrepareMedia(ctx, k); err != nil {
 		return err
 	}
 	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
@@ -115,10 +110,7 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	if err = resumeAuth(ctx, k, actionConfig.Releases, vals); err != nil {
 		return err
 	}
-	if err = utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
-		return err
-	}
-	return rollout.PublishReceivers(ctx, k, dyn)
+	return utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false)
 }
 
 type CreateBackupConfigMap struct {

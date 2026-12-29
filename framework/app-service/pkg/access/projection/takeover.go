@@ -25,7 +25,7 @@ var takeoverResources = []schema.GroupVersionResource{
 	{Group: gatewayGroup, Version: "v1", Resource: "tlsroutes"},
 	{Group: policyGroup, Version: "v1alpha1", Resource: "httplocalratelimitpolicies"},
 	resources["MeshTLSAuthentication"],
-	{Group: policyGroup, Version: "v1alpha1", Resource: "networkauthentications"},
+	resources["NetworkAuthentication"],
 	egressNetworks,
 	resources["Server"],
 }

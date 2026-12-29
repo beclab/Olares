@@ -180,9 +180,7 @@ func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface
 	if err != nil {
 		return false, err
 	}
-	if svc.Annotations[wizardPin] == "" {
-		return false, nil
-	}
+
 	dep, err := k.AppsV1().Deployments(ns).Get(ctx, "wizard", get)
 	if err != nil {
 		return false, err
@@ -198,22 +196,23 @@ func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface
 	}
 	want := strings.Join([]string{string(installation), string(in.Target.UID), string(owner), string(svc.UID), string(dep.UID), string(sa.UID), in.Wizard.Pin}, "/")
 	tpl := dep.Spec.Template
-	// The initial policy handoff precedes RegisterWizard. Wait with the entry
-	// closed while the installer refreshes the same node or migrates Local.
-	if svc.Annotations[wizardPin] != want {
-		old, raw, ok := strings.Cut(svc.Annotations[wizardPin], "@")
-		prefix, _, _ := strings.Cut(want, "@")
-		if _, err := netip.ParsePrefix(raw); ok && err == nil && old == prefix {
-			return false, nil
-		}
-		return false, fmt.Errorf("changed wizard registration")
-	}
 	if svc.Spec.Type != core.ServiceTypeNodePort || !wizardListener(svc) || svc.Spec.Ports[0].NodePort != 30180 ||
 		tpl.Spec.ServiceAccountName != sa.Name || tpl.Labels["app"] != "wizard" || tpl.Annotations["linkerd.io/inject"] != "enabled" || tpl.Annotations["config.linkerd.io/default-inbound-policy"] != "cluster-authenticated" {
 		return false, fmt.Errorf("changed wizard listener")
 	}
-	if svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyCluster {
-		return false, nil
+	// Bind once. A retry may refresh only the IP of the same node.
+	if prior := svc.Annotations[wizardPin]; prior != "" && prior != want {
+		old, raw, ok := strings.Cut(prior, "@")
+		prefix, _, _ := strings.Cut(want, "@")
+		if _, err := netip.ParsePrefix(raw); !ok || err != nil || old != prefix {
+			return false, fmt.Errorf("changed wizard registration")
+		}
+	}
+	if svc.Annotations[wizardPin] != want || svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyCluster {
+		svc.Annotations[wizardPin] = want
+		svc.Spec.ExternalTrafficPolicy = core.ServiceExternalTrafficPolicyCluster
+		_, err = k.CoreV1().Services(ns).Update(ctx, svc, meta.UpdateOptions{})
+		return false, err
 	}
 	ready, err := ensureWizard(ctx, d, wizardObjects(ns, in.Target.Owner, dep.UID, sources), open)
 	if !ready || err != nil {

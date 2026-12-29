@@ -8,7 +8,6 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/util"
-	"github.com/beclab/Olares/cli/pkg/release/traffic"
 )
 
 type Manager struct {
@@ -56,8 +55,11 @@ func (m *Manager) Package() error {
 		}
 	}
 
-	if err := m.PackageMesh(); err != nil {
-		return err
+	for name, module := range map[string]string{"linkerd": "app-gateway", "traffic-policy-controller": "app-service"} {
+		src := filepath.Join(m.olaresRepoRoot, "framework", module, ".olares/config", name)
+		if err := util.CopyDirectory(src, filepath.Join(m.distPath, "wizard/config", name)); err != nil {
+			return err
+		}
 	}
 
 	// Package launcher and GPU
@@ -126,29 +128,6 @@ func (m *Manager) packageModule(mod string) error {
 	})
 
 	return err
-}
-
-// PackageMesh is shared by the CLI and the shell packaging entry point.
-func (m *Manager) PackageMesh() error {
-	if err := traffic.Package(m.olaresRepoRoot, m.distPath); err != nil {
-		return err
-	}
-	src := filepath.Join(m.olaresRepoRoot, "framework/app-gateway/.olares/config/linkerd")
-	config := filepath.Join(m.distPath, "wizard/config")
-	if err := util.CopyDirectory(src, filepath.Join(config, "linkerd")); err != nil {
-		return err
-	}
-	// An overlay extraction can leave the former framework templates on disk.
-	ignore := filepath.Join(config, "os-framework/.helmignore")
-	data, err := os.ReadFile(ignore)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	const legacy = "templates/deploy/linkerd-*.yaml"
-	if strings.Contains("\n"+string(data)+"\n", "\n"+legacy+"\n") {
-		return nil
-	}
-	return os.WriteFile(ignore, append(data, "\n"+legacy+"\n"...), 0644)
 }
 
 func (m *Manager) packageLauncher() error {
