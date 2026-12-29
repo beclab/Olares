@@ -58,6 +58,9 @@ func (h *HelmOpsV3) Install() error {
 	if err := routecontrol.PrepareShared(h.Context(), h.KubeConfig(), h.App()); err != nil {
 		return err
 	}
+	if err := h.PrepareReleaseAccess(h.App().Namespace); err != nil {
+		return err
+	}
 	values, err := h.SetValues(true)
 	if err != nil {
 		klog.Errorf("set values err %v", err)

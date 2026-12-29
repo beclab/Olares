@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,22 +22,31 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const sourceIndex = "network.source"
 
+type workloadPin struct{ namespace, workload types.UID }
+
 type readiness struct {
-	mu      sync.Mutex
-	success map[string]time.Time
+	mu       sync.Mutex
+	success  map[string]time.Time
+	swept    sync.Map
+	verified sync.Map
 }
 
 func (r *readiness) record(name string, ok bool) {
@@ -87,7 +97,7 @@ func sources(obj client.Object) []string {
 	for _, src := range inv.Dependencies {
 		keys = append(keys, src.Namespace)
 	}
-	if inv.Wizard != nil || len(inv.WebhookHosts)+len(inv.ProbeHosts) > 0 {
+	if inv.Workload != "" || inv.Owner != "" || strings.HasPrefix(cm.Name, prefix+"os-") || inv.Wizard != nil || len(inv.WebhookHosts)+len(inv.ProbeHosts) > 0 {
 		keys = append(keys, "@nodes")
 	}
 	return keys
@@ -109,6 +119,11 @@ func (c *Controller) affected(ctx context.Context, obj client.Object) []reconcil
 	requests := make([]reconcile.Request, 0, len(plans.Items))
 	for i := range plans.Items {
 		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&plans.Items[i])})
+	}
+	if ns, ok := obj.(*core.Namespace); ok && (ns.Annotations[RuntimeTenant] != "" || ns.Annotations[Installation] != "" && ns.Labels["bytetrade.io/ns-owner"] != "") {
+		for _, name := range []string{"os-protected", "os-mesh", "os-gateway", "os-framework", "os-platform", "os-network"} {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: Control, Name: prefix + name}})
+		}
 	}
 	return requests
 }
@@ -139,7 +154,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 	if err != nil {
 		return err
 	}
-	c := &Controller{Client: mgr.GetClient(), Live: mgr.GetAPIReader(), Installation: installation, Account: account}
+	c := &Controller{nodes: mgr.GetCache(), Client: mgr.GetClient(), Live: mgr.GetAPIReader(), Installation: installation, Account: account}
 	if err = mgr.GetFieldIndexer().IndexField(ctx, &core.ConfigMap{}, sourceIndex, sources); err != nil {
 		return err
 	}
@@ -148,7 +163,13 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 	}
 	mapEvent := handler.EnqueueRequestsFromMapFunc(c.affected)
 	if err = ctrl.NewControllerManagedBy(mgr).Named("network-baseline").For(&core.ConfigMap{}).
-		Watches(&net.NetworkPolicy{}, mapEvent).Watches(&core.Namespace{}, mapEvent).Watches(&core.Node{}, mapEvent).
+		Watches(&net.NetworkPolicy{}, mapEvent).Watches(&core.Namespace{}, mapEvent).Watches(&core.Node{}, mapEvent, builder.WithPredicates(predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		a, b := e.ObjectOld.(*core.Node), e.ObjectNew.(*core.Node)
+		return a.UID != b.UID || !a.DeletionTimestamp.Equal(b.DeletionTimestamp) ||
+			!slices.Equal(a.Status.Addresses, b.Status.Addresses) || a.Spec.PodCIDR != b.Spec.PodCIDR || !slices.Equal(a.Spec.PodCIDRs, b.Spec.PodCIDRs) ||
+			a.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"] != b.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"] ||
+			a.Annotations["projectcalico.org/IPv4Address"] != b.Annotations["projectcalico.org/IPv4Address"]
+	}})).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 4}).Complete(c); err != nil {
 		return err
 	}
@@ -162,6 +183,46 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		live, err := client.New(cfg, client.Options{Scheme: sc})
 		if err != nil {
 			return err
+		}
+		k, err := kubernetes.NewForConfig(cfg)
+		if err != nil {
+			return err
+		}
+		d, err := dynamic.NewForConfig(cfg)
+		if err != nil {
+			return err
+		}
+		// Admission prevents new outside writers after takeover. Repeat the
+		// inventory on a new leader, namespace generation or plan revision.
+		c.reader = live
+		c.sweep = func(ctx context.Context, cm *core.ConfigMap, t network.Binding) error {
+			ns := t.Namespace.Name
+			revision := string(t.UID) + "/" + string(cm.UID) + "/" + cm.ResourceVersion
+			if prior, _ := c.status.swept.Load(ns); prior == revision {
+				return nil
+			}
+			store := projection.Store{Client: d, Namespace: ns, UID: t.UID, Installation: installation, Check: func(ctx context.Context) error { return c.check(ctx, cm, t) }}
+			if err := store.PruneLegacy(ctx); err != nil {
+				return err
+			}
+			c.status.swept.Store(ns, revision)
+			return nil
+		}
+		c.activation = func(ctx context.Context, in network.Inputs, open bool) (bool, error) {
+			var user iam.User
+			if err := live.Get(ctx, client.ObjectKey{Name: in.Target.Owner}, &user); err != nil {
+				return false, err
+			}
+			if user.UID == "" || user.DeletionTimestamp != nil {
+				return false, errors.New("invalid activation owner")
+			}
+			if user.Annotations["bytetrade.io/wizard-status"] == "completed" {
+				return false, nil
+			}
+			return network.SyncWizard(ctx, k, d, in, installation, user.UID, open)
+		}
+		c.enroll = func(ctx context.Context, t network.Binding) error {
+			return routecontrol.EnrollSystem(ctx, live, t.Namespace, installation, t.Owner)
 		}
 		c.stage = func(ctx context.Context, cm *core.ConfigMap) error {
 			return routecontrol.StagePrivate(ctx, live, cm, installation)

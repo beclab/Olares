@@ -59,8 +59,9 @@ func readyReceiver(ctx context.Context, c client.Reader, ns, service string, por
 	}
 	tpl := d.Spec.Template
 	selector := map[string]string{"app": want.app}
+	wizardPort := service == "wizard" && svc.Spec.Type == core.ServiceTypeNodePort && svc.Spec.ExternalTrafficPolicy == core.ServiceExternalTrafficPolicyLocal && len(svc.Spec.Ports) == 1 && svc.Spec.Ports[0].NodePort == 30180 && svc.Annotations["access.olares.io/wizard-entry"] != ""
 	if d.UID == "" || d.DeletionTimestamp != nil || tpl.Spec.ServiceAccountName != want.account || tpl.Annotations["linkerd.io/inject"] != "enabled" || tpl.Labels["app"] != want.app ||
-		svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.ExternalIPs) > 0 || !maps.Equal(svc.Spec.Selector, selector) ||
+		svc.UID == "" || svc.DeletionTimestamp != nil || (svc.Spec.Type != core.ServiceTypeClusterIP && !wizardPort) || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.ExternalIPs) > 0 || !maps.Equal(svc.Spec.Selector, selector) ||
 		!slices.ContainsFunc(svc.Spec.Ports, func(p core.ServicePort) bool {
 			return p.Port == port && p.Protocol == core.ProtocolTCP && p.TargetPort == intstr.FromInt32(want.target)
 		}) {
