@@ -15,8 +15,13 @@ import (
 // Admission reserves system declarations for the installer. Never accept
 // request-derived grants or unowned objects from the same namespace.
 func ownedDeclaration(o *unstructured.Unstructured, kind string, installation types.UID) bool {
-	return installation != "" && access.Current(o, kind) && o.GetGeneration() > 0 &&
-		helmOwned(o, "os-framework", "os-framework") && o.GetAnnotations()[access.Installation] == string(installation) &&
+	if installation == "" || !access.Current(o, kind) || o.GetGeneration() <= 0 {
+		return false
+	}
+	// VerifyExecutor pins the enclosing namespace on each reconciliation.
+	// If an earlier release also pinned the object, it must still agree.
+	pin, pinned := o.GetAnnotations()[access.Installation]
+	return (!pinned || pin == string(installation)) && helmOwned(o, "os-framework", "os-framework") &&
 		(kind == "AppCapabilitySet" || kind == "AppAccessPolicy" && value(o, "spec", "system", "targetRef") != "" && value(o, "spec", "requestRef") == "")
 }
 

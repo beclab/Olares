@@ -3,8 +3,6 @@ kind: AppCapabilitySet
 metadata:
   name: auth-api
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -257,8 +255,6 @@ kind: AppAccessPolicy
 metadata:
   name: vault-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -278,8 +274,6 @@ kind: AppAccessPolicy
 metadata:
   name: gateway-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -333,8 +327,6 @@ kind: AppAccessPolicy
 metadata:
   name: provider-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -353,8 +345,6 @@ kind: AppAccessPolicy
 metadata:
   name: login-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -374,7 +364,7 @@ metadata:
   name: wizard-auth-access
   namespace: os-app-access
   annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
+    access.olares.io/rollout: activation
 spec:
   desiredState: Active
   system:
@@ -390,8 +380,6 @@ kind: AppAccessPolicy
 metadata:
   name: desktop-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -407,8 +395,6 @@ kind: AppAccessPolicy
 metadata:
   name: launcher-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -422,8 +408,6 @@ kind: AppAccessPolicy
 metadata:
   name: files-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -442,8 +426,6 @@ kind: AppAccessPolicy
 metadata:
   name: market-auth-access
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
