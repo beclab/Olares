@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"slices"
 	"strings"
 
@@ -118,6 +119,15 @@ func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest,
 	klog.Infof("injectPolicy=%v, injectMeshInAgent=%v, injectMeshOutAgent=%v, injectSharedPod=%v, perms=%v", injectPolicy, injectMeshInAgent, injectMeshOutAgent, injectSharedPod, perms)
 
 	shared := appCfg != nil && appCfg.IsShared()
+	if shared && req.Operation == admissionv1.Create {
+		injected, err := routecontrol.InjectPrivate(ctx, h.ctrlClient, req.Namespace, &pod)
+		if err != nil {
+			return h.sidecarWebhook.AdmissionError(req.UID, err)
+		}
+		if injected {
+			injectSharedPod = ptr.To(true)
+		}
+	}
 	nothingToInject := !injectPolicy && !injectMeshInAgent && !injectMeshOutAgent && injectSharedPod == nil && len(perms) == 0
 
 	// Shared apps historically skipped CreatePatch (label-only) to avoid oes on

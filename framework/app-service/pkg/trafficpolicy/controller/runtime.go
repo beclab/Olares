@@ -3,19 +3,25 @@ package controller
 import (
 	"context"
 	"errors"
-	"github.com/beclab/Olares/framework/app-service/pkg/access"
-	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
+	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iam "github.com/beclab/api/iam/v1alpha2"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -147,6 +153,19 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		return err
 	}
 	if mode != "" {
+		sc := runtime.NewScheme()
+		for _, add := range []func(*runtime.Scheme) error{scheme.AddToScheme, app.AddToScheme, iam.AddToScheme, srr.AddToScheme} {
+			if err := add(sc); err != nil {
+				return err
+			}
+		}
+		live, err := client.New(cfg, client.Options{Scheme: sc})
+		if err != nil {
+			return err
+		}
+		c.stage = func(ctx context.Context, cm *core.ConfigMap) error {
+			return routecontrol.StagePrivate(ctx, live, cm, installation)
+		}
 		if err := projection.Register(mgr, installation, account, mode == "automatic"); err != nil {
 			return err
 		}

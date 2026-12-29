@@ -731,6 +731,16 @@ func (r *ApplicationReconciler) syncCallerMeshAccess(ctx context.Context, appNS,
 	if err := mesh.EnsureCallerNamespaceMeshAccess(ctx, r.Client, appNS, nsEnable); err != nil {
 		return err
 	}
+	// A browser entrance needs an authenticated inbound proxy even when
+	// this application does not call a Shared service.
+	if !appDecide && os.Getenv("TRAFFIC_ENTRY_UID") != "" && !strings.HasPrefix(appNS, "user-") && !strings.HasPrefix(appNS, "os-") {
+		var a appv1alpha1.Application
+		err := r.Get(ctx, client.ObjectKey{Name: appv1alpha1.AppResourceName(appName, appNS)}, &a)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		appDecide = err == nil && a.DeletionTimestamp == nil && !a.Spec.IsSysApp && !appcfg.IsShared(&a) && a.Spec.Namespace == appNS && a.Spec.Owner != "" && len(a.Spec.Entrances) > 0
+	}
 	return mesh.EnsureCallerWorkloadLinkerdInject(ctx, r.Client, appNS, appName, appDecide)
 }
 
