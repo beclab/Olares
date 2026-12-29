@@ -14,14 +14,20 @@ hosts preserve the full registered name, including the DNS suffix used by
 clients, and forward only the new path prefix. Updating their subPath-mounted
 ConfigMaps requires a controlled system-provider pod rollout.
 
-Files/Search3 receive the platform principal endpoint as deployment env.
-Authelia validates both the presented workload token and live original user
-session. Provider-injected username headers are not the user contract for
-these routes. Files reuses its existing projected API-audience SA token;
-neither a second token volume nor a custom signing key is introduced.
+Files/Search3 reuse Kubernetes TokenReview for the workload and existing
+user-side Authelia GET /api/verify for the original session. No Authelia code
+or image change is required. The platform configures
+OLARES_KNOWLEDGE_AUTH_URL_TEMPLATE; it selects only the existing per-user auth
+Service, not the unreachable direct backend. A decoded username is only a
+routing hint: the live Created User CR and exact authenticated Remote-User
+response must agree. A bypass 200 is not authentication. The additive
+files-knowledge-existing-auth role grants only tokenreviews/create and
+users/get to the current Files and Search3 service accounts. Provider path
+authorization remains separate. No second token volume or signing key is added.
 
-Required code PRs: Authelia #78, Files #451, Search3 #282, Router #190 and the
+Required code PRs: Files #451, Search3 #282, Router #190 and the
 paired Lares Files feature. This platform patch alone is not product enablement.
+Authelia #78/#79 are closed and must not be included in this deployment.
 Candidate image digests and actual rollouts are recorded in the task's test
 report; no unrelated component version or OS upgrade belongs in this patch.
 

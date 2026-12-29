@@ -59,8 +59,21 @@ class KnowledgeProviderContract(unittest.TestCase):
         self.assertIn("/internal/files-knowledge/bases", search)
         for component, filename in (("files", "files_deploy.yaml"), ("search3", "search3_server_deploy.yaml")):
             source = (ROOT / "framework" / component / ".olares/config/cluster/deploy" / filename).read_text()
-            self.assertEqual(source.count("name: OLARES_KNOWLEDGE_PRINCIPAL_URL"), 1)
-            self.assertIn("9091/api/knowledge/principal", source)
+            self.assertNotIn("OLARES_KNOWLEDGE_PRINCIPAL_URL", source)
+            self.assertEqual(source.count("name: OLARES_KNOWLEDGE_AUTH_URL_TEMPLATE"), 1)
+            self.assertIn("authelia-backend.user-system-{user}:9091/api/verify", source)
+
+    def test_existing_auth_is_not_a_new_authelia_api(self):
+        role = self.objects[("ClusterRole", "files-knowledge-existing-auth")]
+        self.assertEqual(role["rules"], [
+            {"apiGroups": ["authentication.k8s.io"], "resources": ["tokenreviews"], "verbs": ["create"]},
+            {"apiGroups": ["iam.kubesphere.io"], "resources": ["users"], "verbs": ["get"]},
+        ])
+        binding = self.objects[("ClusterRoleBinding", "files-knowledge-existing-auth")]
+        self.assertEqual(binding["subjects"], [
+            {"kind": "ServiceAccount", "name": "files", "namespace": "os-framework"},
+            {"kind": "ServiceAccount", "name": "os-internal", "namespace": "os-framework"},
+        ])
 
 
 if __name__ == "__main__":
