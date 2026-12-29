@@ -226,7 +226,8 @@ func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, 
 	if err != nil {
 		return zero, err
 	}
-	if svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.ExternalIPs) != 0 || !maps.Equal(w.Selector, svc.Spec.Selector) {
+	receiver := Receiver{Instance: w.Instance, Service: name, ServiceUID: svc.UID, Selector: w.Selector}
+	if svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.ExternalIPs) != 0 || !maps.Equal(receiver.serviceSelector(), svc.Spec.Selector) {
 		return zero, fmt.Errorf("unbound service")
 	}
 	var found *core.ServicePort
@@ -248,7 +249,7 @@ func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, 
 		if found.Port != v.Port || found.TargetPort != v.TargetPort {
 			return zero, fmt.Errorf("service listener differs from declaration")
 		}
-		target, err = ContainerPort(w.Template.Spec.Containers, found.TargetPort)
+		target, err = receiver.listenerPort(&w.Template.Spec, found.TargetPort)
 		if err != nil {
 			return zero, err
 		}
@@ -261,7 +262,8 @@ func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, 
 	if target < 1 || target > 65535 || opaquePort(w.Template.Annotations["config.linkerd.io/opaque-ports"], target) {
 		return zero, fmt.Errorf("invalid HTTP listener")
 	}
-	return Receiver{Instance: w.Instance, Service: name, ServiceUID: svc.UID, PortName: found.Name, Port: found.Port, TargetPort: target, Selector: w.Selector}, nil
+	receiver.PortName, receiver.Port, receiver.TargetPort = found.Name, found.Port, target
+	return receiver, nil
 }
 
 func (r Receiver) Pin() map[string]any {
