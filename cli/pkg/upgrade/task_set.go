@@ -517,48 +517,56 @@ type upgradeL4BFLProxy struct {
 }
 
 func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
+	image := "beclab/l4-bfl-proxy:" + u.Tag
 	if u.Mesh {
-		if enabled, err := meshRelease(runtime); err != nil {
+		enabled, err := terminus.HasTrafficRelease(u.PipelineCache, runtime.GetInstallerDir())
+		if err != nil {
 			return err
-		} else if enabled {
-			return upgradeMeshProxy(u.PipelineCache)
+		}
+		if enabled {
+			rollout, err := terminus.RequireTrafficRollout(u.PipelineCache)
+			if err != nil {
+				return err
+			}
+			image, err = rollout.ProxyImage()
+			if err != nil {
+				return err
+			}
 		}
 	}
 	kube, err := kubeClientFromRuntime()
 	if err != nil {
-		return errors.Wrap(errors.WithStack(err), "failed to create kubernetes client")
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	exists, err := l4ProxyDeploymentExists(ctx, kube)
+	return updateProxyImage(ctx, kube, image)
+}
+
+func updateProxyImage(ctx context.Context, kube kkubernetes.Interface, image string) error {
+	deployments := kube.AppsV1().Deployments(l4ProxyNamespace)
+	dep, err := deployments.Get(ctx, l4ProxyDeploymentName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if !exists {
-		logger.Infof("%s deployment not found in namespace %s, skipping L4 upgrade to version %s",
-			l4ProxyDeploymentName, l4ProxyNamespace, u.Tag)
-		return nil
+	if dep.UID == "" || dep.DeletionTimestamp != nil || image == "" {
+		return fmt.Errorf("invalid L4 proxy deployment or image")
 	}
-
-	if _, err := runtime.GetRunner().SudoCmd(fmt.Sprintf(
-		"/usr/local/bin/kubectl set image deployment/l4-bfl-proxy proxy=beclab/l4-bfl-proxy:%s -n os-network", u.Tag), false, true); err != nil {
-		return errors.Wrapf(errors.WithStack(err), "failed to upgrade L4 network proxy to version %s", u.Tag)
+	for i, c := range dep.Spec.Template.Spec.Containers {
+		if c.Name != "proxy" {
+			continue
+		}
+		if c.Image == image {
+			return nil
+		}
+		dep.Spec.Template.Spec.Containers[i].Image = image
+		_, err = deployments.Update(ctx, dep, metav1.UpdateOptions{})
+		return err
 	}
-
-	logger.Infof("L4 upgrade to version %s completed successfully", u.Tag)
-	return nil
-}
-
-func l4ProxyDeploymentExists(ctx context.Context, kube kkubernetes.Interface) (bool, error) {
-	_, err := kube.AppsV1().Deployments(l4ProxyNamespace).Get(ctx, l4ProxyDeploymentName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, errors.Wrapf(errors.WithStack(err), "failed to get deployment %s/%s",
-			l4ProxyNamespace, l4ProxyDeploymentName)
-	}
-	return true, nil
+	return fmt.Errorf("missing L4 proxy container")
 }
 
 type upgradeGPUDriverIfNeeded struct {

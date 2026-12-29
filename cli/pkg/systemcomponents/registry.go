@@ -248,6 +248,18 @@ func AppService() []Component {
 	}
 }
 
+// UserEndpoints returns the workloads required by the desktop proxy.
+func UserEndpoints() []Component {
+	var workloads []Component
+	for _, c := range osFramework() {
+		switch c.Name {
+		case AppServiceName, "market-deployment", "authelia-backend", "files":
+			workloads = append(workloads, c)
+		}
+	}
+	return workloads
+}
+
 // Mesh returns the Linkerd control plane components on their own.
 func Mesh(namespace string) []Component {
 	if namespace == "" {

@@ -118,33 +118,11 @@ func (r *Rollout) FinishUpgrade(ctx context.Context, k kubernetes.Interface) err
 	return nil
 }
 
-func (r *Rollout) UpgradeProxy(ctx context.Context, k kubernetes.Interface) error {
+func (r *Rollout) ProxyImage() (string, error) {
 	if !r.upgrade || r.l4 == "" {
-		return fmt.Errorf("missing verified proxy image")
+		return "", fmt.Errorf("missing verified proxy image")
 	}
-	api := k.AppsV1().Deployments("os-network")
-	dep, err := api.Get(ctx, "l4-bfl-proxy", meta.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if dep.UID == "" || dep.DeletionTimestamp != nil {
-		return fmt.Errorf("invalid proxy deployment")
-	}
-	for i, c := range dep.Spec.Template.Spec.Containers {
-		if c.Name != "proxy" {
-			continue
-		}
-		if c.Image == r.l4 {
-			return nil
-		}
-		dep.Spec.Template.Spec.Containers[i].Image = r.l4
-		_, err = api.Update(ctx, dep, meta.UpdateOptions{})
-		return err
-	}
-	return fmt.Errorf("missing L4 proxy container")
+	return r.l4, nil
 }
 
 // Read both namespace generations and the reference in the control namespace.

@@ -25,7 +25,7 @@ type frameworkUpgrade struct {
 }
 
 func (u *upgradeLinkerd) Execute(runtime connector.Runtime) error {
-	if enabled, err := terminus.HasTrafficRelease(runtime.GetInstallerDir()); err != nil || !enabled {
+	if enabled, err := terminus.HasTrafficRelease(u.PipelineCache, runtime.GetInstallerDir()); err != nil || !enabled {
 		return err
 	}
 	u.PipelineCache.Delete(linkerd.Name)

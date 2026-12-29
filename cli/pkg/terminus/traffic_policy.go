@@ -16,6 +16,7 @@ import (
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -52,6 +53,11 @@ func controllerImage(annotations map[string]string, version string) string {
 }
 
 func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
+	if enabled, err := HasTrafficRelease(t.PipelineCache, runtime.GetInstallerDir()); err != nil {
+		return err
+	} else if !enabled {
+		return fmt.Errorf("missing traffic controller package")
+	}
 	dir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
@@ -129,18 +135,34 @@ func RequireTrafficRollout(pipeline *cache.Cache) (*policy.Rollout, error) {
 	return rollout, nil
 }
 
-// HasTrafficRelease distinguishes an older wizard from an incomplete access release.
-func HasTrafficRelease(dir string) (bool, error) {
+// Inspect a wizard once per pipeline. Never cache a partial extraction.
+func HasTrafficRelease(pipeline *cache.Cache, dir string) (bool, error) {
+	key := "traffic-release:" + dir
+	if enabled, ok := pipeline.GetMustBool(key); ok {
+		return enabled, nil
+	}
+	enabled, err := checkTrafficRelease(dir)
+	if err == nil {
+		pipeline.Set(key, enabled)
+	}
+	return enabled, err
+}
+
+func checkTrafficRelease(dir string) (bool, error) {
 	root := filepath.Join(dir, "wizard/config")
 	// The settings chart exists even in releases predating access control.
 	// A missing installer directory must not look like a legacy release.
-	if info, err := os.Stat(filepath.Join(root, "settings/Chart.yaml")); err != nil {
+	settings, err := chartutil.LoadChartfile(filepath.Join(root, "settings/Chart.yaml"))
+	if err != nil {
 		return false, err
-	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+	}
+	if settings.Name != "settings" {
 		return false, fmt.Errorf("invalid settings chart")
 	}
+	_, declared := settings.Annotations["access.olares.io/traffic-controller"]
+	// Older mesh packages predate the annotation. Still reject partial bundles.
 	files := []string{
-		"traffic-policy-controller/grants.json", "linkerd/Chart.yaml", "os-framework/templates/deploy/entry-channel.yaml",
+		"traffic-policy-controller/Chart.yaml", "traffic-policy-controller/grants.json", "linkerd/Chart.yaml", "os-framework/templates/deploy/entry-channel.yaml",
 		"settings/templates/crds/appcapabilitysets.access.olares.io.yaml",
 		"settings/templates/crds/appaccessrequests.access.olares.io.yaml",
 		"settings/templates/crds/appaccesspolicies.access.olares.io.yaml",
@@ -159,8 +181,17 @@ func HasTrafficRelease(dir string) (bool, error) {
 		}
 		found++
 	}
-	if found != 0 && found != len(files) {
+	if (declared || found != 0) && found != len(files) {
 		return false, fmt.Errorf("incomplete access release")
+	}
+	if found == 0 {
+		for _, name := range []string{policy.Chart, "linkerd"} {
+			if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+				return false, fmt.Errorf("incomplete access release")
+			} else if !os.IsNotExist(err) {
+				return false, err
+			}
+		}
 	}
 	return found != 0, nil
 }

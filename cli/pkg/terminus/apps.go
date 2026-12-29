@@ -77,7 +77,7 @@ func (i *InstallAppsModule) Init() {
 type WaitForDesktopAccess struct{ common.KubeAction }
 
 func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
-	enabled, err := HasTrafficRelease(runtime.GetInstallerDir())
+	enabled, err := HasTrafficRelease(a.PipelineCache, runtime.GetInstallerDir())
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ type InstallApps struct {
 
 func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	var appPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	accessRelease, err := HasTrafficRelease(runtime.GetInstallerDir())
+	accessRelease, err := HasTrafficRelease(i.PipelineCache, runtime.GetInstallerDir())
 	if err != nil {
 		return err
 	}

@@ -3,7 +3,6 @@ package upgrade
 import (
 	"context"
 	"fmt"
-	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"path"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/gpu"
 	"github.com/beclab/Olares/cli/pkg/terminus"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -109,7 +109,7 @@ func (u upgraderBase) UpgradeUserComponents() []task.Interface {
 		// The new desktops resolve the user ports when nginx starts. Until
 		// every online node serves them, the desktops stay on this version.
 		&task.LocalTask{
-			Name:   "WaitForUserPorts",
+			Name:   "WaitForUserEndpoints",
 			Action: new(waitUserPorts),
 			Retry:  40,
 			Delay:  15 * time.Second,
@@ -336,7 +336,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	bflChartPath := path.Join(runtime.GetInstallerDir(), "wizard/config/launcher")
 
 	appsChartDir := path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	accessRelease, err := terminus.HasTrafficRelease(runtime.GetInstallerDir())
+	accessRelease, err := terminus.HasTrafficRelease(u.PipelineCache, runtime.GetInstallerDir())
 	if err != nil {
 		return err
 	}
@@ -446,6 +446,9 @@ type upgradeSettings struct {
 }
 
 func (u *upgradeSettings) Execute(runtime connector.Runtime) error {
+	if _, err := terminus.HasTrafficRelease(u.PipelineCache, runtime.GetInstallerDir()); err != nil {
+		return err
+	}
 	config, err := ctrl.GetConfig()
 	if err != nil {
 		return fmt.Errorf("failed to get rest config: %s", err)
@@ -480,7 +483,7 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	ctx, cancelPlatform := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelPlatform()
 	platformChartPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
-	if enabled, e := terminus.HasTrafficRelease(runtime.GetInstallerDir()); e != nil {
+	if enabled, e := terminus.HasTrafficRelease(u.PipelineCache, runtime.GetInstallerDir()); e != nil {
 		return e
 	} else if enabled {
 		return u.upgradeMesh(runtime, config, platformChartPath, actionConfig, settings)

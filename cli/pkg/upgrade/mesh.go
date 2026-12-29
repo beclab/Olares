@@ -22,11 +22,8 @@ import (
 
 type prepareMeshUpgrade struct{ common.KubeAction }
 
-func meshRelease(rt connector.Runtime) (bool, error) {
-	return terminus.HasTrafficRelease(rt.GetInstallerDir())
-}
 func (p *prepareMeshUpgrade) Execute(rt connector.Runtime) error {
-	if enabled, err := meshRelease(rt); err != nil || !enabled {
+	if enabled, err := terminus.HasTrafficRelease(p.PipelineCache, rt.GetInstallerDir()); err != nil || !enabled {
 		return err
 	}
 	users, admin, err := listUsersToUpgrade()
@@ -76,20 +73,6 @@ func (u *upgradeSystemComponents) upgradeMesh(rt connector.Runtime, cfg *rest.Co
 		return err
 	}
 	return r.PublishReceivers(ctx, k, d)
-}
-
-func upgradeMeshProxy(pipeline *cache.Cache) error {
-	r, err := terminus.RequireTrafficRollout(pipeline)
-	if err != nil {
-		return err
-	}
-	k, err := kubeClientFromRuntime()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	return r.UpgradeProxy(ctx, k)
 }
 
 func finishMeshUpgrade(pipeline *cache.Cache, k kubernetes.Interface) error {
