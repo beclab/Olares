@@ -6,7 +6,7 @@ Authelia #78 and #79 are CLOSED, unmerged, at the user's request. This
 candidate restores the unchanged baseline Authelia image. Files 907696ff,
 Search3 a703504 and platform 16460851a now use existing Kubernetes TokenReview
 and per-user Authelia GET /api/verify. No custom principal endpoint is required.
-The complete image set still requires original-Authelia UI re-acceptance.
+The complete image set passed original-Authelia real Lares UI re-acceptance.
 
 Manifest changes alone do not prove runtime acceptance. Previous passing
 custom-principal tests are historical, not acceptance of the new design.
@@ -28,8 +28,14 @@ Both receiver Actions builds succeeded for amd64/arm64. Templates pin their
 immutable multi-architecture manifest digests, not floating preview tags.
 Files digest is `sha256:e7076ec008f7c272b29c541dc37b13fcdcf74145f688430cc7ca9999111d4ece`;
 Search3 digest is `sha256:23e8568579a9fd4cda8f0ba4e7554e9cc63a3116c56ca60405efb56c12536221`.
-Both receiver rollouts are Ready on authorized testip78. Original-Authelia
-runtime/UI acceptance is pending until recorded. Router/Lares use their
+Both receiver rollouts and restored baseline Auth are Ready on testip78.
+Real Lares UI passed normal answer/source, empty KB, partial roots,
+all-invalid roots with actionable error, reload persistence, unavailable
+picker and post-fixture-recovery answer. Receiver identity API: 10/10;
+invalid request/credential API: 9/9. Local report and actual screenshots:
+`2026-12-29-Lares-Files-RAG实施与实测记录.md` (existing-auth evidence).
+Fixture recovery required explicit registration of only its original roots;
+natural watcher recovery is NOT claimed. Router/Lares use their
 existing candidate images; no application chart upgrade is required or allowed.
 
 Deploy narrowly: platform grants and Provider configuration, replace both
