@@ -1,0 +1,135 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+)
+
+const sourceIndex = "network.source"
+
+type readiness struct {
+	mu      sync.Mutex
+	success map[string]time.Time
+}
+
+func (r *readiness) record(name string, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.success == nil {
+		r.success = map[string]time.Time{}
+	}
+	if ok {
+		r.success[name] = time.Now()
+	} else {
+		r.success[name] = time.Time{}
+	}
+}
+
+func (r *readiness) invalidate(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, known := r.success[name]; known {
+		r.success[name] = time.Time{}
+	}
+}
+
+func (r *readiness) check(_ *http.Request) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.success) == 0 {
+		return errors.New("no verified baselines")
+	}
+	for _, last := range r.success {
+		if time.Since(last) > 2*time.Minute {
+			return errors.New("network baseline pending")
+		}
+	}
+	return nil
+}
+
+func sources(obj client.Object) []string {
+	cm := obj.(*core.ConfigMap)
+	if !strings.HasPrefix(cm.Name, prefix) {
+		return nil
+	}
+	inv, err := parse(cm)
+	if err != nil {
+		return nil
+	}
+	keys := []string{strings.TrimPrefix(cm.Name, prefix)}
+	for _, src := range inv.Dependencies {
+		keys = append(keys, src.Namespace)
+	}
+	if inv.Wizard != nil || len(inv.WebhookHosts)+len(inv.ProbeHosts) > 0 {
+		keys = append(keys, "@nodes")
+	}
+	return keys
+}
+
+func (c *Controller) affected(ctx context.Context, obj client.Object) []reconcile.Request {
+	if p, ok := obj.(*net.NetworkPolicy); ok {
+		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: Control, Name: prefix + p.Namespace}}}
+	}
+	key := obj.GetName()
+	if _, ok := obj.(*core.Node); ok {
+		key = "@nodes"
+	}
+	var plans core.ConfigMapList
+	if err := c.List(ctx, &plans, client.InNamespace(Control), client.MatchingFields{sourceIndex: key}); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "Cannot index affected network inventories")
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(plans.Items))
+	for i := range plans.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&plans.Items[i])})
+	}
+	return requests
+}
+
+// Run uses controller-runtime's cache sync, rate-limited work queue and Lease election.
+func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID) error {
+	if cfg == nil || installation == "" || account == "" {
+		return errors.New("missing network controller identity")
+	}
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		LeaderElection: true, LeaderElectionID: network.Executor, LeaderElectionNamespace: Control,
+		HealthProbeBindAddress: ":8081", Metrics: server.Options{BindAddress: "0"},
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&core.ConfigMap{}: {Namespaces: map[string]cache.Config{Control: {}}},
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	c := &Controller{Client: mgr.GetClient(), Live: mgr.GetAPIReader(), Installation: installation, Account: account}
+	if err = mgr.GetFieldIndexer().IndexField(ctx, &core.ConfigMap{}, sourceIndex, sources); err != nil {
+		return err
+	}
+	if err = mgr.AddReadyzCheck("baseline", c.status.check); err != nil {
+		return err
+	}
+	mapEvent := handler.EnqueueRequestsFromMapFunc(c.affected)
+	if err = ctrl.NewControllerManagedBy(mgr).Named("network-baseline").For(&core.ConfigMap{}).
+		Watches(&net.NetworkPolicy{}, mapEvent).Watches(&core.Namespace{}, mapEvent).Watches(&core.Node{}, mapEvent).
+		WithOptions(controller.Options{MaxConcurrentReconciles: 4}).Complete(c); err != nil {
+		return err
+	}
+	return mgr.Start(ctx)
+}
