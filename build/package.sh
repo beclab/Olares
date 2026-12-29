@@ -17,6 +17,11 @@ echo ${DIST}
 set -o pipefail
 set -e
 
+if [[ "$DIST" -ef "$BUILD_TEMPLATE" ]]; then
+    echo "Package output cannot replace the build template" >&2
+    exit 1
+fi
+
 if [ ! -d ${DIST} ]; then
     mkdir -p ${DIST}
     cp -rf ${BUILD_TEMPLATE}/* ${DIST}/.
@@ -47,6 +52,8 @@ for mod in "${PACKAGE_MODULE[@]}";do
         chart_path="${app}/config/user/helm-charts"
         if [ -d ${chart_path} ]; then
             ls ${chart_path} | while read chart; do
+                # Do not ship a retired chart's leftover Helm metadata.
+                [ "$chart_path/$chart" != "framework/system-server/.olares/config/user/helm-charts/systemserver" ] || continue
                 run_cmd "cp -rf ${chart_path}/${chart} ${APP_DIST}"
             done
         fi
@@ -69,6 +76,9 @@ for mod in "${PACKAGE_MODULE[@]}";do
 
     done
 done
+
+# Use the same release compiler as olares-cli, including on cross-builds.
+env -u GOOS -u GOARCH go -C "$(dirname "$0")/../cli" run -mod=readonly ./cmd/package-traffic "$PWD" "$(cd "$DIST" && pwd)"
 
 echo "packaging launcher ..."
 run_cmd "cp -rf framework/bfl/.olares/config/launcher ${DIST}/wizard/config/"

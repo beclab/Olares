@@ -1,7 +1,8 @@
 {{- define "traffic.identity" -}}
-{{- $image := required "missing pinned controller image" .Values.image }}
-{{- if or (ne .Release.Name "traffic-policy-controller") (ne .Release.Namespace "os-app-access") (not (regexMatch "^beclab/app-service@sha256:[a-f0-9]{64}$" $image)) }}
-{{- fail "invalid executor release or image digest" }}
+{{- $image := required "missing controller image" .Values.image }}
+{{- $packaged := index .Chart.Annotations "access.olares.io/controller-image" }}
+{{- if or (ne .Release.Name "traffic-policy-controller") (ne .Release.Namespace "os-app-access") (ne $image $packaged) }}
+{{- fail "invalid executor release or image reference" }}
 {{- end }}
 {{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}
 {{- $nsMeta := default dict $ns.metadata }}

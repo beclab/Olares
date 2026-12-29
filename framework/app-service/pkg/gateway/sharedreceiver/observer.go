@@ -11,9 +11,9 @@ import (
 	"net/http"
 	"os"
 	"reflect"
-	"regexp"
 	"time"
 
+	"github.com/distribution/reference"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
@@ -27,13 +27,11 @@ const (
 	credentialVolume = containerName + "-token"
 )
 
-var pinnedObserver = regexp.MustCompile(`^beclab/app-service@sha256:[a-f0-9]{64}$`)
-
 // Keep the admin socket and audience-restricted credential out of application
 // containers. The caller compares the complete receiver spec on reinjection.
 func injectObserver(t *core.PodTemplateSpec, envoy *core.Container, ca string) error {
 	image := os.Getenv(observerImageEnv)
-	if !pinnedObserver.MatchString(image) || !x509.NewCertPool().AppendCertsFromPEM([]byte(ca)) {
+	if _, err := reference.ParseDockerRef(image); err != nil || !x509.NewCertPool().AppendCertsFromPEM([]byte(ca)) {
 		return errProbe
 	}
 	socket := core.Volume{Name: socketVolume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}}
