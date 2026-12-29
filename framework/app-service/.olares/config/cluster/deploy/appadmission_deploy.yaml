@@ -47,7 +47,7 @@ spec:
     spec:
       securityContext:
         fsGroup: 65532
-      serviceAccountName: os-internal
+      serviceAccountName: app-admission
       priorityClassName: system-cluster-critical
       terminationGracePeriodSeconds: 45
       affinity:

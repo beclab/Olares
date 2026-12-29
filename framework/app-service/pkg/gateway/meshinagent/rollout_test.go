@@ -123,12 +123,13 @@ func TestFilterWorkloadsNeedingInject(t *testing.T) {
 	}
 	mkPod := func(name string, containers ...string) *corev1.Pod {
 		ctrs := []corev1.Container{{Name: "c", Image: "x"}}
+		always := corev1.ContainerRestartPolicyAlways
 		for _, cn := range containers {
-			ctrs = append(ctrs, corev1.Container{Name: cn, Image: "x"})
+			ctrs = append(ctrs, corev1.Container{Name: cn, Image: "x", RestartPolicy: &always})
 		}
 		return &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name + "-0", Namespace: "ns", Labels: map[string]string{"app": name}},
-			Spec:       corev1.PodSpec{Containers: ctrs},
+			Spec:       corev1.PodSpec{Containers: ctrs[:1], InitContainers: ctrs[1:]},
 		}
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
