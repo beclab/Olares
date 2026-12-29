@@ -3,7 +3,6 @@ package controllers
 const (
 	applicationSettingsPolicyKey        = "policy"
 	namespaceFinalizer                  = "finalizers.bytetrade.io/namespaces"
-	userFinalizer                       = "finalizers.bytetrade.io/users"
 	creator                             = "bytetrade.io/creator"
 	deploymentResourceVersionAnnotation = "bytetrade.io/deployment-resource-version"
 )

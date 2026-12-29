@@ -38,6 +38,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/images"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/middlewareinstaller"
+	"github.com/beclab/Olares/framework/app-service/pkg/olarescli"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
@@ -62,6 +63,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 )
 
 var (
@@ -151,6 +153,13 @@ func main() {
 	appClient := versioned.NewForConfigOrDie(config)
 	kubeClient := kubernetes.NewForConfigOrDie(config)
 	ictx, cancelFunc := context.WithCancel(context.Background())
+	credentials := olarescli.NewStore(kubeClient, olarescli.NewClient(config))
+	if err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		return credentials.Run(ctx, mgr.GetAPIReader())
+	})); err != nil {
+		setupLog.Error(err, "Unable to register application credential reconciliation")
+		os.Exit(1)
+	}
 
 	rolloutWorker := meshinagent.NewRolloutWorker(mgr.GetClient(), meshinagent.DefaultRolloutQueue)
 	meshinagent.SetDefaultWorker(rolloutWorker)

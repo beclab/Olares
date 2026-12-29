@@ -15,14 +15,13 @@ type UserCreateOption struct {
 	Password     string
 	Description  string
 	TerminusName string
-	MemoryLimit  string
-	CpuLimit     string
 }
 
 var (
 	AnnotationGroup       = "bytetrade.io"
 	AnnotationUserCreator = "bytetrade.io/creator"
 	AnnotationUserDeleter = "bytetrade.io/deleter"
+	UserFinalizer         = "finalizers.bytetrade.io/users"
 
 	UserAnnotationTerminusNameKey = fmt.Sprintf("%s/terminus-name", AnnotationGroup)
 	UserAvatar                    = fmt.Sprintf("%s/avatar", AnnotationGroup)
@@ -46,8 +45,6 @@ var (
 	EnableSSLTaskResultAnnotationKey = fmt.Sprintf("%s/task-enable-ssl", AnnotationGroup)
 	UserLauncherAuthPolicy           = fmt.Sprintf("%s/launcher-auth-policy", AnnotationGroup)
 	UserLauncherAccessLevel          = fmt.Sprintf("%s/launcher-access-level", AnnotationGroup)
-	UserAnnotationLimitsCpuKey       = "bytetrade.io/user-cpu-limit"
-	UserAnnotationLimitsMemoryKey    = "bytetrade.io/user-memory-limit"
 	UserAnnotationSyncToLldapKey     = "iam.kubesphere.io/sync-to-lldap"
 	UserAnnotationSyncedToLldapKeyy  = "iam.kubesphere.io/synced-to-lldap"
 )
@@ -70,8 +67,6 @@ func NewUserAndGlobalRoleBinding(u *UserCreateOption) (*iamv1alpha2.User, *iamv1
 				UserAnnotationTerminusNameKey:       u.TerminusName,
 				UserLauncherAuthPolicy:              "two_factor",
 				UserLauncherAccessLevel:             "1",
-				UserAnnotationLimitsMemoryKey:       u.MemoryLimit,
-				UserAnnotationLimitsCpuKey:          u.CpuLimit,
 				"iam.kubesphere.io/sync-to-lldap":   "true",
 				"iam.kubesphere.io/synced-to-lldap": "false",
 			},

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
@@ -60,6 +61,54 @@ func TestRegistrationTargetsAdmissionAndIsIdempotent(t *testing.T) {
 	}
 	if count != 15 {
 		t.Fatalf("registered %d webhooks, want 15", count)
+	}
+}
+
+func TestRegistrationUpgradesExistingUserWebhookRules(t *testing.T) {
+	ctx := t.Context()
+	kube := fake.NewSimpleClientset()
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(path, []byte("test CA"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wh := &Webhook{kubeClient: kube, caFile: path}
+	if err := wh.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	configs := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations()
+	config, err := configs.Get(ctx, userValidatingWebhookName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &config.Webhooks[0]
+	entry.Rules[0].Operations = []admissionregv1.OperationType{admissionregv1.Create, admissionregv1.Delete}
+	entry.Rules[0].Resources = []string{"users"}
+	policy := admissionregv1.Ignore
+	entry.FailurePolicy = &policy
+	if _, err := configs.Update(ctx, config, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wh.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	config, err = configs.Get(ctx, userValidatingWebhookName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(config.Webhooks[0].Rules, userValidationRules()) {
+		t.Fatalf("the existing User webhook rules were not upgraded: %+v", config.Webhooks[0].Rules)
+	}
+	if *config.Webhooks[0].FailurePolicy != policy {
+		t.Fatal("upgrading the existing rules changed failurePolicy")
+	}
+	kube.ClearActions()
+	if err := wh.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range kube.Actions() {
+		if action.GetVerb() != "get" && action.GetVerb() != "list" {
+			t.Fatalf("registering the repaired webhook performed a write: %s %s", action.GetVerb(), action.GetResource().Resource)
+		}
 	}
 }
 

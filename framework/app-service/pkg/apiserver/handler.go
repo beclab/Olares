@@ -7,6 +7,7 @@ import (
 
 	computevalidation "github.com/beclab/Olares/framework/app-service/pkg/compute/validation"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
@@ -21,9 +22,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+type directoryUserClient interface {
+	Create(context.Context, users.DirectoryCreateRequest) (users.DirectoryUser, error)
+	Get(context.Context, string) (users.DirectoryUser, error)
+	GetIdentity(context.Context, string) (users.DirectoryUser, error)
+	Delete(context.Context, string, string) error
+}
+
 // Handler include several fields that used for managing interactions with associated services.
 type Handler struct {
-	runningPodReader   client.Reader
+	apiReader          client.Reader
 	admissionSample    func(context.Context) context.Context
 	kubeHost           string
 	serviceCtx         context.Context
@@ -31,6 +39,7 @@ type Handler struct {
 	kubeConfig         *rest.Config // helm's kubeConfig. TODO: insecure
 	sidecarWebhook     *webhook.Webhook
 	ctrlClient         client.Client
+	userDirectory      directoryUserClient
 	kubeClient         kubernetes.Interface
 	informer           externalversions.SharedInformerFactory
 	appLister          lister_v1alpha1.ApplicationLister
@@ -97,14 +106,12 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create Kubernetes client: %w", err)
 	}
-
-	// Upgrade admission credits memory only for Pods that the API still reports as running.
-	runningPodReader, err := client.New(b.kubeConfig, client.Options{Scheme: b.ctrlClient.Scheme(), Mapper: b.ctrlClient.RESTMapper()})
+	apiReader, err := client.New(b.kubeConfig, client.Options{Scheme: b.ctrlClient.Scheme(), Mapper: b.ctrlClient.RESTMapper()})
 	if err != nil {
 		return nil, err
 	}
 	return &Handler{
-		runningPodReader:   runningPodReader,
+		apiReader:          apiReader,
 		admissionSample:    apputils.NewAdmissionSampler(b.kubeConfig),
 		kubeHost:           b.ksHost,
 		serviceCtx:         b.ctx,
@@ -112,6 +119,7 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 		userspaceManager:   userspace.NewManager(b.ctx),
 		sidecarWebhook:     wh,
 		ctrlClient:         b.ctrlClient,
+		userDirectory:      users.NewDirectoryClient(b.kubeConfig),
 		kubeClient:         kubeClient,
 		informer:           b.informer,
 		appLister:          b.informer.App().V1alpha1().Applications().Lister(),

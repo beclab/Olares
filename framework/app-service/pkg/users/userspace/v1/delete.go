@@ -17,7 +17,6 @@ import (
 	"helm.sh/helm/v3/pkg/storage/driver"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -46,85 +45,57 @@ func NewDeleter(client client.Client, config *rest.Config, user string) *Deleter
 	}
 }
 
-func (d *Deleter) DeleteUserResource(ctx context.Context) error {
-	err := d.uninstallUserApps(ctx)
-	if err != nil {
-		klog.Infof("failed to uninstall user apps %v", err)
+func (d *Deleter) DeleteUserResource(ctx context.Context, verify func(context.Context) error) error {
+	if err := d.uninstallUserApps(ctx, verify); err != nil {
 		return err
 	}
 
 	userspaceName := utils.UserspaceName(d.user)
-
 	actionCfg, settings, err := helm.InitConfig(d.k8sConfig, userspaceName)
-
 	if err != nil {
 		return err
 	}
 	d.helmCfg.ActionCfg = actionCfg
 	d.helmCfg.Settings = settings
 
-	err = d.uninstallSysApps(ctx)
-	if err != nil {
+	if err := d.uninstallSysApps(ctx, verify); err != nil {
 		return err
 	}
-	err = d.clearLauncher(fmt.Sprintf("launcher-%s", d.user))
-	if err != nil {
+	if err := verify(ctx); err != nil {
 		return err
 	}
+	if err := d.clearLauncher(fmt.Sprintf("launcher-%s", d.user)); err != nil {
+		return err
+	}
+	if err := d.deleteNamespace(ctx, verify); err != nil {
+		return err
+	}
+	return d.findAndDeleteResource(ctx, verify, d.user, &iamv1alpha2.GlobalRoleBinding{})
+}
 
-	err = d.deleteNamespace(ctx)
-	if err != nil {
-		klog.Errorf("failed to delete namespace %v", err)
-		return err
-	}
-	var globalRBD iamv1alpha2.GlobalRoleBinding
-	err = d.Get(ctx, types.NamespacedName{Name: d.user}, &globalRBD)
-	if err != nil && !apierrors.IsNotFound(err) {
-		klog.Errorf("failed to get globalrolebinding name: %s %v", d.user, err)
-		return err
-	}
-	if err == nil {
-		e := d.Delete(ctx, &globalRBD)
-		if e != nil && !apierrors.IsNotFound(e) {
-			klog.Errorf("failed to delete globalrolebinding name: %s %v", d.user, err)
-			return e
+func (d *Deleter) deleteNamespace(ctx context.Context, verify func(context.Context) error) error {
+	userSystem := templates.NewUserSystem(d.user)
+	for _, name := range []string{utils.UserspaceName(d.user), userSystem.Name} {
+		if err := d.findAndDeleteResource(ctx, verify, name, &corev1.Namespace{}); err != nil {
+			return fmt.Errorf("delete user namespace %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
-func (d *Deleter) deleteNamespace(ctx context.Context) error {
-	userspaceNs := fmt.Sprintf("user-space-%s", d.user)
-	var ns corev1.Namespace
-	err := d.Client.Get(ctx, types.NamespacedName{Name: userspaceNs}, &ns)
-	if err != nil && !apierrors.IsNotFound(err) {
-		klog.Errorf("failed to get user-space namespace: %s, %v", userspaceNs, err)
+func (d *Deleter) findAndDeleteResource(ctx context.Context, verify func(context.Context) error, name string, obj client.Object) error {
+	if err := d.Get(ctx, types.NamespacedName{Name: name}, obj); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	return d.deleteResource(ctx, verify, obj)
+}
+
+func (d *Deleter) deleteResource(ctx context.Context, verify func(context.Context) error, obj client.Object) error {
+	if err := verify(ctx); err != nil {
 		return err
 	}
-	if err == nil {
-		err = d.Client.Delete(ctx, &ns)
-		if err != nil && !apierrors.IsNotFound(err) {
-			klog.Errorf("failed to delete user-space namespace: %s, %v", userspaceNs, err)
-			return err
-		}
-	}
-
-	userSystem := templates.NewUserSystem(d.user)
-
-	err = d.Client.Get(ctx, types.NamespacedName{Name: userSystem.Name}, &ns)
-	if err != nil && !apierrors.IsNotFound(err) {
-		klog.Errorf("failed to get user-system namespace: %s, %v", userSystem.Name, err)
-		return err
-	}
-	if err == nil {
-		err = d.Client.Delete(ctx, &ns)
-		if err != nil && !apierrors.IsNotFound(err) {
-			klog.Errorf("failed to delete user-system namespace: %s, %v", userSystem.Name, err)
-			return err
-		}
-	}
-
-	return nil
+	uid := obj.GetUID()
+	return client.IgnoreNotFound(d.Delete(ctx, obj, client.Preconditions{UID: &uid}))
 }
 
 func (d *Deleter) clearLauncher(launchername string) error {
@@ -183,90 +154,60 @@ func (d *Deleter) findPVC(ctx context.Context, userspace string) (
 	return res, nil
 }
 
-func (d *Deleter) uninstallUserApps(ctx context.Context) error {
-	var appList appv1alpha1.ApplicationList
-	err := d.List(ctx, &appList)
-	if err != nil {
+func (d *Deleter) uninstallUserApps(ctx context.Context, verify func(context.Context) error) error {
+	var apps appv1alpha1.ApplicationList
+	if err := d.List(ctx, &apps); err != nil {
 		return err
 	}
-
-	// filter by application's owner
-	for _, a := range appList.Items {
-		if a.Spec.Owner == d.user && !d.isSysApps(&a) {
-			actionCfg, _, err := helm.InitConfig(d.k8sConfig, a.Spec.Namespace)
-			if err != nil {
-				klog.Errorf("Failed to delete user's application on config init, owner=%s err=%v", a.Spec.Owner, err)
-				continue
-			}
-
-			err = helm.UninstallCharts(actionCfg, a.Spec.Name)
-			if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
-				klog.Errorf("Failed to delete user's application owner=%s, err=%v", a.Spec.Owner, err)
-			}
-			name := fmt.Sprintf("%s-%s-%s", a.Spec.Name, a.Spec.Owner, a.Spec.Name)
-			var am appv1alpha1.ApplicationManager
-			err = d.Get(ctx, types.NamespacedName{Name: name}, &am)
-
-			if err == nil {
-				err = d.Delete(ctx, &am)
-				if err != nil && !apierrors.IsNotFound(err) {
-					klog.Errorf("Failed to delete user's applicationmanager name=%s owner=%s err=%v", name, a.Spec.Owner, err)
-				}
-			}
-
-			var ns corev1.Namespace
-			err = d.Get(ctx, types.NamespacedName{Name: a.Spec.Namespace}, &ns)
-			if err == nil {
-				err = d.Delete(ctx, &ns)
-				if err != nil && !apierrors.IsNotFound(err) {
-					klog.Errorf("Failed to delete user's namespace=%s err=%v", a.Spec.Namespace, err)
-				}
-			}
+	for _, app := range apps.Items {
+		if app.Spec.Owner != d.user || d.isSysApps(&app) {
+			continue
+		}
+		actionCfg, _, err := helm.InitConfig(d.k8sConfig, app.Spec.Namespace)
+		if err != nil {
+			return fmt.Errorf("initialize Helm to uninstall %s: %w", app.Spec.Name, err)
+		}
+		if err := verify(ctx); err != nil {
+			return err
+		}
+		if err := helm.UninstallCharts(actionCfg, app.Spec.Name); err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+			return fmt.Errorf("uninstall application %s: %w", app.Spec.Name, err)
+		}
+		name := fmt.Sprintf("%s-%s-%s", app.Spec.Name, app.Spec.Owner, app.Spec.Name)
+		if err := d.findAndDeleteResource(ctx, verify, name, &appv1alpha1.ApplicationManager{}); err != nil {
+			return fmt.Errorf("delete application manager %s: %w", name, err)
+		}
+		if err := d.findAndDeleteResource(ctx, verify, app.Spec.Namespace, &corev1.Namespace{}); err != nil {
+			return fmt.Errorf("delete application namespace %s: %w", app.Spec.Namespace, err)
 		}
 	}
-
 	return nil
 }
 
-func (d *Deleter) uninstallSysApps(ctx context.Context) error {
+func (d *Deleter) uninstallSysApps(ctx context.Context, verify func(context.Context) error) error {
 	sysApps, err := userspace.GetAppsFromDirectory(constants.UserChartsPath + "/apps")
 	if err != nil {
 		return err
 	}
-
-	//var errsCount int
-
-	for _, appname := range sysApps {
-		appReleaseName := helm.ReleaseName(appname, d.user)
-		err = helm.UninstallCharts(d.helmCfg.ActionCfg, appReleaseName)
-		if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
-			klog.Errorf("Failed to uninstall chart user=%s appName=%s err=%v", d.user, appname, err)
-			return fmt.Errorf("failed to uninstall chart user=%s app=%s err=%w", d.user, appname, err)
+	for _, appName := range sysApps {
+		if err := verify(ctx); err != nil {
+			return err
 		}
-
+		release := helm.ReleaseName(appName, d.user)
+		if err := helm.UninstallCharts(d.helmCfg.ActionCfg, release); err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+			return fmt.Errorf("uninstall system application %s: %w", appName, err)
+		}
 	}
-	var appmgrs appv1alpha1.ApplicationManagerList
-
-	err = d.List(ctx, &appmgrs)
-	if err != nil {
+	var appManagers appv1alpha1.ApplicationManagerList
+	if err := d.List(ctx, &appManagers); err != nil {
 		return err
 	}
-
-	for _, am := range appmgrs.Items {
-		if am.Spec.AppOwner == d.user {
-			var appmgr appv1alpha1.ApplicationManager
-			err = d.Get(ctx, types.NamespacedName{Name: am.Name}, &appmgr)
-			if err != nil && !apierrors.IsNotFound(err) {
-				klog.Errorf("failed to get appmgr %s %v", am.Name, err)
-				return err
-			}
-			if err == nil {
-				e := d.Delete(ctx, &appmgr)
-				if e != nil && !apierrors.IsNotFound(err) {
-					klog.Errorf("Failed to delete user's sys applicationmanager user=%s err=%v", d.user, err)
-					return e
-				}
-			}
+	for _, manager := range appManagers.Items {
+		if manager.Spec.AppOwner != d.user {
+			continue
+		}
+		if err := d.deleteResource(ctx, verify, &manager); err != nil {
+			return fmt.Errorf("delete application manager %s: %w", manager.Name, err)
 		}
 	}
 	return nil

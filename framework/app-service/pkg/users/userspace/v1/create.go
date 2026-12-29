@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +20,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 
@@ -275,13 +273,6 @@ func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod) error 
 
 	vals["gpu"] = utils.CPUType // unused currently
 
-	userIndex, userSubnet, err := c.getUserSubnet(ctx)
-	if err != nil {
-		return err
-	}
-	vals["tailscaleUserIndex"] = userIndex
-	vals["tailscaleUserSubnet"] = userSubnet
-
 	sysApps, err := userspace.GetAppsFromDirectory(constants.UserChartsPath + "/apps")
 	if err != nil {
 		return err
@@ -355,26 +346,6 @@ func (c *Creator) findBflAPIPort(ctx context.Context, namespace string) (int32, 
 	}
 
 	return port, nil
-}
-
-func (c *Creator) getUserSubnet(ctx context.Context) (string, string, error) {
-	userIndex, err := kubesphere.GetUserIndexByName(ctx, c.user)
-	if err != nil {
-		return "0", "", err
-	}
-	userNum := os.Getenv("OLARES_MAX_USERS")
-	if userNum == "" {
-		userNum = "1024"
-	}
-	num, err := strconv.ParseInt(userNum, 10, 64)
-	if err != nil {
-		return "0", "", err
-	}
-	userSubnet := utils.SubnetSplit(int(num))[userIndex]
-	if userSubnet == nil || userSubnet.String() == "" {
-		return "0", "", errors.New("empty userSubnet")
-	}
-	return userIndex, userSubnet.String(), nil
 }
 
 func (c *Creator) checkDesktopRunning(ctx context.Context, userspace string) (int32, int32, error) {

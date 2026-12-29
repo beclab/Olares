@@ -20,7 +20,7 @@ func TestPrepareResourceConfigReadsCurrentAppEnv(t *testing.T) {
 	env := &sys.AppEnv{ObjectMeta: metav1.ObjectMeta{Namespace: cfg.Namespace, Name: apputils.FormatAppEnvName(cfg.AppName, cfg.OwnerName)}, AppName: cfg.AppName, AppOwner: cfg.OwnerName, Envs: []sys.AppEnvVar{{EnvVarSpec: sys.EnvVarSpec{EnvName: "MEM", Value: "4Gi"}}}}
 	stale := env.DeepCopy()
 	stale.Envs[0].Value = "2Gi"
-	h := Handler{runningPodReader: testutil.NewFakeClient(env), ctrlClient: testutil.NewFakeClient(stale)}
+	h := Handler{apiReader: testutil.NewFakeClient(env), ctrlClient: testutil.NewFakeClient(stale)}
 	plan, _, err := h.prepareResourceConfig(t.Context(), cfg, "", cfg)
 	if err != nil {
 		t.Fatal(err)
