@@ -218,6 +218,18 @@ spec:
             name: login-olares-cli-allow-list
         env:
         {{- if (default dict .Values.traffic).accessMode }}
+        - name: TRAFFIC_SHARED_JWKS_UID
+          value: {{ required "missing shared key UID" .Values.traffic.sharedJWKSUID | quote }}
+        - name: TRAFFIC_SHARED_OBSERVER_IMAGE
+          value: {{ required "missing receiver digest" .Values.traffic.receiverImage | quote }}
+        - name: TRAFFIC_GUARD_UID
+          value: {{ required "missing access installation" .Values.traffic.installationUID | quote }}
+        - name: TRAFFIC_ENTRY_UID
+          value: {{ .Values.traffic.installationUID | quote }}
+        - name: TRAFFIC_ENTRY_MTLS
+          value: "true"
+        {{- end }}
+        {{- if (default dict .Values.traffic).accessMode }}
         - name: TRAFFIC_INSTALLATION_UID
           value: {{ required "missing access installation" .Values.traffic.installationUID | quote }}
         {{- end }}

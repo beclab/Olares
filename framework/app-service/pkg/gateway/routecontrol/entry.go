@@ -51,7 +51,15 @@ var systems = map[string]systemTarget{
 // EntryBinding is an attestation of the enrolled route, receiver
 // and its mesh dependencies. The SRR spec (pinned by UID and generation)
 // remains the single source of host and backend configuration.
+type backendIdentity struct {
+	Application, Manager, Controller, Account types.UID
+	Listener                                  struct{ Port int32 }
+}
 type EntryBinding struct {
+	AuthLevel                                   string
+	AccountName                                 string
+	Registry                                    string
+	Backend                                     backendIdentity
 	Owner, Zone                                 string
 	AssertionFrontendUID                        types.UID
 	OwnerUID, CreatorUID                        types.UID
@@ -60,6 +68,7 @@ type EntryBinding struct {
 }
 
 type entryPlan struct {
+	extra                           []entryPlan
 	business, auth, policy, upgrade *unstructured.Unstructured
 }
 
