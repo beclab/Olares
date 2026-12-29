@@ -1,4 +1,8 @@
 {{- $id := include "traffic.identity" . | mustFromJson -}}
+{{- $peers := list -}}
+{{- range $name, $ns := .Values.platformNamespaces -}}
+  {{- if $ns.peer }}{{ $peers = append $peers $name }}{{ end -}}
+{{- end -}}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -91,7 +95,7 @@ spec:
     - expression: >-
         variables.role == variables.priorRole ||
         (variables.role == 'peer' && object.metadata.name in
-         ['os-platform','os-framework','os-network','os-gateway','os-mesh'] && variables.canEnroll)
+         {{ mustToJson $peers }} && variables.canEnroll)
       message: Only the installer may register a platform peer before network transfer.
     - expression: >-
         (variables.scope == variables.priorScope && variables.installation == variables.priorInstallation) ||

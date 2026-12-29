@@ -1,4 +1,22 @@
 {{- $id := include "traffic.identity" . | mustFromJson -}}
+{{- $digests := "" -}}
+{{- if .Values.accessMode -}}
+  {{- if empty .Values.requiredPolicies }}{{ fail "missing cutover policies" }}{{ end -}}
+  {{- $system := .Values.system -}}
+  {{- if not (and (eq $system.trafficMiddleware true) (eq $system.traffic.entryMTLS true) (eq $system.traffic.verifyUsers true)) -}}
+    {{- fail "incomplete system traffic protection" -}}
+  {{- end -}}
+  {{- $digests = include "traffic.digests" . -}}
+  {{- $targets := mustFromJson $digests -}}
+  {{- range $ns, $grant := .Values.platformNamespaces -}}
+    {{- if ne (default false $grant.meshWriter) (hasKey $targets $ns) -}}
+      {{- fail (printf "mesh writer must match declared receivers in %s" $ns) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $ns, $_ := $targets -}}
+    {{- if not (hasKey $.Values.platformNamespaces $ns) }}{{ fail (printf "missing mesh writer in %s" $ns) }}{{ end -}}
+  {{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,11 +60,13 @@ spec:
             {{- if .Values.accessMode }}
             - name: TRAFFIC_SHARED_OBSERVER_IMAGE
               value: {{ $id.image | quote }}
-            {{- $digests := include "traffic.digests" . }}
             - name: TRAFFIC_DIGESTS
               value: {{ $digests | quote }}
+            {{- $required := .Values.requiredPolicies | mustToJson }}
+            - name: TRAFFIC_REQUIRED_POLICIES
+              value: {{ $required | quote }}
             - name: TRAFFIC_PROJECTION
-              value: {{ printf "%v:%s" .Release.Revision $digests | sha256sum | quote }}
+              value: {{ printf "%v:%s:%s" .Release.Revision $digests $required | sha256sum | quote }}
             - name: TRAFFIC_NAMESPACES
               value: {{ default dict .Values.namespaceUIDs | mustToJson | quote }}
             {{- with .Values.wizard }}

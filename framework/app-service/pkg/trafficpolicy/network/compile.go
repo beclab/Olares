@@ -180,13 +180,12 @@ const (
 	meshLabel  = "linkerd.io/control-plane-ns"
 )
 
-func platform(name string) bool {
-	switch name {
-	case "os-platform", "os-framework", "os-network", "os-protected", "os-mesh", "os-gateway":
-		return true
-	}
-	return false
+// Platforms is the complete set supported by the baseline compiler.
+func Platforms() []string {
+	return []string{"os-framework", "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected"}
 }
+
+func platform(name string) bool { return slices.Contains(Platforms(), name) }
 
 func excluded(name string) bool {
 	switch name {
