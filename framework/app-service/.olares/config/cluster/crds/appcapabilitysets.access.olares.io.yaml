@@ -1,0 +1,251 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: appcapabilitysets.access.olares.io
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  conversion:
+    strategy: None
+  group: access.olares.io
+  names:
+    kind: AppCapabilitySet
+    listKind: AppCapabilitySetList
+    plural: appcapabilitysets
+    singular: appcapabilityset
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            description: Capability catalog for one immutable receiver. A declaration alone never grants access.
+            properties:
+              capabilities:
+                items:
+                  type: object
+                  required: [name, method, path]
+                  # Preserve explicit null through pruning. The enclosing object
+                  # rejects a present field that is null or an empty list.
+                  not:
+                    required: [allowedSources]
+                    properties:
+                      allowedSources: {maxItems: 0}
+                  properties:
+                    name:
+                      type: string
+                      maxLength: 63
+                      pattern: '^[a-z][a-z0-9-]*$'
+                    method:
+                      type: string
+                      description: Case-sensitive HTTP request method matched with the path.
+                      enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE]
+                    pathType:
+                      type: string
+                      description: Match the full path by default, a segment prefix, or an anchored regular expression.
+                      default: Exact
+                      enum: [Exact, PathPrefix, RegularExpression]
+                    path:
+                      description: Case-sensitive literal path or anchored RE2 expression without inline flags.
+                      type: string
+                      minLength: 1
+                      maxLength: 512
+                    allowedSources:
+                      description: >-
+                        Omission requires manual review. Null and empty lists are invalid.
+                        One complete entry must match for each requested capability. Matching
+                        does not grant access or replace approval and live identity checks.
+                      type: array
+                      minItems: 1
+                      maxItems: 16
+                      nullable: true
+                      x-kubernetes-list-type: atomic
+                      items:
+                        type: object
+                        required: [type]
+                        properties:
+                          type:
+                            description: >-
+                              SystemApp and AppInstance identify eligible installations. Platform
+                              pins an exact service identity. Wildcards do not authorize automatic
+                              approval. An instance request and a system grant have separate
+                              approval and verification requirements.
+                            type: string
+                            enum: [AnySystemApp, AnyUserApp, SystemApp, AppInstance, Platform]
+                          application:
+                            description: Exact registered Application name.
+                            type: string
+                            minLength: 1
+                            maxLength: 253
+                            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                          serviceAccount:
+                            description: Exact dedicated workload ServiceAccount name.
+                            type: string
+                            minLength: 1
+                            maxLength: 253
+                            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                            not: {enum: [default]}
+                          namespace:
+                            description: Exact namespace of the requesting installation.
+                            type: string
+                            minLength: 1
+                            maxLength: 63
+                            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                        oneOf:
+                          - properties:
+                              type: {enum: [AnySystemApp, AnyUserApp]}
+                            maxProperties: 1
+                          - properties:
+                              type: {enum: [SystemApp]}
+                            required: [application, serviceAccount]
+                            maxProperties: 3
+                          - properties:
+                              type: {enum: [AppInstance]}
+                            required: [namespace, application, serviceAccount]
+                            maxProperties: 4
+                          - properties:
+                              type: {enum: [Platform]}
+                              namespace: {enum: [os-framework, os-gateway, os-protected]}
+                            required: [namespace, application, serviceAccount]
+                            maxProperties: 4
+                  oneOf:
+                    - properties:
+                        pathType:
+                          enum: [Exact, PathPrefix]
+                        path:
+                          pattern: '^(/[a-zA-Z0-9_-]+)+$'
+                    - required: [pathType]
+                      properties:
+                        pathType:
+                          enum: [RegularExpression]
+                        path:
+                          pattern: '^\^/[^%#[:space:]]+\$$'
+                          not:
+                            pattern: '\(\?|\\\$$'
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              target:
+                description: Immutable listener. Republish incomplete legacy targets under a new UID and renew grants.
+                properties:
+                  workloadRef:
+                    type: object
+                    required: [apiVersion, kind, name]
+                    properties:
+                      apiVersion: {type: string, enum: [apps/v1]}
+                      kind: {type: string, enum: [Deployment, StatefulSet, DaemonSet]}
+                      name: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'}
+                  port: {type: integer, minimum: 1, maximum: 65535}
+                  targetPort:
+                    x-kubernetes-int-or-string: true
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    x-kubernetes-validations:
+                    - rule: "type(self) == int ? self > 0 && self <= 65535 : size(self) <= 15 && self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && self.matches('[a-z]') && !self.contains('--')"
+                      message: Use a valid TCP port number or name.
+                  namespace:
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                  portName:
+                    description: Name of the receiving Service TCP port.
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  service:
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                    pattern: '^[a-z]([-a-z0-9]*[a-z0-9])?$'
+                  serviceAccount:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                    not: {enum: [default]}
+                required:
+                - namespace
+                - service
+                - portName
+                - serviceAccount
+                - workloadRef
+                - port
+                - targetPort
+                type: object
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Receiver identity and listener are immutable.
+            required:
+            - target
+            - capabilities
+            type: object
+          status:
+            type: object
+            properties:
+              conditions:
+                description: >-
+                  Ready reports receiver verification. Report CleanupPending while deletion keys remain unresolved.
+                type: array
+                maxItems: 8
+                x-kubernetes-list-type: map
+                x-kubernetes-list-map-keys: [type]
+                items:
+                  type: object
+                  required: [type, status, lastTransitionTime, reason, message]
+                  properties:
+                    type:
+                      type: string
+                      maxLength: 316
+                      pattern: '^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]*[a-zA-Z0-9])?$'
+                    status: {type: string, enum: ['True', 'False', Unknown]}
+                    observedGeneration: {type: integer, format: int64, minimum: 0}
+                    lastTransitionTime: {type: string, format: date-time}
+                    reason: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$'}
+                    message: {type: string, maxLength: 1024}
+              routeHistory:
+                description: >-
+                  Controller-verified deletion keys only. At capacity, block new routes until
+                  confirmed deletions free space. Never evict unresolved keys or infer a grant.
+                type: object
+                maxProperties: 2048
+                additionalProperties: {type: boolean}
+              publication:
+                description: Controller-published set UID and complete receiver binding, recorded together once.
+                type: object
+                required: [uid, receiver]
+                properties:
+                  receiver:
+                    type: object
+                    required: [namespaceUID, accountUID, workloadUID, serviceUID, selector, port, targetPort]
+                    properties:
+                      namespaceUID: {type: string, minLength: 1, maxLength: 128}
+                      accountUID: {type: string, minLength: 1, maxLength: 128}
+                      workloadUID: {type: string, minLength: 1, maxLength: 128}
+                      serviceUID: {type: string, minLength: 1, maxLength: 128}
+                      port: {type: integer, minimum: 1, maximum: 65535}
+                      targetPort: {type: integer, minimum: 1, maximum: 65535}
+                      selector:
+                        type: object
+                        minProperties: 1
+                        maxProperties: 8
+                        additionalProperties: {type: string, minLength: 1, maxLength: 63}
+                  uid: {type: string, minLength: 1, maxLength: 128}
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: The published UID and complete receiver binding are immutable.
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - rule: '!has(oldSelf.status) || !has(oldSelf.status.publication) || (has(self.status) && has(self.status.publication))'
+          message: Publication cannot be cleared.
+    served: true
+    storage: true
+    subresources:
+      status: {}

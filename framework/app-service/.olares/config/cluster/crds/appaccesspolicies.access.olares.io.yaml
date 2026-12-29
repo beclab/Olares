@@ -1,0 +1,227 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: appaccesspolicies.access.olares.io
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  conversion:
+    strategy: None
+  group: access.olares.io
+  names:
+    kind: AppAccessPolicy
+    listKind: AppAccessPolicyList
+    plural: appaccesspolicies
+    singular: appaccesspolicy
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            properties:
+              desiredState:
+                description: Desired authorization state. Revocation is permanent for this policy.
+                enum:
+                - Active
+                - Revoked
+                type: string
+                x-kubernetes-validations:
+                - message: Revocation is final.
+                  rule: oldSelf != 'Revoked' || self == 'Revoked'
+              requestRef:
+                description: Name of the approved AppAccessRequest in os-app-access. Its issuance binds this policy UID.
+                maxLength: 253
+                minLength: 1
+                type: string
+                pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                x-kubernetes-validations:
+                - message: Issue a new object to change the binding.
+                  rule: self == oldSelf
+              system:
+                description: Fixed release dependency only. Optional calls by system applications use requestRef.
+                properties:
+                  capabilities:
+                    items:
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z][a-z0-9-]*$
+                      type: string
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  source:
+                    properties:
+                      workloadRef:
+                        type: object
+                        required: [apiVersion, kind]
+                        x-kubernetes-validations:
+                        - rule: "has(self.name) != has(self.selector)"
+                          message: Specify one workload name or managed selector.
+                        properties:
+                          selector:
+                            type: object
+                            required: [matchLabels]
+                            properties:
+                              matchLabels:
+                                type: object
+                                minProperties: 1
+                                maxProperties: 8
+                                additionalProperties: {type: string, minLength: 1, maxLength: 63}
+                          apiVersion: {type: string, enum: [apps/v1]}
+                          kind: {type: string, enum: [Deployment, StatefulSet, DaemonSet]}
+                          name: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'}
+                      application:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                      namespaceType:
+                        enum:
+                        - UserSpace
+                        - Platform
+                        type: string
+                      namespace:
+                        type: string
+                        enum: [os-framework, os-gateway, os-protected]
+                      serviceAccount:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                        not: {enum: [default]}
+                    required:
+                    - namespaceType
+                    - application
+                    - serviceAccount
+                    type: object
+                    x-kubernetes-validations:
+                    - rule: "(self.namespaceType == 'Platform') == has(self.namespace) && has(self.namespace) == has(self.workloadRef)"
+                      message: A platform source must identify its namespace and workload. UserSpace supplies neither.
+                    - rule: "!has(self.workloadRef) || (self.namespaceType == 'Platform' && ((self.namespace == 'os-gateway') == has(self.workloadRef.selector)))"
+                      message: Only a managed platform gateway may select a dynamic workload.
+                  targetRef:
+                    description: Name of the AppCapabilitySet in the same os-app-access registry namespace.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                required:
+                - source
+                - targetRef
+                - capabilities
+                type: object
+                x-kubernetes-validations:
+                - message: The source and target reference are immutable.
+                  rule: self.source == oldSelf.source && self.targetRef == oldSelf.targetRef
+            required:
+            - desiredState
+            type: object
+            x-kubernetes-validations:
+            - message: Supply exactly one of system and requestRef.
+              rule: has(self.system) != has(self.requestRef)
+            - message: Revocation cannot change the binding.
+              rule: "!has(self.system) || !has(oldSelf.system) || self.desiredState == 'Active' || self.system == oldSelf.system"
+            - message: The authorization source cannot change.
+              rule: has(self.system) == has(oldSelf.system)
+          status:
+            properties:
+              conditions:
+                description: >-
+                  Report resource reconciliation, DataPlaneReady and cleanup separately. Applied alone does not prove reachability.
+                type: array
+                maxItems: 8
+                x-kubernetes-list-type: map
+                x-kubernetes-list-map-keys: [type]
+                items:
+                  type: object
+                  required: [type, status, lastTransitionTime, reason, message]
+                  properties:
+                    type:
+                      type: string
+                      maxLength: 316
+                      pattern: '^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]*[a-zA-Z0-9])?$'
+                    status: {type: string, enum: ['True', 'False', Unknown]}
+                    observedGeneration: {type: integer, format: int64, minimum: 0}
+                    lastTransitionTime: {type: string, format: date-time}
+                    reason: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$'}
+                    message: {type: string, maxLength: 1024}
+              publication:
+                type: object
+                description: Immutable system policy and target UIDs. Only fixed platform callers pin a source digest.
+                required: [uid, targetUID]
+                properties:
+                  sourceDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+                  targetUID: {type: string, minLength: 1, maxLength: 128}
+                  uid: {type: string, minLength: 1, maxLength: 128}
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Publication UIDs and platform identity are immutable.
+              identities:
+                type: object
+                maxProperties: 2048
+                description: Verified namespace to installation-bound caller digest. Never a source of grants.
+                additionalProperties: {type: string, pattern: '^[a-f0-9]{64}$'}
+              matchedInstances:
+                description: Number of verified caller namespaces in identities.
+                minimum: 0
+                maximum: 2048
+                type: integer
+              observedProjection:
+                type: string
+                pattern: '^[a-f0-9]{64}$'
+                description: Digest of the verified receiver inventory read back by the controller.
+              observedTargetGeneration:
+                description: Generation of the bound capability set used for this report.
+                type: integer
+                minimum: 1
+                format: int64
+              observedGeneration:
+                description: Policy generation used to compute this report.
+                format: int64
+                minimum: 0
+                type: integer
+              phase:
+                description: Applied records resource readback only. Data plane verification is separate.
+                enum:
+                - Pending
+                - Blocked
+                - Applied
+                - Revoked
+                type: string
+              reason:
+                description: Short controller reason for the reported phase.
+                maxLength: 128
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: Applied requires verified identity evidence for every matched instance.
+              rule: >-
+                !has(self.phase) || self.phase != 'Applied' ||
+                (has(self.observedGeneration) && self.observedGeneration > 0 && has(self.observedTargetGeneration) && has(self.identities) &&
+                 has(self.matchedInstances) && self.matchedInstances > 0 && self.matchedInstances == size(self.identities))
+            - message: Only Applied can report matched instances and identity evidence.
+              rule: >-
+                (has(self.phase) && self.phase == 'Applied') ||
+                (!has(self.identities) && (!has(self.matchedInstances) || self.matchedInstances == 0))
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - rule: >-
+            !has(self.spec.system) || !has(self.status) || !has(self.status.phase) ||
+            self.status.phase != 'Applied' || has(self.status.publication)
+          message: Applied system policies require a published binding.
+        - rule: >-
+            !has(self.spec.system) || !has(self.status) || !has(self.status.publication) ||
+            (self.spec.system.source.namespaceType == 'Platform') == has(self.status.publication.sourceDigest)
+          message: Only a platform publication must pin a source digest.
+        - rule: '!has(self.status) || !has(self.status.publication) || has(self.spec.system)'
+          message: Publication is reserved for system policies.
+        - rule: '!has(oldSelf.status) || !has(oldSelf.status.publication) || (has(self.status) && has(self.status.publication))'
+          message: Publication cannot be cleared.
+    served: true
+    storage: true
+    subresources:
+      status: {}
