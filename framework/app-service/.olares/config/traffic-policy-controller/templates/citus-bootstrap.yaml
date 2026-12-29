@@ -1,0 +1,31 @@
+{{- if .Values.accessMode }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-citus-bootstrap
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [secrets]
+  matchConditions:
+    - name: middleware
+      expression: "request.userInfo.username == 'system:serviceaccount:os-platform:middleware-operator'"
+  validations:
+    - expression: >-
+        request.namespace == 'os-platform' && object.metadata.name == 'pgcluster-admin' &&
+        object.type == 'Opaque' && has(object.data) && size(object.data) == 2 &&
+        'user' in object.data && 'password' in object.data && size(object.data['password']) > 0
+      message: Only the Citus admin credential can be created by the middleware operator.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-citus-bootstrap
+spec:
+  policyName: olares-citus-bootstrap
+  validationActions: [Deny]
+{{- end }}
