@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, skills, subagents, Discord, Gateway API, Open WebUI
-app_version: "1.0.7"
-doc_version: "4.1"
+app_version: "2.0.0"
+doc_version: "1.0"
 doc_updated: "2026-12-25"
 ---
 
@@ -17,9 +17,9 @@ Hermes Agent is an AI assistant from Nous Research that turns your instructions 
 On Olares, Hermes Agent uses Router's default chat model, so you can chat in your browser without a model API key. You can also manage Olares from chat with built-in Olares skills, or connect other apps through the OpenAI-compatible Gateway API.
 
 :::warning New and legacy versions
-This guide is for **Hermes Agent** (chart 1.0.7) in Market.
+This guide covers the new **Hermes Agent** (chart 2.x.x). You can check **Chart version** on the app's details page in Market.
 
-- For **Hermes Agent (Legacy)** (chart 1.3.54), see the [legacy guide](hermes-legacy.md).
+- If you have chart 1.x.x, see the [legacy guide](hermes-legacy.md). Depending on the installed version, the legacy app may appear as **Hermes Agent** or **Hermes Agent (Legacy)**.
 - To move your data from the legacy app to Hermes Agent, see the [migration guide](hermes-migration.md).
 :::
 
@@ -52,7 +52,7 @@ To start your first chat, you need the following.
 ## Install Hermes Agent
 
 1. Open Market and search for "Hermes Agent".
-2. Select **Hermes Agent** without the **Legacy** label. You can check **Chart version** on the app's detail page.
+2. Select **Hermes Agent**. If you see two apps with the same name, choose the one with chart 2.x.x.
 3. Click **Get**, then **Install**, and wait for installation to finish.
 
 ## Interact with Hermes Agent

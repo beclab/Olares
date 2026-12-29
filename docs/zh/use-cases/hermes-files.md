@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, 文件分析, 文件上传, 外部存储, CSV
-app_version: "1.0.7"
+app_version: "2.0.0"
 doc_version: "1.0"
 doc_updated: "2026-12-25"
 ---

@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Hermes Agent (Legacy), Lares, Olares CLI, 数据迁移, 聊天记录, 备份, 回退
-app_version: "1.0.7"
-doc_version: "1.1"
+app_version: "2.0.0"
+doc_version: "1.0"
 doc_updated: "2026-12-28"
 ---
 
@@ -16,14 +16,16 @@ doc_updated: "2026-12-28"
 
 # 从旧版 Hermes Agent 迁移数据
 
-你可以将 [Hermes Agent (Legacy)](hermes-legacy.md) 中的聊天记录、聊天附件、工作区文件、记忆和自定义技能一并迁移到新版 Hermes Agent。如果不需要旧数据，直接[安装新版 Hermes Agent](hermes.md#安装-hermes-agent) 即可。
+Hermes Agent 1.0 在设计上做了重大调整，部分变更与旧版不兼容。为适应这些变化，Olares 重新设计了 Hermes Agent 的部署方案。
 
-新版 Hermes Agent 在设置、沙盒和插件管理方面调整了架构，直接升级旧版应用可能会失败，因此 Olares 将新版作为独立应用发布。两个应用分别存储数据，你可以先试用新版，不影响旧版使用。
+新的部署方案不支持从 [Hermes Agent (Legacy)](hermes-legacy.md) 直接升级，因此 Olares 将新版 **Hermes Agent** 作为独立应用发布。两个应用的数据相互独立，你可以先试用新版，不影响旧版的正常使用。
+
+如果想继续使用旧版中的数据，你可以将聊天记录、聊天附件、工作区文件、记忆和自定义技能迁移到新版。如果不需要旧数据，直接[安装新版 Hermes Agent](hermes.md#安装-hermes-agent) 即可，无需迁移。
 
 ## 前提条件
 
-- **Hermes Agent (Legacy)** 中有你要迁移的数据。
-- 你已[安装 **Hermes Agent**](hermes.md#安装-hermes-agent)，并至少打开过一次该应用。
+- 旧版应用（chart 1.x.x）中有你要迁移的数据。根据安装版本的不同，旧版应用在应用市场中可能显示为 **Hermes Agent** 或 **Hermes Agent (Legacy)**。
+- 你已[安装新版 **Hermes Agent**](hermes.md#安装-hermes-agent)（chart 2.x.x），并至少打开过一次该应用。
 - 新旧两个应用已安装在同一台 Olares 设备上。迁移不支持克隆应用。
 - 当前 Olares 账号能管理这两个应用，并有权访问它们的文件和设置。
 - 旧版参与迁移的 `Data/hermesagent/home/` 目录中，文件和文件夹总数不超过 20,000 个，压缩前和压缩后的大小都不超过 1 GiB。
@@ -93,7 +95,7 @@ doc_updated: "2026-12-28"
 1. 开始前，请确认已在电脑上完成以下准备工作。
    - 已安装 Python 3。如果在 Windows 上使用 `python` 启动 Python 3，请将后续命令中的 `python3` 换成 `python`。
    - 已[安装 Olares CLI](../developer/cli-install.md)，并使用能管理新旧两个应用的账号登录。
-2. 下载并解压适用于 Hermes Agent chart 1.0.7 的[迁移工具](/skills/olares-agent-migration.zip)。在解压后的 `olares-agent-migration/scripts` 目录中打开终端。
+2. 下载并解压[迁移工具](/skills/olares-agent-migration.zip)。在解压后的 `olares-agent-migration/scripts` 目录中打开终端。
 3. 查询迁移状态。
 
    ```bash

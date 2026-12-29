@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, 子代理, 技能, Discord, Gateway API, Open WebUI
-app_version: "1.0.7"
-doc_version: "4.1"
+app_version: "2.0.0"
+doc_version: "1.0"
 doc_updated: "2026-12-25"
 ---
 
@@ -21,9 +21,9 @@ Hermes Agent 是 Nous Research 开发的 AI 助手，能把你的指令转化为
 在 Olares 上，Hermes Agent 使用 Router 的默认聊天模型，你可以直接在浏览器中对话，无需填写模型 API 密钥。你还可以通过内置的 Olares 技能在对话中管理 Olares 设备，或通过兼容 OpenAI 的 Gateway API 连接其他应用。
 
 :::warning 新版与旧版
-本文适用于应用市场中的 **Hermes Agent**（chart 1.0.7）。
+本文适用于新版 **Hermes Agent**（chart 2.x.x）。你可以在应用市场的应用详情页查看 **Chart 版本**。
 
-- 如果你使用的是 **Hermes Agent (Legacy)**（chart 1.3.54），请参阅[旧版教程](hermes-legacy.md)。
+- 如果你安装的是 chart 1.x.x，请参阅[旧版教程](hermes-legacy.md)。根据安装版本的不同，旧版应用可能显示为 **Hermes Agent** 或 **Hermes Agent (Legacy)**。
 - 如果要将数据从旧版迁移到 Hermes Agent，请参阅[迁移指南](hermes-migration.md)。
 :::
 
@@ -56,7 +56,7 @@ Hermes Agent 是 Nous Research 开发的 AI 助手，能把你的指令转化为
 ## 安装 Hermes Agent
 
 1. 打开应用市场，搜索“Hermes Agent”。
-2. 选择不带 **Legacy** 标识的 **Hermes Agent**。你可以在应用详情页查看 **Chart 版本**。
+2. 选择 **Hermes Agent**。如果有两个同名应用，请选择 chart 版本为 2.x.x 的应用。
 3. 点击**获取**，再点击**安装**，等待安装完成。
 
 ## 与 Hermes Agent 对话

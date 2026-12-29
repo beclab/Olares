@@ -5,21 +5,23 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Hermes Agent (Legacy), Lares, Olares CLI, data migration, chat history, backup, rollback
-app_version: "1.0.7"
-doc_version: "1.1"
+app_version: "2.0.0"
+doc_version: "1.0"
 doc_updated: "2026-12-28"
 ---
 
 # Migrate data from Hermes Agent (Legacy)
 
-You can migrate your chat history, attachments, workspace files, memories, and custom skills from [Hermes Agent (Legacy)](hermes-legacy.md) to Hermes Agent. If you prefer to start fresh, [install Hermes Agent](hermes.md#install-hermes-agent) and skip the migration.
+Hermes Agent 1.0 introduced significant breaking changes to its design. To accommodate these changes, Olares redesigned how Hermes Agent is deployed.
 
-Olares released the new Hermes Agent as a separate app because architecture changes to settings, sandboxing, and plugins could break an in-place upgrade. Both apps store their data separately, so you can try the new app without affecting the legacy app.
+The new deployment does not support in-place upgrades from [Hermes Agent (Legacy)](hermes-legacy.md). Olares therefore released the new **Hermes Agent** as a separate app. Both apps store their data independently, so you can try the new app without affecting the legacy app.
+
+To continue using your existing data, you can migrate your chat history, attachments, workspace files, memories, and custom skills to the new app. If you prefer to start fresh, simply [install Hermes Agent](hermes.md#install-hermes-agent) and skip the migration.
 
 ## Prerequisites
 
-- **Hermes Agent (Legacy)** contains the data you want to migrate.
-- You've [installed **Hermes Agent**](hermes.md#install-hermes-agent) and opened it at least once.
+- The legacy app (chart 1.x.x) contains the data you want to migrate. Depending on the installed version, it may appear in Market as **Hermes Agent** or **Hermes Agent (Legacy)**.
+- You've [installed the new **Hermes Agent**](hermes.md#install-hermes-agent) (chart 2.x.x) and opened it at least once.
 - Both apps are installed on the same Olares device. Clones aren't supported.
 - Your Olares account can manage both apps and access their files and settings.
 - The legacy app's `Data/hermesagent/home/` folder, which the migration copies, has no more than 20,000 files and folders in total, and its size is no more than 1 GiB both before and after compression.
@@ -87,7 +89,7 @@ Both methods show a preview first with the source and destination apps. Review t
 1. Before you begin, make sure both tools are ready to use on your computer.
    - Python 3 is installed. On Windows, if you use `python` to start Python 3, replace `python3` with `python` in the commands below.
    - You've [installed Olares CLI and signed in](../developer/cli-install.md) with the account that manages both apps.
-2. Download and extract the [migration tool](/skills/olares-agent-migration.zip) for Hermes Agent chart 1.0.7. Open a terminal in the extracted `olares-agent-migration/scripts` folder.
+2. Download and extract the [migration tool](/skills/olares-agent-migration.zip). Open a terminal in the extracted `olares-agent-migration/scripts` folder.
 3. Check the migration status.
 
    ```bash
