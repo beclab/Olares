@@ -1,5 +1,6 @@
 {{- if .Values.trafficMiddleware }}
-{{- if or (ne .Release.Namespace "os-platform") (not (lookup "v1" "Secret" "os-platform" "pgcluster-admin")) }}
+{{- $pg := lookup "v1" "Secret" "os-platform" "pgcluster-admin" }}
+{{- if or (ne .Release.Namespace "os-platform") (not $pg) $pg.metadata.deletionTimestamp (ne $pg.metadata.uid .Values.citusAdminUID) (ne $pg.data.user ("olares" | b64enc)) (not $pg.data.password) }}
 {{- fail "bootstrap Citus before enabling middleware traffic" }}
 {{- end }}
 ---
@@ -58,11 +59,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: olares-middleware-maintenance, namespace: os-platform}
 rules:
-  {{- if not .Values.trafficMiddleware }}
-  # The bootstrap operator initializes the database credentials. The
-  # post-Citus rollout removes its create permission.
-  - {apiGroups: [""], resources: [secrets], verbs: [create]}
-  {{- end }}
   - apiGroups: [""]
     resources: [secrets]
     resourceNames: [pgcluster-admin, redix-cluster-admin, nats-secrets, lldap-pg-secrets, argopg-secrets, ks-component-secrets, jfsnotify-secrets]
