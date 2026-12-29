@@ -246,7 +246,7 @@ spec:
         - name: REQUIRE_PERMISSION_APPS
           value: "vault,desktop,message,search,appstore,notification,dashboard,settings,profile"
         - name: SYS_APPS
-          value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,search-admin,settings,systemserver,tapr,vault,video,zinc,accounts,control-hub,dashboard,nitro,olares-app"
+          value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,search-admin,settings,tapr,vault,video,zinc,accounts,control-hub,dashboard,nitro,olares-app"
         - name: KB_MIDDLEWARES
           value: "mongodb,minio,mysql,mariadb,elasticsearch,rabbitmq,clickhouse"
         - name: GENERATED_APPS
@@ -427,7 +427,7 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             - name: SYS_APPS
-              value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,nitro,search-admin,settings,systemserver,tapr,vault,video,zinc,accounts,control-hub,dashboard"
+              value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,nitro,search-admin,settings,tapr,vault,video,zinc,accounts,control-hub,dashboard"
           volumeMounts:
             - mountPath: /var/run/containerd
               mountPropagation: Bidirectional
