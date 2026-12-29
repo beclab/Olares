@@ -1043,7 +1043,7 @@ func TestTranslate_HTTPSListeners(t *testing.T) {
 	require.Len(t, snap.Routes, 1)
 	rc := asRouteConfig(t, snap.Routes[0])
 	assert.Equal(t, "https_443_alice_routes", rc.Name)
-	assert.Equal(t, []string{"x-caller-appid"}, rc.GetRequestHeadersToRemove(),
+	assert.Equal(t, []string{"remote-session-id", "x-caller-appid"}, rc.GetRequestHeadersToRemove(),
 		"RDS must not remove x-bfl-user (would strip Authelia session identity)")
 	assert.True(t, rc.GetMostSpecificHeaderMutationsWins())
 
@@ -1069,10 +1069,10 @@ func TestTranslate_HTTPSListeners(t *testing.T) {
 
 func TestSpoofableAppIdentityHeadersToRemove(t *testing.T) {
 	got := spoofableAppIdentityHeadersToRemove()
-	require.Equal(t, []string{"x-caller-appid"}, got)
+	require.Equal(t, []string{"remote-session-id", "x-caller-appid"}, got)
 	require.Equal(t, got, spoofableAppIdentityHeadersToRemove())
 	require.Equal(t, []string{
-		"x-bfl-user", "x-caller-appid", "x-caller-user", "x-olares-caller-jwt", "x-olares-user-assertion", "x-olares-client-auth",
+		"remote-session-id", "x-bfl-user", "x-caller-appid", "x-caller-user", "x-olares-caller-jwt", "x-olares-user-assertion", "x-olares-client-auth",
 	}, clientSpoofableIdentityHeaders())
 }
 
@@ -1183,7 +1183,7 @@ func TestNorthSouthClientIdentityStripBeforeExtAuth(t *testing.T) {
 	rc := asRouteConfig(t, snap.Routes[0])
 	route := findNamedRoute(t, rc, "profile_root")
 
-	require.Equal(t, []string{"x-caller-appid"}, rc.GetRequestHeadersToRemove())
+	require.Equal(t, []string{"remote-session-id", "x-caller-appid"}, rc.GetRequestHeadersToRemove())
 	require.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName())
 	require.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName())
 	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName())
