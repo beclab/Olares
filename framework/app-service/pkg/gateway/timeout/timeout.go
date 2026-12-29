@@ -2,6 +2,7 @@ package timeout
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -38,6 +39,9 @@ func ParseSeconds(s string) (time.Duration, error) {
 	secs, err := strconv.ParseInt(m[1], 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("parse seconds: %w", err)
+	}
+	if secs > math.MaxInt64/int64(time.Second) {
+		return 0, fmt.Errorf("duration overflows time.Duration")
 	}
 	return time.Duration(secs) * time.Second, nil
 }
