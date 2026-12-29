@@ -3,6 +3,7 @@ package upgrade
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,25 +26,44 @@ import (
 )
 
 func TestAutheliaTakesOverAfterFrameworkAndBeforeUserUpgrade(t *testing.T) {
-	var names []string
-	for _, tk := range AllTasks(getUpgraderByVersion(semver.MustParse("1.12.9"))) {
-		names = append(names, tk.GetName())
-	}
-	index := func(name string) int {
-		for i, n := range names {
-			if n == name {
-				return i
+	for _, v := range []string{"1.12.9", "1.12.9-20261229"} {
+		t.Run(v, func(t *testing.T) {
+			plan, err := BuildPlan(semver.MustParse(v))
+			require.NoError(t, err)
+			counts := make(map[string]int)
+			for _, stage := range plan.Stages {
+				for _, name := range stage.Tasks {
+					counts[name]++
+				}
 			}
-		}
-		t.Fatalf("no task %s", name)
-		return -1
+			assert.NotContains(t, counts, "DeployDeviceService")
+			for _, group := range []struct {
+				stage string
+				order []string
+			}{
+				{StageUpgradeCluster, []string{"UpgradeSystemComponents", "WaitForAutheliaReady", "UpgradeUserEnvs", "UpgradeUserComponents"}},
+				{StageVerifyCluster, []string{"EnsureSystemComponentsUpAndRunningAgain", "WaitForSessionProjection", "WaitForSessionTakeover", "ImportLegacyDevices", "EnableLLDAPSwitches"}},
+			} {
+				stage, ok := plan.Stage(group.stage)
+				require.True(t, ok)
+				require.Equal(t, PlacementAdmin, stage.Placement)
+				previous := -1
+				for _, name := range group.order {
+					require.Equal(t, 1, counts[name], name)
+					index := slices.Index(stage.Tasks, name)
+					require.Greater(t, index, previous, "%s in %s", name, group.stage)
+					previous = index
+				}
+			}
+		})
 	}
-	assert.NotContains(t, names, "DeployDeviceService")
-	order := []string{"UpgradeSystemComponents", "WaitForAutheliaReady", "UpgradeUserEnvs", "UpgradeUserComponents", "EnsureSystemComponentsUpAndRunningAgain",
-		"WaitForSessionProjection", "WaitForSessionTakeover", "ImportLegacyDevices", "EnableLLDAPSwitches"}
-	for i := 1; i < len(order); i++ {
-		assert.Less(t, index(order[i-1]), index(order[i]), "%s before %s", order[i-1], order[i])
-	}
+}
+
+func TestDeviceDailyUpgradeBoundary(t *testing.T) {
+	target := semver.MustParse("1.12.9-20261229")
+	require.True(t, getUpgraderByVersion(target).AddedBreakingChange())
+	require.Equal(t, semver.MustParse("1.12.9-20261222"), getLastBreakingVersion(dailyUpgraders, target))
+	require.Equal(t, target, getLastBreakingVersion(dailyUpgraders, semver.MustParse("1.12.9-20261230")))
 }
 
 func TestWaitForAutheliaReady(t *testing.T) {
