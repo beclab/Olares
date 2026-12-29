@@ -24,7 +24,7 @@ type Bootstrap struct{ Node, Pin string }
 
 func guarded(ctx context.Context, k kubernetes.Interface) error {
 	api := k.AdmissionregistrationV1()
-	for _, name := range []string{writer, "olares-network-enrollment", "olares-mesh-writer", "olares-citus-bootstrap"} {
+	for _, name := range []string{writer, "olares-network-enrollment", "olares-mesh-writer", "olares-citus-bootstrap", "olares-traffic-cutover"} {
 		p, err := api.ValidatingAdmissionPolicies().Get(ctx, name, meta.GetOptions{})
 		if err != nil {
 			return err
@@ -74,8 +74,22 @@ func (r *Rollout) grantWriter(ctx context.Context, k kubernetes.Interface, name 
 	if !enrolled && (ns.Labels[scope] != "" || ns.Annotations[installation] != "") {
 		return errors.New("foreign enrollment")
 	}
-	if err := r.role(ctx, k, name, writer); err != nil || enrolled {
+	if r.sources[name] == uid {
+		if err := r.role(ctx, k, name, "olares-mesh-observer"); err != nil {
+			return err
+		}
+		if r.PlatformNamespaces[name].MeshWriter {
+			if err := r.role(ctx, k, name, "olares-mesh-writer"); err != nil {
+				return err
+			}
+		}
+	}
+	if err := r.role(ctx, k, name, writer); err != nil {
 		return err
+	}
+	const enabled = "gateway.olares.io/entry-enabled"
+	if enrolled && (owner == "" || ns.Labels[enabled] == "true") {
+		return nil
 	}
 	if ns.Labels == nil {
 		ns.Labels = map[string]string{}
@@ -85,7 +99,9 @@ func (r *Rollout) grantWriter(ctx context.Context, k kubernetes.Interface, name 
 	}
 	ns.Labels[scope] = string(ns.UID)
 	ns.Annotations[installation] = string(r.uid)
-	if owner == "" && name != Namespace && name != "os-gpu" && name != "os-protected" {
+	if owner != "" {
+		ns.Labels[enabled] = "true"
+	} else if r.PlatformNamespaces[name].Peer {
 		ns.Annotations[peerKey] = "peer"
 	}
 	_, err = k.CoreV1().Namespaces().Update(ctx, ns, meta.UpdateOptions{})

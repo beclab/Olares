@@ -1,0 +1,39 @@
+{{- if .Values.accessMode }}
+{{- $id := include "traffic.identity" . | mustFromJson }}
+{{- range $ns := $.Values.entryNamespaces }}
+{{- $owner := required "missing tenant UID" (index (default dict $.Values.ownerUIDs) $ns) }}
+{{- $uid := required "missing tenant namespace UID" (index (default dict $.Values.namespaceUIDs) $ns) }}
+{{- $name := printf "entry-%s" $ns }}
+{{- $live := lookup "v1" "ConfigMap" $.Release.Namespace $name }}
+{{- $legacy := false }}
+{{- if $live }}
+  {{- $m := $live.metadata }}
+  {{- $a := default dict $m.annotations }}
+  {{- if or (not $m.uid) $m.deletionTimestamp $m.ownerReferences (ne (index $a "access.olares.io/network-installation") $id.uid)
+            (ne (index $a "access.olares.io/owner-uid") $owner) (ne (index $a "access.olares.io/namespace-uid") $uid) }}
+    {{- fail (printf "changed entry identity for %s" $ns) }}
+  {{- end }}
+  {{- $legacy = and (not (hasKey $a "meta.helm.sh/release-name")) (not (hasKey $a "meta.helm.sh/release-namespace")) (not (index (default dict $m.labels) "app.kubernetes.io/managed-by")) }}
+  {{- if and (not $legacy) (or (ne (index $a "meta.helm.sh/release-name") $.Release.Name)
+          (ne (index $a "meta.helm.sh/release-namespace") $.Release.Namespace)
+          (ne (index (default dict $m.labels) "app.kubernetes.io/managed-by") "Helm")) }}
+    {{- fail (printf "foreign entry receipt for %s" $ns) }}
+  {{- end }}
+{{- end }}
+{{- if not $legacy }}
+---
+# Leave existing installer-owned receipts in place. Helm owns only the pins
+# on new receipts. Route and cutover data belong to their runtime writers.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+    access.olares.io/network-installation: {{ $id.uid | quote }}
+    access.olares.io/owner-uid: {{ $owner | quote }}
+    access.olares.io/namespace-uid: {{ $uid | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -74,11 +74,10 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return fmt.Errorf("load traffic policy chart: %w", err)
 	}
-	image := controllerImage(chart.Metadata.Annotations, chart.Metadata.AppVersion)
 	if err = WaitPrerequisites(ctx, k); err != nil {
 		return err
 	}
-	rollout, err := Prepare(ctx, k, image)
+	rollout, err := Prepare(ctx, k, chart)
 	if err != nil {
 		return err
 	}

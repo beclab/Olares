@@ -2,31 +2,34 @@ package terminus
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
+	"helm.sh/helm/v3/pkg/chart"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 )
 
 const (
-	Namespace         = "os-app-access"
-	Name              = "olares-traffic-policy-controller"
-	Chart             = "traffic-policy-controller"
-	installation      = "access.olares.io/network-installation"
-	defaultAccessMode = "automatic"
-	executorUID       = "access.olares.io/executor-uid"
+	Namespace    = "os-app-access"
+	Name         = "olares-traffic-policy-controller"
+	Chart        = "traffic-policy-controller"
+	installation = "access.olares.io/network-installation"
+	executorUID  = "access.olares.io/executor-uid"
 )
 
 // Rollout retains verified install identities only for the duration of this pipeline.
 type Rollout struct {
-	guarded      bool
-	required     map[string]string
+	guarded bool
+	installValues
 	projection   string
 	activated    bool
 	wizard       *Bootstrap
@@ -43,12 +46,17 @@ type Rollout struct {
 }
 
 func (r *Rollout) Values() map[string]any {
-	values := map[string]any{"image": r.image, "accessMode": defaultAccessMode, "entryNamespaces": r.EntryNamespaces()}
+	values := map[string]any{"image": r.image, "accessMode": r.AccessMode, "entryNamespaces": r.EntryNamespaces()}
 	identities := map[string]any{}
 	for name, id := range r.sources {
 		identities[name] = string(id)
 	}
 	values["namespaceUIDs"] = identities
+	owners := map[string]any{}
+	for name, owner := range r.entryOwners() {
+		owners[name] = string(owner)
+	}
+	values["ownerUIDs"] = owners
 	if r.wizard != nil {
 		values["wizard"] = map[string]any{"namespace": r.userSpace, "node": r.wizard.Node, "pin": r.wizard.Pin}
 	}
@@ -107,12 +115,55 @@ func waitReady(ctx context.Context, timeout time.Duration, what string, check fu
 	return nil
 }
 
-func Prepare(ctx context.Context, k kubernetes.Interface, image string) (*Rollout, error) {
+// Only the packaged chart supplies installation defaults. Keep installer
+// credentials outside TPC and grant only the fixed, namespace-local roles.
+type platformGrant struct {
+	Peer, MeshWriter bool
+}
+
+type installValues struct {
+	AccessMode         string
+	PlatformNamespaces map[string]platformGrant
+	System             struct {
+		TrafficMiddleware bool
+		Traffic           map[string]any
+	}
+}
+
+func installationValues(ch *chart.Chart) (installValues, error) {
+	var v installValues
+	if ch == nil || ch.Metadata == nil {
+		return v, fmt.Errorf("missing traffic chart")
+	}
+	raw, err := json.Marshal(ch.Values)
+	if err != nil {
+		return v, err
+	}
+	if err = json.Unmarshal(raw, &v); err != nil {
+		return v, err
+	}
+	if (v.AccessMode != "automatic" && v.AccessMode != "manual") || len(v.PlatformNamespaces) == 0 || len(v.System.Traffic) == 0 {
+		return v, fmt.Errorf("invalid traffic installation defaults")
+	}
+	for name, g := range v.PlatformNamespaces {
+		if !strings.HasPrefix(name, "os-") || len(validation.IsDNS1123Label(name)) != 0 || name == Namespace || name == "os-gpu" || !g.Peer && !g.MeshWriter {
+			return v, fmt.Errorf("invalid platform grant %q", name)
+		}
+	}
+	return v, nil
+}
+
+func Prepare(ctx context.Context, k kubernetes.Interface, ch *chart.Chart) (*Rollout, error) {
+	settings, err := installationValues(ch)
+	if err != nil {
+		return nil, err
+	}
+	image := controllerImage(ch.Metadata.Annotations, ch.Metadata.AppVersion)
 	if image == "" {
 		return nil, fmt.Errorf("missing controller image")
 	}
-	r := &Rollout{image: image}
-	ns, sa, err := bootstrap(ctx, k)
+	r := &Rollout{image: image, installValues: settings}
+	ns, sa, err := bootstrap(ctx, k, settings.AccessMode)
 	if err != nil {
 		return nil, err
 	}
@@ -138,9 +189,13 @@ func (r *Rollout) ProxyImage() (string, error) {
 	return r.l4, nil
 }
 
-func (r *Rollout) EntryNamespaces() []string {
-	if len(r.tenants) == 0 {
-		return []string{r.userSpace}
+func (r *Rollout) entryOwners() map[string]types.UID {
+	if len(r.tenants) != 0 {
+		return r.tenants
 	}
-	return slices.Sorted(maps.Keys(r.tenants))
+	return map[string]types.UID{r.userSpace: r.owner}
+}
+
+func (r *Rollout) EntryNamespaces() []string {
+	return slices.Sorted(maps.Keys(r.entryOwners()))
 }

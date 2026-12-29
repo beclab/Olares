@@ -24,7 +24,6 @@ import (
 )
 
 const (
-	platform     = "os-platform"
 	peerKey      = "access.olares.io/network-role"
 	registrar    = "access-registrar"
 	registrarUID = "access.olares.io/registrar-uid"
@@ -32,7 +31,6 @@ const (
 	namespaceUID = "access.olares.io/namespace-uid"
 	entryNode    = "access.olares.io/entry-node-uid"
 	entryHosts   = "access.olares.io/entry-hosts"
-	framework    = "os-framework"
 )
 
 var users = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1alpha2", Resource: "users"}
@@ -44,18 +42,6 @@ func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynam
 	r.l4 = ch.Metadata.Annotations["access.olares.io/l4-image"]
 	if r.l4 == "" {
 		return "", fmt.Errorf("missing proxy image")
-	}
-	r.required = map[string]string{}
-	required, _ := ch.Values["requiredPolicies"].(map[string]any)
-	for name, raw := range required {
-		scope, ok := raw.(string)
-		if !ok || scope == "" {
-			return "", fmt.Errorf("invalid chart requirements")
-		}
-		r.required[name] = scope
-	}
-	if len(r.required) == 0 {
-		return "", fmt.Errorf("missing chart requirements")
 	}
 	review, err := k.AuthenticationV1().SelfSubjectReviews().Create(ctx, &auth.SelfSubjectReview{}, meta.CreateOptions{})
 	if err != nil {
@@ -84,7 +70,7 @@ func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynam
 	}
 	r.wizard = nil
 	if !r.activated {
-		r.wizard, err = wizardTarget(nodes, ip)
+		r.wizard, err = wizardTarget(node, ip)
 		if err != nil {
 			return "", err
 		}
@@ -176,38 +162,14 @@ func (r *Rollout) scopeSpace(ctx context.Context, k kubernetes.Interface, name, 
 // No permissions are granted until the admission guards are active.
 func (r *Rollout) Scope(ctx context.Context, k kubernetes.Interface) error {
 	r.sources = map[string]types.UID{}
-	for _, name := range []string{framework, platform, "os-network", "os-gateway", "os-mesh", "os-protected"} {
-		if err := r.scopeSpace(ctx, k, name, "", name != "os-protected"); err != nil {
+	for _, name := range slices.Sorted(maps.Keys(r.PlatformNamespaces)) {
+		if err := r.scopeSpace(ctx, k, name, "", r.PlatformNamespaces[name].Peer); err != nil {
 			return err
 		}
 	}
 	for _, name := range r.EntryNamespaces() {
 		if err := r.scopeSpace(ctx, k, name, strings.TrimPrefix(name, "user-space-"), false); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-func (r *Rollout) record(ctx context.Context, k kubernetes.Interface, name string, labels, data map[string]string) error {
-	api := k.CoreV1().ConfigMaps(Namespace)
-	if labels == nil {
-		labels = map[string]string{}
-	}
-	labels[installation] = string(r.uid)
-	live, err := api.Get(ctx, name, meta.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		live, err = api.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: Namespace, Annotations: labels}, Data: data}, meta.CreateOptions{})
-	}
-	if err != nil {
-		return err
-	}
-	if live.DeletionTimestamp != nil || data != nil && !maps.Equal(data, live.Data) {
-		return fmt.Errorf("conflicting registration %s", name)
-	}
-	for key, value := range labels {
-		if live.Annotations[key] != value {
-			return fmt.Errorf("changed registration %s", name)
 		}
 	}
 	return nil
@@ -235,11 +197,7 @@ func managementNode(nodes *core.NodeList, ip string) (*core.Node, error) {
 	return found, nil
 }
 
-func wizardTarget(nodes *core.NodeList, ip string) (*Bootstrap, error) {
-	n, err := managementNode(nodes, ip)
-	if err != nil {
-		return nil, err
-	}
+func wizardTarget(n *core.Node, ip string) (*Bootstrap, error) {
 	p, err := netip.ParsePrefix(n.Annotations["projectcalico.org/IPv4Address"])
 	if err != nil || p.Addr().String() != ip {
 		return nil, fmt.Errorf("no verified Calico management address")
@@ -267,6 +225,16 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user string
 	if r.userSpace != "user-space-"+user || r.sources[r.userSpace] == "" {
 		return fmt.Errorf("owner changed during handoff")
 	}
+	// Check every tenant before handing off the first namespace.
+	for name, id := range r.entryOwners() {
+		receipt, err := k.CoreV1().ConfigMaps(Namespace).Get(ctx, "entry-"+name, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if !r.validReceipt(receipt, id, r.sources[name]) {
+			return fmt.Errorf("unverified access receipt for %s", name)
+		}
+	}
 	if err := r.grantWriter(ctx, k, Namespace, r.uid, ""); err != nil {
 		return err
 	}
@@ -274,36 +242,12 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user string
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.sources)) {
-		uid := r.sources[name]
 		owner := ""
 		if u, ok := strings.CutPrefix(name, "user-space-"); ok {
 			owner = u
-			id := r.tenants[name]
-			if name == r.userSpace {
-				id = r.owner
-			}
-			if id == "" {
-				return fmt.Errorf("missing tenant identity")
-			}
-			if err := r.record(ctx, k, "entry-"+name, map[string]string{ownerUID: string(id), namespaceUID: string(uid)}, nil); err != nil {
-				return err
-			}
 		}
-		if err := r.role(ctx, k, name, "olares-mesh-observer"); err != nil {
+		if err := r.grantWriter(ctx, k, name, r.sources[name], owner); err != nil {
 			return err
-		}
-		if name == framework || name == "os-protected" {
-			if err := r.role(ctx, k, name, "olares-mesh-writer"); err != nil {
-				return err
-			}
-		}
-		if err := r.grantWriter(ctx, k, name, uid, owner); err != nil {
-			return err
-		}
-		if owner != "" {
-			if err := r.enableEntry(ctx, k, name); err != nil {
-				return err
-			}
 		}
 	}
 	return r.waitController(ctx, k)
@@ -335,33 +279,14 @@ func EnrollGPU(ctx context.Context, k kubernetes.Interface) error {
 	return r.grantWriter(ctx, k, gpu.Name, gpu.UID, "")
 }
 
-func (r *Rollout) enableEntry(ctx context.Context, k kubernetes.Interface, space string) error {
-	ns, err := k.CoreV1().Namespaces().Get(ctx, space, meta.GetOptions{})
-	if err != nil {
-		return err
-	}
-	if ns.UID != r.sources[space] || ns.DeletionTimestamp != nil || ns.Annotations[installation] != string(r.uid) {
-		return fmt.Errorf("tenant changed during handoff")
-	}
-	const enabled = "gateway.olares.io/entry-enabled"
-	if ns.Labels[enabled] != "true" {
-		ns.Labels[enabled] = "true"
-		if _, err = k.CoreV1().Namespaces().Update(ctx, ns, meta.UpdateOptions{}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (r *Rollout) Platform(values map[string]any) {
-	values["trafficMiddleware"] = true
+	values["trafficMiddleware"] = r.System.TrafficMiddleware
 	values["initialInstall"] = false
-	values["traffic"] = map[string]any{
-		"entryNamespaces": r.EntryNamespaces(), "accessMode": defaultAccessMode,
-		"entryMTLS": true, "verifyUsers": true,
-		"installationUID": string(r.uid), "sharedJWKSUID": string(r.key),
-		"receiverImage": r.image, "l4Image": r.l4,
-	}
+	traffic := maps.Clone(r.System.Traffic)
+	traffic["entryNamespaces"], traffic["accessMode"] = r.EntryNamespaces(), r.AccessMode
+	traffic["installationUID"], traffic["sharedJWKSUID"] = string(r.uid), string(r.key)
+	traffic["receiverImage"], traffic["l4Image"] = r.image, r.l4
+	values["traffic"] = traffic
 }
 
 func ignoreMissing(err error) error {
