@@ -91,14 +91,14 @@ func eagerBackendVersion(
 	cfg *cliconfig.MultiProfileConfig,
 	profile cliconfig.ProfileConfig,
 	accessToken string,
-) {
+) *whoami.VersionResult {
 	if accessToken == "" || cfg == nil {
-		return
+		return nil
 	}
 	id, err := olares.ParseID(profile.OlaresID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: skipped post-login version fetch: %v\n", err)
-		return
+		return nil
 	}
 	desktopURL := id.DesktopURL(profile.LocalURLPrefix)
 	client := whoami.NewHTTPClientWithToken(desktopURL, profile.OlaresID, accessToken, profile.InsecureSkipVerify)
@@ -106,7 +106,9 @@ func eagerBackendVersion(
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	if _, err := whoami.FetchAndCacheVersion(ctx, client, cfg, profile.OlaresID, time.Now); err != nil {
+	result, err := whoami.FetchAndCacheVersion(ctx, client, cfg, profile.OlaresID, time.Now)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: post-login version fetch failed: %v\n", err)
 	}
+	return result
 }

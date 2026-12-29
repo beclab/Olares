@@ -11,10 +11,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/beclab/Olares/cli/pkg/olares"
+	"github.com/beclab/Olares/cli/version"
 )
 
 // Token mirrors the Authelia /api/firstfactor + /api/secondfactor/totp +
@@ -57,8 +59,8 @@ type Token struct {
 // or URL derivation will be wrong.
 //
 // TOTP is optional — supply it when the account has 2FA enabled. Login
-// returns ErrTOTPRequired when 2FA is needed (tok.FA2 || NeedTwoFactor)
-// but TOTP is empty. FirstFactor never reads TOTP.
+// returns ErrTOTPRequired when 2FA is needed (tok.FA2)
+// but neither a code nor a prompt was supplied. FirstFactor never reads TOTP.
 //
 // NeedTwoFactor mirrors the `needTwoFactor` parameter on TS onFirstFactor:
 // when true, swap targetURL from `vault.<name>/server` to
@@ -82,8 +84,12 @@ type LoginRequest struct {
 	AuthURL   string
 	LocalName string
 	OlaresID  string
-	Password           string
-	TOTP               string
+	Password  string
+	TOTP      string
+	// PromptTOTP is called only for an interactive challenge without a supplied code.
+	PromptTOTP func() (string, error)
+	// CLIClientID is set only for ordinary CLI profile logins.
+	CLIClientID        string
 	NeedTwoFactor      bool
 	AcceptCookie       bool
 	InsecureSkipVerify bool
@@ -91,8 +97,7 @@ type LoginRequest struct {
 }
 
 // ErrTOTPRequired is returned from Login when the first-factor response
-// reports FA2 is needed but the caller didn't supply a TOTP code. Callers
-// (e.g. `profile login`) can prompt the user and call Login again with TOTP set.
+// requires a second factor and no code or interactive prompt is available.
 var ErrTOTPRequired = errors.New("two-factor authentication is required: re-run with --totp <code>")
 
 // FirstFactor performs a single POST /api/firstfactor and returns the raw
@@ -120,7 +125,7 @@ func FirstFactor(ctx context.Context, req LoginRequest) (*Token, error) {
 //
 //  1. POST /api/firstfactor with the salted-MD5 password (via FirstFactor).
 //  2. If the server reports `tok.FA2`, POST /api/secondfactor/totp with the
-//     supplied TOTP code (or return ErrTOTPRequired if none was given).
+//     supplied or prompted TOTP code, retaining the original session.
 //
 // Mirrors apps/packages/app/src/utils/BindTerminusBusiness.ts:loginTerminus
 // (L353-446), with one deliberate divergence: the gate is `tok.FA2` only,
@@ -149,6 +154,12 @@ func Login(ctx context.Context, req LoginRequest) (*Token, error) {
 	}
 	if !tok.FA2 {
 		return tok, nil
+	}
+	if req.TOTP == "" && req.PromptTOTP != nil {
+		req.TOTP, err = req.PromptTOTP()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if req.TOTP == "" {
 		return nil, ErrTOTPRequired
@@ -196,6 +207,10 @@ func PasswordSalt(password string) string {
 }
 
 type firstFactorBody struct {
+	ClientID       string `json:"client_id,omitempty"`
+	ClientType     string `json:"client_type,omitempty"`
+	Platform       string `json:"platform,omitempty"`
+	AppVersion     string `json:"app_version,omitempty"`
 	Username       string `json:"username"`
 	Password       string `json:"password"`
 	KeepMeLoggedIn bool   `json:"keepMeLoggedIn"`
@@ -235,6 +250,10 @@ func firstFactorWithClient(ctx context.Context, client *http.Client, req LoginRe
 		RequestMethod:  "POST",
 		TargetURL:      targetURL,
 		AcceptCookie:   req.AcceptCookie,
+	}
+	if req.CLIClientID != "" {
+		body.ClientType, body.ClientID = "cli", req.CLIClientID
+		body.Platform, body.AppVersion = runtime.GOOS, version.VERSION
 	}
 	resp, err := postJSON(ctx, client, req.AuthURL+"/api/firstfactor?hideCookie=true", body, nil)
 	if err != nil {

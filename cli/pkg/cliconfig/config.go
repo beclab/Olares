@@ -39,6 +39,10 @@ type ProfileConfig struct {
 	// All per-user URLs (auth / vault / desktop) are derived from it.
 	OlaresID string `json:"olaresId"`
 
+	// ClientID identifies this local CLI profile, independently of its session.
+	// Older profiles acquire it on their next successful password login.
+	ClientID string `json:"clientId,omitempty"`
+
 	// UserUID is optionally populated after login for diagnostics. Never used
 	// as an authoritative identity (see §7.5 of the design doc on JWT trust).
 	UserUID string `json:"userUid,omitempty"`
