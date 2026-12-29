@@ -16,10 +16,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
+const wizardPin = "access.olares.io/wizard-entry"
 const wizardGroup = "policy.linkerd.io"
 const wizardGateway = "gateway.networking.k8s.io"
 
@@ -145,6 +147,17 @@ func acceptedMeshRoute(route *unstructured.Unstructured, name string) bool {
 	return false
 }
 
+func wizardRelease(o meta.Object, ns string) bool {
+	return o.GetUID() != "" && o.GetDeletionTimestamp() == nil && o.GetNamespace() == ns && o.GetAnnotations()["meta.helm.sh/release-name"] == "wizard" && o.GetAnnotations()["meta.helm.sh/release-namespace"] == ns && o.GetLabels()[ManagedBy] == "Helm"
+}
+
+func wizardListener(svc *core.Service) bool {
+	return len(svc.Spec.Ports) == 1 && svc.Spec.Ports[0].Protocol == core.ProtocolTCP &&
+		svc.Spec.Ports[0].Port == 80 && svc.Spec.Ports[0].TargetPort == intstr.FromInt32(80) &&
+		!svc.Spec.PublishNotReadyAddresses && len(svc.Spec.ExternalIPs) == 0 &&
+		maps.Equal(svc.Spec.Selector, map[string]string{"app": "wizard"})
+}
+
 // SyncWizard keeps the NodePort rule closed until the installer has pinned every
 // endpoint identity and both routes have been accepted for this generation.
 func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface, in Inputs, installation, owner types.UID, open bool) (bool, error) {
@@ -167,8 +180,7 @@ func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface
 	if err != nil {
 		return false, err
 	}
-	const pin = "access.olares.io/wizard-entry"
-	if svc.Annotations[pin] == "" {
+	if svc.Annotations[wizardPin] == "" {
 		return false, nil
 	}
 	dep, err := k.AppsV1().Deployments(ns).Get(ctx, "wizard", get)
@@ -180,7 +192,7 @@ func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface
 		return false, err
 	}
 	for _, o := range []meta.Object{svc, dep, sa} {
-		if o.GetUID() == "" || o.GetDeletionTimestamp() != nil || o.GetAnnotations()["meta.helm.sh/release-name"] != "wizard" || o.GetAnnotations()["meta.helm.sh/release-namespace"] != ns || o.GetLabels()[ManagedBy] != "Helm" {
+		if !wizardRelease(o, ns) {
 			return false, fmt.Errorf("unverified wizard identity")
 		}
 	}
@@ -188,17 +200,16 @@ func SyncWizard(ctx context.Context, k kubernetes.Interface, d dynamic.Interface
 	tpl := dep.Spec.Template
 	// The initial policy handoff precedes RegisterWizard. Wait with the entry
 	// closed while the installer refreshes the same node or migrates Local.
-	if svc.Annotations[pin] != want {
-		old, raw, ok := strings.Cut(svc.Annotations[pin], "@")
+	if svc.Annotations[wizardPin] != want {
+		old, raw, ok := strings.Cut(svc.Annotations[wizardPin], "@")
 		prefix, _, _ := strings.Cut(want, "@")
 		if _, err := netip.ParsePrefix(raw); ok && err == nil && old == prefix {
 			return false, nil
 		}
 		return false, fmt.Errorf("changed wizard registration")
 	}
-	if svc.Spec.Type != core.ServiceTypeNodePort || svc.Spec.PublishNotReadyAddresses ||
-		len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].NodePort != 30180 || svc.Spec.Ports[0].Port != 80 || svc.Spec.Ports[0].TargetPort.IntVal != 80 || svc.Spec.Ports[0].Protocol != core.ProtocolTCP || len(svc.Spec.ExternalIPs) > 0 ||
-		!maps.Equal(svc.Spec.Selector, map[string]string{"app": "wizard"}) || tpl.Spec.ServiceAccountName != sa.Name || tpl.Labels["app"] != "wizard" || tpl.Annotations["linkerd.io/inject"] != "enabled" || tpl.Annotations["config.linkerd.io/default-inbound-policy"] != "cluster-authenticated" {
+	if svc.Spec.Type != core.ServiceTypeNodePort || !wizardListener(svc) || svc.Spec.Ports[0].NodePort != 30180 ||
+		tpl.Spec.ServiceAccountName != sa.Name || tpl.Labels["app"] != "wizard" || tpl.Annotations["linkerd.io/inject"] != "enabled" || tpl.Annotations["config.linkerd.io/default-inbound-policy"] != "cluster-authenticated" {
 		return false, fmt.Errorf("changed wizard listener")
 	}
 	if svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyCluster {
