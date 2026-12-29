@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -86,7 +87,8 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 		obj.SetKind(kind)
 		ctl = ctl.Watches(obj, enqueue)
 	}
-	return ctl.Complete(w)
+	// The two independent targets must not block one another during bootstrap.
+	return ctl.WithOptions(controller.Options{MaxConcurrentReconciles: len(receiverNamespaces)}).Complete(w)
 }
 
 // Rebuild from the Helm declarations and live identities on each pass.
@@ -142,6 +144,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		}
 	}
 	store.takeover = observeErr == nil && w.swept != nil && (name == "os-framework" || name == "os-protected")
+	store.startup = out.startup
 	var statusErr error
 	store.observe = func(live, want meshObjects) {
 		plan.ready = out.readiness(live, want)

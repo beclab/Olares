@@ -85,6 +85,7 @@ func (b Binding) resolve() ([]access.HTTPMatch, []Caller, error) {
 }
 
 type Output struct {
+	startup map[string]bool
 	matched map[types.UID]map[string]string
 	routes  map[types.UID][]string
 	grants  []Grant
@@ -118,12 +119,15 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 		if result.matched == nil {
 			result.matched = map[types.UID]map[string]string{}
 			result.routes = map[types.UID][]string{}
+			result.startup = map[string]bool{}
 		}
 		id := b.Policy.GetUID()
 		if _, duplicate := result.matched[id]; duplicate {
 			return Output{}, fmt.Errorf("duplicate policy binding")
 		}
 		result.matched[id] = map[string]string{}
+		// Priority affects scheduling only, after resolving the complete grant.
+		startup := b.Release != nil && b.Policy.GetAnnotations()[access.Group+"/priority"] == "startup"
 		r := b.Target
 		if err := r.Validate(b.Set, b.Endpoints); err != nil {
 			return Output{}, err
@@ -148,7 +152,11 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 			for _, m := range matches {
 				g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account}
 				grants = append(grants, g)
-				result.routes[id] = append(result.routes[id], g.routeName())
+				name := g.routeName()
+				result.routes[id] = append(result.routes[id], name)
+				if startup {
+					result.startup[name] = true
+				}
 			}
 		}
 	}

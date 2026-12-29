@@ -80,6 +80,8 @@ apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
 metadata:
   name: bfl-list-own-apps
+  annotations:
+    access.olares.io/priority: startup
   namespace: os-app-access
 spec:
   system:

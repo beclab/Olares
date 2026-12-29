@@ -42,6 +42,8 @@ apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
 metadata:
   name: installer-files-cache
+  annotations:
+    access.olares.io/priority: startup
   namespace: os-app-access
 spec:
   desiredState: Active
@@ -76,6 +78,8 @@ apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
 metadata:
   name: sysevent-files-users
+  annotations:
+    access.olares.io/priority: startup
   namespace: os-app-access
 spec:
   desiredState: Active
