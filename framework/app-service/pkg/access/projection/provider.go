@@ -2,7 +2,9 @@ package projection
 
 import (
 	"context"
+	"maps"
 	"net/netip"
+	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	core "k8s.io/api/core/v1"
@@ -12,7 +14,7 @@ import (
 
 // The node CLI has no mesh identity. Provider still authenticates the original
 // SA token and authorizes the API path. Never exempt the shared provider port.
-func (w Worker) provider(ctx context.Context) ([]unstructured.Unstructured, error) {
+func (w Worker) provider(ctx context.Context, listeners []Listener) ([]unstructured.Unstructured, error) {
 	control, err := w.Registry.VerifyExecutor(ctx, w.Installation, w.Executor)
 	if err != nil {
 		return nil, err
@@ -21,7 +23,13 @@ func (w Worker) provider(ctx context.Context) ([]unstructured.Unstructured, erro
 	if err != nil {
 		return nil, err
 	}
-	return providerRoutes(control, nodes), nil
+	out := providerRoutes(control, nodes)
+	for _, l := range listeners {
+		if l.Namespace == "os-framework" && l.Port == 9091 && len(l.Selector) == 1 && l.Selector["app"] == "authelia-backend" {
+			return append(out, w.tokenVerification(ctx, l, nodes)...), nil
+		}
+	}
+	return out, nil
 }
 
 func providerRoutes(control *core.Namespace, nodes *core.NodeList) []unstructured.Unstructured {
@@ -33,12 +41,7 @@ func providerRoutes(control *core.Namespace, nodes *core.NodeList) []unstructure
 		"podSelector": object{"matchLabels": object{"app": server}},
 	})}
 	add := func(name, kind string, rule, auth object) {
-		out = append(out, resource(gatewayGroup+"/v1", "HTTPRoute", ns, name, object{"parentRefs": []any{parent}, "rules": []any{rule}}),
-			resource(policyGroup+"/v1alpha1", kind, ns, name, auth),
-			resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, name, object{
-				"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": name},
-				"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": kind, "name": name}},
-			}))
+		out = append(out, authorizedRoute(ns, parent, name, kind, rule, auth)...)
 	}
 	add("provider-mesh", "MeshTLSAuthentication", object{"matches": []any{object{"path": object{"type": "PathPrefix", "value": "/"}}}}, object{"identities": []any{"*.serviceaccount.identity.os-mesh.cluster.local"}})
 	addr, err := netip.ParseAddr(control.Annotations[access.Group+"/entry-hosts"])
@@ -63,4 +66,75 @@ func providerRoutes(control *core.Namespace, nodes *core.NodeList) []unstructure
 		add("provider-cli-reset", "NetworkAuthentication", object{"matches": []any{match}}, object{"networks": []any{object{"cidr": addr.String() + "/32"}}})
 	}
 	return out
+}
+
+func authorizedRoute(ns string, parent object, name, kind string, rule, auth object) []unstructured.Unstructured {
+	return []unstructured.Unstructured{
+		resource(gatewayGroup+"/v1", "HTTPRoute", ns, name, object{"parentRefs": []any{parent}, "rules": []any{rule}}),
+		resource(policyGroup+"/v1alpha1", kind, ns, name, auth),
+		resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, name, object{
+			"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": name},
+			"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": kind, "name": name}},
+		}),
+	}
+}
+
+// The host daemon, Headscale and Zot have no proxy. Authorize only the token
+// verifier, never the Auth Server or the user and credential APIs. The paired
+// network policies still require the original namespace and Pod labels.
+func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.NodeList) []unstructured.Unstructured {
+	if nodes.Continue != "" || nodes.RemainingItemCount != nil && *nodes.RemainingItemCount != 0 {
+		return nil
+	}
+	cidrs := map[string]bool{}
+	add := func(raw string) {
+		if ip, err := netip.ParseAddr(raw); err == nil && ip.IsGlobalUnicast() && !ip.Is4In6() {
+			cidrs[netip.PrefixFrom(ip, ip.BitLen()).String()] = true
+		}
+	}
+	for _, n := range nodes.Items {
+		if n.UID != "" && n.DeletionTimestamp == nil {
+			for _, a := range n.Status.Addresses {
+				if a.Type == core.NodeInternalIP {
+					add(a.Address)
+				}
+			}
+		}
+	}
+	k := w.Registry.Client.CoreV1()
+	for _, src := range []struct{ ns, app, sa string }{
+		{"os-network", "headscale", "headscale-dns-renderer"},
+		{"os-platform", "zot", "zauth"},
+	} {
+		uid := w.sources[src.ns]
+		if uid == "" {
+			continue
+		}
+		ns, err := k.Namespaces().Get(ctx, src.ns, meta.GetOptions{})
+		if err != nil || ns.UID != uid || ns.DeletionTimestamp != nil || ns.Annotations[access.Installation] != string(w.Installation) || ns.Labels[access.Group+"/network-uid"] != string(uid) {
+			continue
+		}
+		pods, err := k.Pods(src.ns).List(ctx, meta.ListOptions{LabelSelector: "app=" + src.app})
+		if err != nil || pods.Continue != "" || pods.RemainingItemCount != nil && *pods.RemainingItemCount != 0 {
+			continue
+		}
+		for _, p := range pods.Items {
+			if p.UID == "" || p.DeletionTimestamp != nil || p.Spec.HostNetwork || p.Spec.ServiceAccountName != src.sa || p.Status.Phase != core.PodRunning {
+				continue
+			}
+			for _, addr := range p.Status.PodIPs {
+				add(addr.IP)
+			}
+		}
+	}
+	if len(cidrs) == 0 {
+		return nil
+	}
+	var networks []any
+	for _, cidr := range slices.Sorted(maps.Keys(cidrs)) {
+		networks = append(networks, object{"cidr": cidr})
+	}
+	parent := object{"group": policyGroup, "kind": "Server", "name": l.name()}
+	match := object{"method": "POST", "path": object{"type": "Exact", "value": "/auth/token/verify"}}
+	return authorizedRoute(l.Namespace, parent, "auth-token-verify", "NetworkAuthentication", object{"matches": []any{match}}, object{"networks": networks})
 }

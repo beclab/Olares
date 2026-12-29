@@ -80,6 +80,9 @@ func systemPolicies(ns *core.Namespace, nodes *core.NodeList) ([]net.NetworkPoli
 		}
 	}
 	if ns.Name == "os-framework" && len(hosts) > 0 {
+		verify := policy(ns, "auth-token-verify-node", meshed(selector{"app": "authelia-backend"}))
+		verify.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: hosts, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 9091)}}}
+		out = append(out, verify)
 		p := policy(ns, "provider-node", meshed(selector{"app": "system-provider"}))
 		p.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: hosts, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 28080)}}}
 		out = append(out, p)
