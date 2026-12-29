@@ -4,13 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	core "k8s.io/api/core/v1"
@@ -18,7 +16,6 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/utils/ptr"
 )
 
 // Do not turn a missing Secret into a database password reset. Only an empty
@@ -85,32 +82,6 @@ func PrepareCitus(ctx context.Context, k kubernetes.Interface, root string, inst
 		return "", errors.New("foreign or incomplete Citus credential")
 	}
 	return s.UID, nil
-}
-
-// Files owns the contents. Create the empty record once, then only validate it.
-func PrepareMedia(ctx context.Context, k kubernetes.Interface) error {
-	const name = "media-server-config"
-	api := k.CoreV1().ConfigMaps("os-framework")
-	cm, err := api.Get(ctx, name, meta.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		cm, err = api.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "os-framework"}}, meta.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) {
-			cm, err = api.Get(ctx, name, meta.GetOptions{})
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if cm.DeletionTimestamp != nil || ptr.Deref(cm.Immutable, false) {
-		return errors.New("Files media configuration unavailable")
-	}
-	for _, key := range []string{"encoding", "system"} {
-		data, ok := cm.Data[key]
-		if _, conflict := cm.BinaryData[key]; conflict || ok && (!strings.HasPrefix(strings.TrimSpace(data), "{") || !json.Valid([]byte(data))) {
-			return fmt.Errorf("invalid Files %s configuration", key)
-		}
-	}
-	return nil
 }
 
 func (r *Rollout) PreparePlatform(ctx context.Context, k kubernetes.Interface, root string, fresh bool, values map[string]any) error {
