@@ -1,7 +1,11 @@
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
-metadata: {name: market-progress, namespace: os-app-access}
+metadata:
+  name: market-progress
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:

@@ -1,8 +1,0 @@
-{{- if .Values.accessMode }}
-{{- $id := include "traffic.identity" . | mustFromJson }}
-{{- range $key, $o := include "traffic.declarations" . | mustFromJson }}
-{{- $_ := set $o.metadata "annotations" (dict "helm.sh/resource-policy" "keep" "access.olares.io/network-installation" $id.uid) }}
----
-{{ mustToJson $o }}
-{{- end }}
-{{- end }}

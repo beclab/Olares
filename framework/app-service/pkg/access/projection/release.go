@@ -3,13 +3,10 @@ package projection
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	core "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -35,49 +32,51 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 			plan.Sources[name] = uid
 		}
 	}
-	catalog := w.digests[plan.Namespace]
-	for _, key := range slices.Sorted(maps.Keys(catalog)) {
-		kind, name, ok := strings.Cut(key, "/")
-		if !ok || name == "" || kind != "AppAccessPolicy" && kind != "AppCapabilitySet" {
-			return fmt.Errorf("invalid declaration key")
-		}
-		// The scoped informer only nominates candidates. enroll reads the
-		// current CR from the API server and rechecks its owner, UID and spec.
-		o := new(unstructured.Unstructured)
-		o.SetAPIVersion(access.Group + "/" + access.Version)
-		o.SetKind(kind)
-		err := w.declarations.Get(ctx, client.ObjectKey{Namespace: access.Namespace, Name: name}, o)
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
+	// Both informers are confined to os-app-access. Resolve sets first so a
+	// missing target can never redirect a grant into another namespace.
+	sets := map[string]bool{}
+	for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy"} {
+		var list unstructured.UnstructuredList
+		list.SetAPIVersion(access.Group + "/" + access.Version)
+		list.SetKind(kind + "List")
+		if err := w.declarations.List(ctx, &list, client.InNamespace(access.Namespace),
+			client.MatchingLabels{"app.kubernetes.io/managed-by": "Helm"}); err != nil {
 			return err
 		}
-		pin := Pin{Kind: kind, Name: name, UID: o.GetUID(), Hash: catalog[key]}
-		if !pin.matches(o, w.Installation) {
-			continue
-		}
-		if kind == "AppCapabilitySet" {
-			var l Listener
-			if access.Published(o) {
-				receiver, e := access.PublishedReceiver(o)
-				if e != nil || receiver.Namespace != plan.Namespace || receiver.NamespaceUID != plan.UID {
+		for n := range list.Items {
+			o := &list.Items[n]
+			if !ownedDeclaration(o, kind, w.Installation) {
+				continue
+			}
+			if kind == "AppCapabilitySet" {
+				if value(o, "spec", "target", "namespace") != plan.Namespace {
 					continue
 				}
-				l = Listener{Namespace: plan.Namespace, Workload: receiver.WorkloadUID, Port: receiver.TargetPort, Selector: receiver.Selector}
-			} else {
-				l, err = receiverListener(ctx, w.Registry.Client, plan.Namespace, o)
-				if err != nil {
-					continue
+				sets[o.GetName()] = true
+				if l, ok := w.listener(ctx, plan, o); ok && !slices.ContainsFunc(plan.Listeners, func(x Listener) bool {
+					return x.Workload == l.Workload && x.Port == l.Port
+				}) {
+					plan.Listeners = append(plan.Listeners, l)
 				}
+			} else if !sets[value(o, "spec", "system", "targetRef")] {
+				continue
 			}
-			if !slices.ContainsFunc(plan.Listeners, func(x Listener) bool { return x.Workload == l.Workload && x.Port == l.Port }) {
-				plan.Listeners = append(plan.Listeners, l)
-			}
+			plan.Pins = append(plan.Pins, o)
 		}
-		plan.Pins = append(plan.Pins, pin)
 	}
 	return nil
+}
+
+func (w Worker) listener(ctx context.Context, plan *Installation, o *unstructured.Unstructured) (Listener, bool) {
+	if !access.Published(o) {
+		l, err := receiverListener(ctx, w.Registry.Client, plan.Namespace, o)
+		return l, err == nil
+	}
+	receiver, err := access.PublishedReceiver(o)
+	if err != nil || receiver.Namespace != plan.Namespace || receiver.NamespaceUID != plan.UID {
+		return Listener{}, false
+	}
+	return Listener{Namespace: plan.Namespace, Workload: receiver.WorkloadUID, Port: receiver.TargetPort, Selector: receiver.Selector}, true
 }
 
 func receiverListener(ctx context.Context, k kubernetes.Interface, ns string, o *unstructured.Unstructured) (Listener, error) {

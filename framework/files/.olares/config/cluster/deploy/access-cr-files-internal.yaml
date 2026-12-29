@@ -1,6 +1,10 @@
 apiVersion: access.olares.io/v1alpha1
 kind: AppCapabilitySet
-metadata: {name: files-internal, namespace: os-app-access}
+metadata:
+  name: files-internal
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -38,7 +42,11 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
-metadata: {name: installer-files-cache, namespace: os-app-access}
+metadata:
+  name: installer-files-cache
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -53,7 +61,11 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
-metadata: {name: files-node-cache, namespace: os-app-access}
+metadata:
+  name: files-node-cache
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -68,7 +80,11 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
-metadata: {name: sysevent-files-users, namespace: os-app-access}
+metadata:
+  name: sysevent-files-users
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:

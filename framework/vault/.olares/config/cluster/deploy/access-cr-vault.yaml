@@ -1,6 +1,10 @@
 apiVersion: access.olares.io/v1alpha1
 kind: AppCapabilitySet
-metadata: {name: vault-rpc, namespace: os-app-access}
+metadata:
+  name: vault-rpc
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -27,7 +31,11 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
-metadata: {name: desktop-vault, namespace: os-app-access}
+metadata:
+  name: desktop-vault
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -37,7 +45,11 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
-metadata: {name: wizard-vault, namespace: os-app-access}
+metadata:
+  name: wizard-vault
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
