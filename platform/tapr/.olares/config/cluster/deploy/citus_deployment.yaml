@@ -45,6 +45,12 @@ metadata:
 spec:
   replicas: 1
   owner: system
+  {{- if .Values.trafficMiddleware }}
+  adminUser: olares
+  password:
+    valueFrom:
+      secretKeyRef: {name: pgcluster-admin, key: password}
+  {{- end }}
   backupStorage: '{{ $citus_backuppath }}/pg_backup'
   citusImage: beclab/citus:13.0.3-vchord
   
