@@ -45,8 +45,7 @@ spec:
       securityContext:
         runAsUser: 0
       # terminationGracePeriodSeconds: 0
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: {{ ternary "middleware-operator" "os-internal" (default false .Values.trafficMiddleware) }}
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -70,7 +69,11 @@ spec:
           path: '{{ $dbbackup_rootpath }}/pg_backup'
       containers:
       - name: operator-api
-        image: beclab/middleware-operator:1.12.9-91599c757
+        {{- if .Values.trafficMiddleware }}
+        env:
+          - {name: TRAFFIC_MIDDLEWARE, value: "true"}
+        {{- end }}
+        image: beclab/middleware-operator:1.12.9-mesh-3ded6a558
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9080

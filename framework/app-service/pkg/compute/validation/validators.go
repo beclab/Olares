@@ -61,12 +61,7 @@ var kubeClientset = func() (kubernetes.Interface, error) {
 //   - Memory.Total : bytes (float64).            Compared as int64.
 //   - Disk.Total   : bytes (float64).            Compared as int64.
 //
-// Token: the kubesphere monitoring endpoint authenticates via a
-// service account token in production; the validator forwards
-// Input.Token. An empty token is intentionally allowed (the webhook
-// caller and a few system paths run without one) — GetClusterResource
-// will surface the resulting auth error and we propagate it as a
-// validator error rather than silently passing.
+// Cluster capacity uses fixed Prometheus queries without user credentials.
 type clusterCapacityValidator struct{}
 
 func (clusterCapacityValidator) Name() string { return NameClusterCapacity }
@@ -107,7 +102,7 @@ func (clusterCapacityValidator) Validate(ctx context.Context, in Input) (Decisio
 		return ok(), nil
 	}
 
-	metrics, err := clusterMetricsProvider(ctx, in.Token)
+	metrics, err := clusterMetricsProvider(ctx)
 	if err != nil {
 		return Decision{}, fmt.Errorf("fetch cluster metrics for cluster-capacity check: %w", err)
 	}
@@ -166,8 +161,7 @@ func (clusterCapacityValidator) Validate(ctx context.Context, in Input) (Decisio
 
 // clusterPressureValidator wraps apputils.CheckAppRequirement which
 // checks aggregate cluster headroom (disk/memory/CPU) against the app's
-// declared requirements. Requires a kubesphere token because the
-// underlying call hits the kubesphere monitoring API.
+// declared requirements.
 //
 // On UpgradeOp the check uses the non-negative resource delta
 // (new − old) so the running deployment already counted in cluster
@@ -206,7 +200,7 @@ func (clusterPressureValidator) Validate(ctx context.Context, in Input) (Decisio
 		}
 		cfg = &projected
 	}
-	resource, reason, err := checkAppRequirement(ctx, in.Token, cfg, in.Op)
+	resource, reason, err := checkAppRequirement(ctx, cfg, in.Op)
 	if err != nil {
 		// CheckAppRequirement returns an empty resource/reason only when
 		// the check itself couldn't be evaluated (e.g. the kubesphere

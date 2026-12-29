@@ -167,7 +167,6 @@ func TestValidateInstall_ChainOK(t *testing.T) {
 	got, err := v.ValidateInstall(context.Background(), ports.ValidationInput{
 		AppCfg: &appcfg.ApplicationConfig{AppName: "app-x"},
 		Op:     ports.ValidateOpInstall,
-		Token:  "tok",
 	})
 	if err != nil {
 		t.Fatalf("ValidateInstall: %v", err)
@@ -177,9 +176,6 @@ func TestValidateInstall_ChainOK(t *testing.T) {
 	}
 	if len(fv.calls) != 1 {
 		t.Fatalf("validator not called: %d", len(fv.calls))
-	}
-	if fv.calls[0].Token != "tok" {
-		t.Errorf("token: %q want tok", fv.calls[0].Token)
 	}
 	if fv.calls[0].AppConfig == nil || fv.calls[0].AppConfig.AppName != "app-x" {
 		t.Errorf("AppConfig not passed through: %+v", fv.calls[0].AppConfig)
