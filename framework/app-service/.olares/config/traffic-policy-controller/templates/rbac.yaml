@@ -43,8 +43,11 @@ rules:
     resources: [appcapabilitysets, appaccessrequests, appaccesspolicies]
     verbs: [get, list, watch]
   - apiGroups: [access.olares.io]
-    resources: [appcapabilitysets/status]
+    resources: [appcapabilitysets/status, appaccessrequests/status, appaccesspolicies/status]
     verbs: [update]
+  - apiGroups: [access.olares.io]
+    resources: [appaccesspolicies]
+    verbs: [create, update]
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, list, watch]
@@ -76,3 +79,22 @@ subjects:
   - kind: ServiceAccount
     name: olares-traffic-policy-controller
     namespace: os-app-access
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: access-registrar, namespace: os-app-access}
+rules:
+  - apiGroups: [access.olares.io]
+    resources: [appaccessrequests]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: access-reviewer, namespace: os-app-access}
+rules:
+  - apiGroups: [access.olares.io]
+    resources: [appaccessrequests]
+    verbs: [get, approve]
+  - apiGroups: [access.olares.io]
+    resources: [appaccessrequests/status]
+    verbs: [update]
