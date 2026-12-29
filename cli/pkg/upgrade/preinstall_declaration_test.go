@@ -19,7 +19,7 @@ func TestEveryUpgradePublishesThePreinstallDeclaration(t *testing.T) {
 		tasks []task.Interface
 	}{
 		{name: "base", tasks: upgraderBase{}.PrepareForUpgrade()},
-		{name: "mainline", tasks: getUpgraderByVersion(upgrader_1_12_8{}.Version()).PrepareForUpgrade()},
+		{name: "mainline", tasks: getUpgraderByVersion(upgrader_1_12_9{}.Version()).PrepareForUpgrade()},
 		{name: "daily", tasks: getUpgraderByVersion(semver.MustParse("1.12.7-20260731")).PrepareForUpgrade()},
 		{name: "successor", tasks: getUpgraderByVersion(semver.MustParse("1.12.8")).PrepareForUpgrade()},
 	} {
