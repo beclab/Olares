@@ -39,7 +39,7 @@ spec:
     user: "user"
 `)
 	// Create a new MiddlewareRequest
-	obj, err := createOrUpdateMiddlewareRequest(client, namespce, request)
+	obj, err := createOrUpdateMiddlewareRequest(client, namespce, "alice", request)
 	if err != nil {
 		t.Fatalf("Failed to create or update middleware request: %v", err)
 	}
@@ -65,7 +65,7 @@ spec:
       value: "password-new"
     user: "user"
 `)
-	obj, err = createOrUpdateMiddlewareRequest(client, namespce, request)
+	obj, err = createOrUpdateMiddlewareRequest(client, namespce, "alice", request)
 	if err != nil {
 		t.Fatalf("Failed to create or update middleware request: %v", err)
 	}

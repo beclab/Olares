@@ -259,6 +259,9 @@ func TestGetIndexAndDownloadChartExactReference(t *testing.T) {
 	pkg := chartTgz(t, "notes", "1.2.0")
 	srv, indexHits, lastUser := chartRepoServer(t, pkg, "notes", "1.2.0")
 
+	previous := constants.CHART_REPO_URL
+	constants.CHART_REPO_URL = srv.URL
+	t.Cleanup(func() { constants.CHART_REPO_URL = previous })
 	o := opts("notes")
 	o.RepoURL = srv.URL + "/"
 	o.Version = "1.2.0"

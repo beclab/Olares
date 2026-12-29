@@ -166,6 +166,22 @@ func main() {
 	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)
 	rolloutWorker.Start(ictx)
 
+	if _, enabled := os.LookupEnv("TRAFFIC_INSTALLATION_UID"); enabled {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := k8sstore.RemoveLegacyCredentials(cleanup, initEnvClient)
+		cancel()
+		if err != nil {
+			setupLog.Error(err, "Unable to retire lifecycle credentials")
+			os.Exit(1)
+		}
+	}
+	if err = (&controllers.AppDataCleanupReconciler{
+		Client: mgr.GetClient(),
+		Kube:   kubeClient,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "AppDataCleanup")
+		os.Exit(1)
+	}
 	if err = (&controllers.ApplicationReconciler{
 		Client:       mgr.GetClient(),
 		Scheme:       mgr.GetScheme(),

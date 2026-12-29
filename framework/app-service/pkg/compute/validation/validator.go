@@ -34,9 +34,7 @@ import (
 // the api module just to express which validators apply.
 type Op = v1alpha1.OpType
 
-// Input bundles everything a Validator might need. Token is optional and
-// only the cluster-pressure / cluster-capacity validators currently use
-// it; the others ignore unset fields.
+// Input bundles everything a Validator might need.
 //
 // PrevAppConfig, PrevState and PreUpgradeSteadyState are used for
 // UpgradeOp when running cluster-pressure / k8s-request (and to decide
@@ -56,7 +54,6 @@ type Input struct {
 	PrevState             v1alpha1.ApplicationManagerState
 	PreUpgradeSteadyState string
 	Op                    Op
-	Token                 string
 }
 
 // Decision is the structured outcome of a single validator (or the chain
