@@ -115,7 +115,19 @@ Both methods show a preview first with the source and destination apps. Review t
    ```
 
 6. At the prompt, type `MIGRATE hermesagent2` within 10 minutes and press **Enter** to start the migration. To cancel, press **Enter** without typing anything.
-7. Wait for the command to finish successfully. Run the status command from step 3 again and check for `Status: IMPORTED pending: False`.
+7. Wait for the migration to finish. When the migration succeeds, the terminal displays `IMPORTED` along with the number of messages and chat sessions transferred. For example:
+
+   ```text
+   IMPORTED {'messages': 92, 'sessions': 8}
+   ```
+
+8. Run the following command again to verify the migration status.
+
+   ```bash
+   python3 migrate.py hermes status
+   ```
+
+   Check that the output shows `Status: IMPORTED pending: False`.
 
 ## Check your data in Hermes Agent
 

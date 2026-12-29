@@ -121,7 +121,19 @@ Hermes Agent 1.0 在设计上做了重大调整，部分变更与旧版不兼容
    ```
 
 6. 看到提示后，在 10 分钟内输入 `MIGRATE hermesagent2` 并按回车开始迁移。如需取消，直接按回车即可。
-7. 等待命令成功执行完毕。再次运行第 3 步的命令，确认状态为 `Status: IMPORTED pending: False`。
+7. 等待迁移完成。迁移成功后，终端会显示 `IMPORTED` 以及已迁移的消息数和会话数。例如：
+
+   ```text
+   IMPORTED {'messages': 92, 'sessions': 8}
+   ```
+
+8. 再次运行以下命令，检查迁移状态。
+
+   ```bash
+   python3 migrate.py hermes status
+   ```
+
+   确认输出中显示 `Status: IMPORTED pending: False`。
 
 ## 在新版 Hermes Agent 中检查数据
 
