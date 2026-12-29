@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 
@@ -88,52 +89,26 @@ func hashCallerNamespace(ns string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// ValidateTLSReplicaMount enforces that any volume referencing a tls-replica
-// private-key Secret is mounted only by the platform-injected d2 sidecar.
-//
-// requirement: WI-T1-8 §2.2 — a tls-replica=true Secret may be consumed only by
-// the olares-d2-sidecar container via the olares-d2-certs volume; any reference
-// by another container (raw secret or projected source) is a cross-tenant
-// private-key bypass and is denied.
-//
-// behavior: fail-closed — a Secret label lookup API error denies admission
-// (private-key red line over availability). Pods with no tls-replica volume take
-// an allow fast path. Returns (allowed, errorCode); errorCode is empty on allow.
+// ValidateTLSReplicaMount keeps the old endpoint fail-closed during handoff.
+// Neither an injected container nor a matching volume name is an exception.
 func (wh *Webhook) ValidateTLSReplicaMount(ctx context.Context, pod *corev1.Pod, namespace string) (bool, string) {
-	hasReplicaVolume := false
-
 	for _, vol := range pod.Spec.Volumes {
-		secretNames := referencedSecretNames(vol)
-		if len(secretNames) == 0 {
-			continue
-		}
-		isReplica := false
-		for _, secretName := range secretNames {
-			ok, err := wh.secretIsTLSReplica(ctx, namespace, secretName)
+		for _, name := range referencedSecretNames(vol) {
+			if strings.HasPrefix(name, constants.MeshInTLSSecretNamePrefix) {
+				return false, codeTLSReplicaMountDenied
+			}
+			replica, err := wh.secretIsTLSReplica(ctx, namespace, name)
 			if err != nil {
 				recordTLSReplicaMountDenied(namespace, tlsReplicaDenyReasonLabelLookupFailed)
 				return false, codeTLSReplicaLabelLookupFail
 			}
-			if ok {
-				isReplica = true
+			if replica {
+				recordTLSReplicaMountDenied(namespace, tlsReplicaDenyReasonNonD2Container)
+				return false, codeTLSReplicaMountDenied
 			}
 		}
-		if !isReplica {
-			continue
-		}
-		hasReplicaVolume = true
-
-		if !isLegitMeshInReplicaVolume(pod, vol.Name) {
-			recordTLSReplicaMountDenied(namespace, tlsReplicaDenyReasonNonD2Container)
-			return false, codeTLSReplicaMountDenied
-		}
 	}
-
-	if hasReplicaVolume {
-		recordTLSReplicaMountValidated(tlsReplicaAllowResultD2)
-	} else {
-		recordTLSReplicaMountValidated(tlsReplicaAllowResultNoReplica)
-	}
+	recordTLSReplicaMountValidated(tlsReplicaAllowResultNoReplica)
 	return true, ""
 }
 
@@ -166,26 +141,4 @@ func (wh *Webhook) secretIsTLSReplica(ctx context.Context, namespace, name strin
 		return false, err
 	}
 	return secret.Labels[labelTLSReplica] == "true", nil
-}
-
-// isLegitMeshInReplicaVolume reports whether a tls-replica-bearing volume is the
-// platform-injected d2 cert volume mounted exclusively by the d2 sidecar
-// (decision A: source type agnostic; discriminator is volume name + mounters).
-func isLegitMeshInReplicaVolume(pod *corev1.Pod, volumeName string) bool {
-	if volumeName != constants.MeshInCertsVolumeName {
-		return false
-	}
-	mounted := false
-	for _, c := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
-		for _, vm := range c.VolumeMounts {
-			if vm.Name != volumeName {
-				continue
-			}
-			if c.Name != constants.MeshInAgentContainerName {
-				return false
-			}
-			mounted = true
-		}
-	}
-	return mounted
 }

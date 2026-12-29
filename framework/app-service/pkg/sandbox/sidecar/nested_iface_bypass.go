@@ -23,7 +23,7 @@ const (
 // meshInRedirectPorts lists the mesh-in listeners whose OUTPUT redirects are
 // mirrored onto nested ifaces, so guest traffic to the gateway gets a caller JWT.
 func meshInRedirectPorts() string {
-	return fmt.Sprintf("%d,%d", meshinagent.HTTPListenPort, meshinagent.HTTPSListenPort)
+	return fmt.Sprint(meshinagent.HTTPListenPort)
 }
 
 // ResolveNestedIfaceBypass decides whether to inject the nested-iface bypass init.
@@ -187,7 +187,7 @@ if [ "$ports" != ",," ]; then
         else if ($i == "-j") j = $(i + 1)
         else if ($i == "--to-ports") tp = $(i + 1)
       }
-      if (j == "REDIRECT" && d ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/32$/ && dp ~ /^[0-9]+$/ &&
+      if (j == "REDIRECT" && d ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/32$/ && dp == "80" &&
           tp ~ /^[0-9]+$/ && index(ports, "," tp ",") > 0 && !seen[d " " dp " " tp]++)
         print d, dp, tp
     }')
@@ -230,8 +230,8 @@ verify() {
   echo "$dump" | grep -Fq -- "-A $c $d $iface -j ACCEPT" || {
     echo "nested-iface-bypass: missing ACCEPT $iface on $t/$c" >&2; exit 1
   }
-  first=$(printf '%s\n' "$dump" | awk -v t="$t" -v c="$c" -v expect="$expect" '
-    BEGIN { n = split(expect, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i]] = 1 }
+  first=$(printf '%s\n' "$dump" | EXPECT_RULES="$expect" awk -v t="$t" -v c="$c" '
+    BEGIN { n = split(ENVIRON["EXPECT_RULES"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i]] = 1 }
     /^-A / { if (t == "nat" && c == "PREROUTING" && ($0 in skip)) next; print; exit }
   ')
   want="-A $c $d $last -j ACCEPT"

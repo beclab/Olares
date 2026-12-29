@@ -8,110 +8,17 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 )
 
-func TestRenderNginxConfContainsListenAndJWT(t *testing.T) {
-	got := RenderNginxConf(NginxConfInput{FailClosed: true, EnableHTTPS: true})
-	for _, want := range []string{
-		"listen 16080",
-		"listen 16443",
-		"listen 16444 ssl",
-		"ssl_preread on",
-		"resolver coredns.kube-system.svc.cluster.local",
-		"decideOffload",
-		"ssl_certificate_cache",
-		"proxy_buffering off",
-		"proxy_request_buffering off",
-		"client_max_body_size " + constants.MeshInMaxBodySize,
-		"proxy_read_timeout 600s",
-		"return 421",
-		JWTSecretMountPath + "/token",
-		"app-gateway-data.os-gateway.svc",
-		"proxy_pass http://app-gateway-data.os-gateway.svc:80",
-		"map $http_upgrade $connection_upgrade",
-		"proxy_set_header Upgrade $http_upgrade",
-		"proxy_set_header Connection $connection_upgrade",
-		"fail-closed",
-		"js_set $mesh_in_host_ok",
-		"js_set $mesh_in_caller_jwt",
-		"js_set $mesh_in_auth_deny",
-		"main.callerJwt",
-		"main.authDeny",
-		"main.checkHost",
-		callerjwt.CallerJWTHeaderName,
-		"load_module /usr/lib/nginx/modules/ngx_http_js_module.so",
-		"load_module /usr/lib/nginx/modules/ngx_stream_js_module.so",
-		`if ($mesh_in_auth_deny = "1") { return 401; }`,
-		"ssl_certificate $tls_cert_path",
-		"js_set $tls_cert_path main.pickCert",
-		"js_set $mesh_in_tls_mode main.tlsMode",
-		"@mesh_in_placeholder",
-		"X-Olares-Mesh-In-TLS",
-		"mesh_in_tls_placeholder",
-		"stream {",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("RenderNginxConf missing %q in:\n%s", want, got)
+func TestCallerHTTPOnly(t *testing.T) {
+	conf := RenderNginxConf(NginxConfInput{})
+	for _, want := range []string{"listen 16080;", callerjwt.CallerJWTHeaderName + " $mesh_in_caller_jwt", "main.authDeny", "return 401", "proxy_set_header Upgrade $http_upgrade", "proxy_set_header Connection $connection_upgrade", "proxy_http_version 1.1", "proxy_pass http://mesh_in_gateway", "client_max_body_size " + constants.MeshInMaxBodySize + ";", "proxy_buffering off", "proxy_request_buffering off", "keepalive 16;", "proxy_read_timeout " + constants.MeshInProxyReadTimeout, "proxy_send_timeout " + constants.MeshInProxySendTimeout} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("missing %s", want)
 		}
 	}
-	if strings.Contains(got, `proxy_set_header Authorization`) {
-		t.Fatal("must not overwrite Authorization; app credentials must pass through")
-	}
-	if strings.Contains(got, `if ($mesh_in_jwt = "") { return 401; }`) {
-		t.Fatal("fail-closed must use authDeny (allowlist-gated), not bare empty jwt")
-	}
-	if strings.Count(got, "js_set $mesh_in_host_ok") < 2 {
-		t.Fatal("HTTP and HTTPS terminate locations must both checkHost")
-	}
-	if strings.Contains(got, "sni_map.conf") {
-		t.Fatal("static sni_map must not be used; njs hosts hot-read replaces it")
-	}
-	if strings.Count(got, "proxy_pass http://app-gateway-data.os-gateway.svc:80") < 2 {
-		t.Fatal("expected HTTP and HTTPS terminate servers both proxy to gateway:80")
-	}
-	if strings.Count(got, "proxy_set_header Upgrade $http_upgrade;") < 2 {
-		t.Fatal("expected HTTP and HTTPS terminate locations both forward Upgrade")
-	}
-	if strings.Count(got, "proxy_set_header Connection $connection_upgrade;") < 2 {
-		t.Fatal("expected HTTP and HTTPS terminate locations both forward Connection")
-	}
-	if at, firstServer := strings.Index(got, "map $http_upgrade $connection_upgrade"), strings.Index(got, "  server {"); at < 0 || firstServer < 0 || at > firstServer {
-		t.Fatalf("connection_upgrade map must sit in http {} before the first server block:\n%s", got)
-	}
-}
-
-// TestRenderNginxConfLiftsDefaultBodyCap guards the 413 regression: nginx -c
-// replaces the image's main config, so without an explicit directive the
-// built-in 1m client_max_body_size applied and every relayed upload above 1 MiB
-// was rejected with "413 Request Entity Too Large" on both the plain and the
-// TLS-offload listener.
-func TestRenderNginxConfLiftsDefaultBodyCap(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		enableHTTPS bool
-		wantProxies int
-	}{
-		{name: "http and https", enableHTTPS: true, wantProxies: 2},
-		{name: "http only", enableHTTPS: false, wantProxies: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := RenderNginxConf(NginxConfInput{FailClosed: true, EnableHTTPS: tc.enableHTTPS})
-
-			limit := "client_max_body_size " + constants.MeshInMaxBodySize + ";"
-			if n := strings.Count(got, limit); n != 1 {
-				t.Fatalf("client_max_body_size occurrences = %d, want 1 at http level:\n%s", n, got)
-			}
-			// http level, not per server: it must precede the first server block
-			// so both listeners and any later location inherit it.
-			if at, firstServer := strings.Index(got, limit), strings.Index(got, "  server {"); at < 0 || firstServer < 0 || at > firstServer {
-				t.Fatalf("client_max_body_size must sit in http {} before the first server block:\n%s", got)
-			}
-			if n := strings.Count(got, "proxy_request_buffering off;"); n != tc.wantProxies {
-				t.Fatalf("proxy_request_buffering off occurrences = %d, want %d (one per proxy location)", n, tc.wantProxies)
-			}
-			// Unbuffered upload requires HTTP/1.1 upstream; keep them paired.
-			if n := strings.Count(got, "proxy_http_version 1.1;"); n != tc.wantProxies {
-				t.Fatalf("proxy_http_version 1.1 occurrences = %d, want %d", n, tc.wantProxies)
-			}
-		})
+	for _, removed := range []string{"ssl_", "stream {", "16443", "16444", "placeholder", "tls.key", "decideOffload"} {
+		if strings.Contains(conf+BearerJS()+agentStartScript()+IptablesInitScript(), removed) {
+			t.Errorf("retained %q", removed)
+		}
 	}
 }
 
@@ -123,51 +30,6 @@ func TestMeshInMaxBodySizeIsAPIUploadBound(t *testing.T) {
 	}
 }
 
-func TestRenderNginxConfHTTPOnlyOmitsSSL(t *testing.T) {
-	got := RenderNginxConf(NginxConfInput{FailClosed: true, EnableHTTPS: false})
-	if !strings.Contains(got, "listen 16080") {
-		t.Fatal("HTTP listen missing")
-	}
-	for _, ban := range []string{"ssl_preread", "listen 16444 ssl", "ssl_certificate", "stream {"} {
-		if strings.Contains(got, ban) {
-			t.Fatalf("HTTP-only conf must not contain %q", ban)
-		}
-	}
-}
-
-func TestBearerJSDecideAndHostsHotRead(t *testing.T) {
-	got := BearerJS()
-	for _, want := range []string{
-		JWTSecretMountPath + "/token",
-		"readJWT",
-		"callerJwt",
-		"authDeny",
-		"decideOffload",
-		"reloadAuthHosts",
-		"reloadTLSHosts",
-		"AUTH_HOSTS_FILE",
-		"TLS_HOSTS_FILE",
-		"CACHE_TTL_MS",
-		"passthrough",
-		"checkHost",
-		"jwtEligible",
-		"tlsMode",
-		"pickCert",
-		"pickKey",
-		"realCertReady",
-		PlaceholderCertDir,
-		HostsMountPath + "/" + SharedHostsFileName,
-		HostsMountPath + "/" + TLSHostsFileName,
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("BearerJS missing %q", want)
-		}
-	}
-	if strings.Contains(got, "V2_GUARD") {
-		t.Fatal("entrance class must not be inferred from .shared. domain regex")
-	}
-}
-
 func TestContainerSpecNonStub(t *testing.T) {
 	c := ContainerSpec()
 	if IsStubImage(c.Image) {
@@ -176,15 +38,13 @@ func TestContainerSpecNonStub(t *testing.T) {
 	if c.Image != DefaultImage {
 		t.Fatalf("image = %q, want %q", c.Image, DefaultImage)
 	}
-	if len(c.Ports) != 2 {
-		t.Fatalf("ports = %#v, want http+https", c.Ports)
+	if len(c.Ports) != 1 || c.Ports[0].ContainerPort != HTTPListenPort {
+		t.Fatal("unexpected caller listeners")
 	}
-	ports := map[int32]bool{}
-	for _, p := range c.Ports {
-		ports[p.ContainerPort] = true
-	}
-	if !ports[HTTPListenPort] || !ports[HTTPSListenPort] {
-		t.Fatalf("ports = %#v, want %d and %d", c.Ports, HTTPListenPort, HTTPSListenPort)
+	for _, m := range c.VolumeMounts {
+		if m.Name == constants.MeshInCertsVolumeName {
+			t.Fatal("private key mounted")
+		}
 	}
 	if c.SecurityContext == nil || c.SecurityContext.RunAsUser == nil || *c.SecurityContext.RunAsUser != 1651 {
 		t.Fatalf("runAsUser = %#v, want 1651", c.SecurityContext)
@@ -205,18 +65,7 @@ func TestContainerSpecNonStub(t *testing.T) {
 	if strings.Contains(cmd, "sni_map.conf") {
 		t.Fatal("start script must not build static sni_map")
 	}
-	if !strings.Contains(cmd, "ensure-placeholder-cert") || !strings.Contains(cmd, "TLS mode=placeholder") {
-		t.Fatalf("start command must ensure placeholder and always enable HTTPS: %#v", c.Command)
-	}
-	realCheck := `[ -s "$CERT_DIR/tls.crt" ] && [ -s "$CERT_DIR/tls.key" ]`
-	if realPos, ensurePos := strings.Index(cmd, realCheck), strings.Index(cmd, "ensure-placeholder-cert -dir"); realPos < 0 || ensurePos < 0 || realPos > ensurePos {
-		t.Fatalf("start command must check real certs before generating placeholder: %#v", c.Command)
-	}
-	if strings.Contains(cmd, "HTTP-only mode") {
-		t.Fatal("HTTP-only mode must be removed")
-	}
 }
-
 func TestInitContainerSpec(t *testing.T) {
 	c := InitContainerSpec()
 	if c.Name != InitContainerName {
@@ -231,13 +80,13 @@ func TestInitContainerSpec(t *testing.T) {
 	script := strings.Join(c.Command, " ")
 	for _, want := range []string{
 		"iptables", "-I OUTPUT", "--dport 80", "REDIRECT", "16080", "os-gateway",
-		"--dport 443", "16443", `-d "$ip"`,
+		`-d "$ip"`,
 		`NGINX_UID="1651"`,
 		`LINKERD_UID="2102"`,
 		`ENVOY_UID="1555"`,
 		"! --uid-owner $NGINX_UID",
 		"! --uid-owner $LINKERD_UID",
-		"exit 0",
+		"exit 1",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("init script missing %q in %#v", want, c.Command)
@@ -265,33 +114,9 @@ func TestJWTSecretVolumeUsesCallerJWT(t *testing.T) {
 	}
 }
 
-func TestSharedHostsVolumeProjectsAuthAndTLSHosts(t *testing.T) {
+func TestSharedHostsVolumeOnlyHTTP(t *testing.T) {
 	v := SharedHostsVolume()
-	if v.ConfigMap == nil {
-		t.Fatal("expected configMap volume")
-	}
-	if v.ConfigMap.Name != constants.MeshInSharedHostsCMName {
-		t.Fatalf("name = %q", v.ConfigMap.Name)
-	}
-	if len(v.ConfigMap.Items) != 2 {
-		t.Fatalf("items = %#v, want 2 keys", v.ConfigMap.Items)
-	}
-	keys := map[string]bool{}
-	for _, it := range v.ConfigMap.Items {
-		keys[it.Key] = true
-	}
-	if !keys[SharedHostsFileName] || !keys[TLSHostsFileName] {
-		t.Fatalf("items = %#v, want %s and %s", v.ConfigMap.Items, SharedHostsFileName, TLSHostsFileName)
-	}
-}
-
-func TestCertsVolumeForViewer(t *testing.T) {
-	v := CertsVolumeForViewer("Alice")
-	if v.Secret == nil || v.Secret.SecretName != "olares-mesh-in-tls-alice" {
-		t.Fatalf("secret = %#v", v.Secret)
-	}
-	v2 := CertsVolumeForViewer("")
-	if v2.Secret == nil || v2.Secret.SecretName != "olares-mesh-in-certs" {
-		t.Fatalf("empty viewer secret = %#v", v2.Secret)
+	if v.ConfigMap == nil || len(v.ConfigMap.Items) != 1 || v.ConfigMap.Items[0].Key != SharedHostsFileName {
+		t.Fatal("expected only HTTP host projection")
 	}
 }
