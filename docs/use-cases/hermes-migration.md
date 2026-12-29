@@ -84,7 +84,7 @@ Both methods show a preview first with the source and destination apps. Review t
 
 ### Option 2. Use Olares CLI
 
-<!-- Maintainers: Source for the ZIP and public/skills/olares-agent-migration/ is beclab/Olares PR #4708, commit 4327cd03f9310278d5d119b5ce0266866ecc2046. Before release, compare both paths with the PR, verify the matching charts are published, and update both language versions together. -->
+<!-- Maintainers: The ZIP and public/skills/olares-agent-migration/ use beclab/Olares #4708 (4327cd03f9310278d5d119b5ce0266866ecc2046) with scripts/hermes_transfer.py copied from hermesagent2/migration/migrate.py in Above-Os/terminus-apps #5231 (ce3d7f5b9953831cc22d35dd5ab0057edfff2841). Before release, verify both copies against the published chart's MIGRATION_SHA256 and keep both language versions in sync. -->
 
 1. Before you begin, make sure both tools are ready to use on your computer.
    - Python 3 is installed. On Windows, if you use `python` to start Python 3, replace `python3` with `python` in the commands below.

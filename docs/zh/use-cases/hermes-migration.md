@@ -90,7 +90,7 @@ Hermes Agent 1.0 在设计上做了重大调整，部分变更与旧版不兼容
 
 ### 方式二：使用 Olares CLI
 
-<!-- 维护说明：ZIP 和 public/skills/olares-agent-migration/ 均来自 beclab/Olares PR #4708，提交 4327cd03f9310278d5d119b5ce0266866ecc2046。发布前对比 PR 中的这两处内容，确认对应的 chart 已上架，并同步更新中英文说明。 -->
+<!-- 维护说明：ZIP 和 public/skills/olares-agent-migration/ 以 beclab/Olares #4708（4327cd03f9310278d5d119b5ce0266866ecc2046）为基础，其中 scripts/hermes_transfer.py 取自 Above-Os/terminus-apps #5231（ce3d7f5b9953831cc22d35dd5ab0057edfff2841）的 hermesagent2/migration/migrate.py。发布前，使用已上架 chart 的 MIGRATION_SHA256 核对这两处的脚本，并同步更新中英文说明。 -->
 
 1. 开始前，请确认已在电脑上完成以下准备工作。
    - 已安装 Python 3。如果在 Windows 上使用 `python` 启动 Python 3，请将后续命令中的 `python3` 换成 `python`。
