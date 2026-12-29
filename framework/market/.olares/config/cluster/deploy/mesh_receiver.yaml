@@ -1,4 +1,250 @@
 {{- define "market.receiver.config" -}}
+{{- if (default dict .Values.traffic).verifyUsers }}
+static_resources:
+  listeners:
+    - name: user
+      address: {socket_address: {address: 0.0.0.0, port_value: 8191}}
+      per_connection_buffer_limit_bytes: 65536
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: user
+                upgrade_configs: [{upgrade_type: websocket}]
+                generate_request_id: false
+                skip_xff_append: true
+                server_header_transformation: PASS_THROUGH
+                request_headers_timeout: 60s
+                stream_idle_timeout: 3600s
+                route_config:
+                  virtual_hosts:
+                    - name: backend
+                      domains: ["*"]
+                      routes:
+                        - match: {prefix: /}
+                          route: {cluster: backend, timeout: 0s, idle_timeout: 3600s}
+                # Lets the page tell a rejected assertion from an ended login.
+                local_reply_config:
+                  mappers:
+                    - filter: &rejected
+                        or_filter:
+                          filters:
+                            - status_code_filter: {comparison: {op: EQ, value: {default_value: 401, runtime_key: unused}}}
+                            - status_code_filter: {comparison: {op: EQ, value: {default_value: 403, runtime_key: unused}}}
+                      headers_to_add:
+                        - header: {key: X-Olares-Auth-Error, value: user-assertion}
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                # Only rejections, without the user, the address or the assertion.
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    filter:
+                      extension_filter:
+                        name: envoy.access_loggers.extension_filters.cel
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+                          expression: "response.code_details.startsWith('jwt_authn') || response.code_details.startsWith('rbac')"
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        json_format:
+                          time: "%START_TIME%"
+                          level: warn
+                          event.name: user_assertion.denied
+                          error.type: "%RESPONSE_CODE_DETAILS%"
+                          http.request.method: "%REQ(:METHOD)%"
+                          http.response.status_code: "%RESPONSE_CODE%"
+                http_filters:
+                  - name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          function envoy_on_request(h)
+                            local headers=h:headers()
+                            local peer=headers:get("l5d-client-id") or ""
+                            local owner=peer:match("^system%-frontend%.user%-space%-([a-z0-9-]+)%.serviceaccount%.identity%.os%-mesh%.cluster%.local$")
+                            local token=headers:get("x-olares-user-assertion") or ""
+                            local share=false
+                            if not owner or headers:getNumValues("l5d-client-id")~=1 or
+                               (not share and (headers:getNumValues("x-olares-user-assertion")~=1 or #token>8192 or not token:match("^[%w_-]+%.[%w_-]+%.[%w_-]+$"))) then
+                              h:respond({[":status"]="403"},"") return
+                            end
+                            for key,_ in pairs(headers) do
+                              if key:find("_",1,true) then h:respond({[":status"]="400"},"") return end
+                            end
+                            if share then
+                              local m=headers:get(":method")
+                              if m~="GET" and m~="HEAD" then h:respond({[":status"]="403"},"") return end
+                              headers:remove("x-olares-user-assertion")
+                            end
+                            for _,key in ipairs({"authorization","x-authorization","x-http-method-override","x-method-override","x-http-method","x-original-url","x-original-method","x-olares-proof","x-olares-caller-jwt","x-caller-user","x-caller-appid"}) do
+                              headers:remove(key)
+                            end
+                          end
+                  - name: untrusted-identity
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                      mutations:
+                        request_mutations:
+                          - remove: x-bfl-user
+                          - remove_on_match: {key_matcher: {prefix: remote-, ignore_case: true}}
+                          - remove_on_match: {key_matcher: {prefix: x-envoy-, ignore_case: true}}
+                  - name: envoy.filters.http.jwt_authn
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                      providers:
+                        user:
+                          issuer: https://auth.olares.system/user-assertion
+                          audiences: [os-framework/market]
+                          from_headers: [{name: X-Olares-User-Assertion}]
+                          forward: false
+                          require_expiration: true
+                          payload_in_metadata: user
+                          header_in_metadata: key
+                          max_lifetime: 32s
+                          # Without this an expired assertion is accepted for a minute.
+                          clock_skew_seconds: 2
+                          claim_to_headers: [{header_name: X-Bfl-User, claim_name: name}]
+                          remote_jwks:
+                            http_uri:
+                              uri: http://authelia-backend.os-framework:9091/api/user-assertion/keys
+                              cluster: auth
+                              timeout: 5s
+                            cache_duration: 60s
+                            # Accept requests only after the first fetch, whatever its result.
+                            async_fetch: {fast_listener: false}
+                      rules:
+                        - match: {prefix: /}
+                          requires: {provider_name: user}
+                  - name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          function envoy_on_request(h)
+                            local headers=h:headers()
+                            headers:remove("x-olares-files-entry")
+                            local meta=h:streamInfo():dynamicMetadata():get("envoy.filters.http.jwt_authn")
+                            local c=meta and meta.user
+                            local key=meta and meta.key
+                            local at=math.floor(h:timestamp()/1000)
+                            local owner=(headers:get("l5d-client-id") or ""):match("^system%-frontend%.user%-space%-([a-z0-9-]+)%.")
+                            if not key or key.alg~="EdDSA" or key.typ~="olares-user-assertion+jwt" or not c or
+                               c.aud~="os-framework/market" or not owner or c.name~=owner or headers:get("x-bfl-user")~=owner or
+                               type(c.sub)~="string" or c.sub=="" or type(c.jti)~="string" or
+                               type(c.iat)~="number" or type(c.exp)~="number" or c.iat>at+2 or c.exp<=at or c.exp<=c.iat or c.exp-c.iat>30 then
+                              h:respond({[":status"]="403"},"") return
+                            end
+                            local m=headers:get(":method")
+                            if m~="GET" and m~="HEAD" and m~="OPTIONS" then
+                              if c.htm~=m or c.htu~=headers:get(":path") or c.exp<=at+2 then
+                                h:respond({[":status"]="403"},"") return
+                              end
+                              local result=h:httpCall("proof",{[":authority"]="app-service.os-framework:6756",[":method"]="POST",[":path"]="/consume",["x-olares-proof"]=c.jti},"",1500)
+                              if not result or result[":status"]~="204" then h:respond({[":status"]="403"},"") return end
+                            end
+                            h:streamInfo():dynamicMetadata():set("olares.receiver","verified",true)
+                            headers:remove("l5d-client-id")
+                          end
+                  - name: single-user
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                      mutations:
+                        request_mutations:
+                          - remove: x-olares-user-assertion
+                          - append:
+                              header: {key: x-bfl-user, value: "%REQ(X-BFL-USER)%"}
+                              append_action: OVERWRITE_IF_EXISTS
+                  - name: envoy.filters.http.rbac
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+                      rules:
+                        action: ALLOW
+                        policies:
+                          user:
+                            permissions: [{metadata: {filter: olares.receiver, path: [{key: verified}], value: {bool_match: true}}}]
+                            principals: [{header: {name: x-bfl-user, string_match: {safe_regex: {regex: "[a-z0-9]([-a-z0-9]*[a-z0-9])?"}}}}]
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                      suppress_envoy_headers: true
+    # Opens together with the listener above, for the kubelet only.
+    - name: ready
+      address: {socket_address: {address: 0.0.0.0, port_value: 8192}}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ready
+                route_config:
+                  virtual_hosts:
+                    - name: ready
+                      domains: ["*"]
+                      routes: [{match: {path: /ready}, direct_response: {status: 200}}]
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
+  clusters:
+    - name: backend
+      type: STATIC
+      connect_timeout: 5s
+      per_connection_buffer_limit_bytes: 65536
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          common_http_protocol_options: {idle_timeout: 30s}
+          explicit_http_config: {http_protocol_options: {}}
+      load_assignment:
+        cluster_name: backend
+        endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: 8080}}}}]}]
+    # The keys count only when they come from Auth itself.
+    - name: auth
+      type: STRICT_DNS
+      dns_lookup_family: V4_PREFERRED
+      connect_timeout: 5s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config: {http_protocol_options: {}}
+          http_filters:
+            - name: require-auth
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                mutations:
+                  request_mutations:
+                    - append:
+                        header: {key: l5d-require-id, value: authelia-backend.os-framework.serviceaccount.identity.os-mesh.cluster.local}
+                        append_action: OVERWRITE_IF_EXISTS_OR_ADD
+            - name: envoy.filters.http.upstream_codec
+              typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.upstream_codec.v3.UpstreamCodec}
+      load_assignment:
+        cluster_name: auth
+        endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: authelia-backend.os-framework.svc.cluster.local, port_value: 9091}}}}]}]
+    - name: proof
+      type: STRICT_DNS
+      dns_lookup_family: V4_PREFERRED
+      connect_timeout: 5s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config: {http_protocol_options: {}}
+          http_filters:
+            - name: require-proof
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                mutations:
+                  request_mutations:
+                    - append:
+                        header: {key: l5d-require-id, value: app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local}
+                        append_action: OVERWRITE_IF_EXISTS_OR_ADD
+            - name: envoy.filters.http.upstream_codec
+              typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.upstream_codec.v3.UpstreamCodec}
+      load_assignment:
+        cluster_name: proof
+        endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: app-service.os-framework.svc.cluster.local, port_value: 6756}}}}]}]
+{{- else }}
 static_resources:
   listeners:
     {{- range $port := list 8191 8192 }}
@@ -26,6 +272,7 @@ static_resources:
                   - name: envoy.filters.http.router
                     typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
     {{- end }}
+{{- end }}
 {{- end }}
 {{- if dig "traffic" "entryMTLS" false (merge (dict) .Values) }}
 apiVersion: v1
