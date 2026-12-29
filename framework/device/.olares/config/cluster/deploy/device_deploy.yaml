@@ -164,7 +164,7 @@ spec:
                   name: device-secrets
       containers:
         - name: device
-          image: beclab/device:0.1.0
+          image: beclab/device:0.1.1
           imagePullPolicy: IfNotPresent
           args: ["serve", "-addr", ":8080"]
           ports:
