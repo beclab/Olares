@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
@@ -83,7 +85,7 @@ func (s *Store) claimExisting(ctx context.Context, reader client.Reader) (int, e
 	}
 	pending := 0
 	seen := make(map[string]bool)
-	err = s.scanSecrets(ctx, func(secret *corev1.Secret) {
+	err = s.scanSecrets(ctx, "", func(secret *corev1.Secret) {
 		credentialOperations.Lock()
 		defer credentialOperations.Unlock()
 
@@ -237,7 +239,7 @@ func (s *Store) credentialReferences(ctx context.Context, reader client.Reader, 
 	}
 	references := make(map[string]bool)
 	complete := true
-	err = s.scanSecrets(ctx, func(secret *corev1.Secret) {
+	err = s.scanSecrets(ctx, username, func(secret *corev1.Secret) {
 		app, err := installationForSecret(installations, secret)
 		if err != nil {
 			complete = false
@@ -325,7 +327,10 @@ func installationForSecret(installations map[string][]*appv1alpha1.ApplicationMa
 	return match, nil
 }
 
-func (s *Store) scanSecrets(ctx context.Context, visit func(*corev1.Secret)) error {
+func (s *Store) scanSecrets(ctx context.Context, owner string, visit func(*corev1.Secret)) error {
+	if os.Getenv("TRAFFIC_INSTALLATION_UID") != "" {
+		return s.scanReleaseSecrets(ctx, owner, visit)
+	}
 	options := metav1.ListOptions{FieldSelector: fields.OneTermEqualSelector("metadata.name", CredentialSecretName).String(), Limit: 100}
 	for {
 		page, err := s.client.CoreV1().Secrets(metav1.NamespaceAll).List(ctx, options)
@@ -336,6 +341,44 @@ func (s *Store) scanSecrets(ctx context.Context, visit func(*corev1.Secret)) err
 			if page.Items[i].Name == CredentialSecretName {
 				visit(&page.Items[i])
 			}
+		}
+		if page.Continue == "" {
+			return nil
+		}
+		options.Continue = page.Continue
+	}
+}
+
+// The mesh runtime can only read Secrets inside locally bound releases.
+// Discover application namespaces independently of ApplicationManagers so
+// an orphaned Secret still prevents premature revocation.
+func (s *Store) scanReleaseSecrets(ctx context.Context, owner string, visit func(*corev1.Secret)) error {
+	selector := constants.ApplicationNameLabel + "," + constants.ApplicationInstallUserLabel
+	if owner != "" {
+		selector += "=" + owner
+	}
+	options := metav1.ListOptions{LabelSelector: selector, Limit: 100}
+	for {
+		page, err := s.client.CoreV1().Namespaces().List(ctx, options)
+		if err != nil {
+			return err
+		}
+		for i := range page.Items {
+			ns := &page.Items[i]
+			if !mesh.ReleaseNamespace(ns.Name) {
+				continue
+			}
+			if ns.DeletionTimestamp != nil || ns.Labels[constants.ApplicationInstallUserLabel] == "" || ns.Labels[constants.ApplicationNameLabel] == "" {
+				return errors.New("incomplete application namespace inventory")
+			}
+			secret, err := s.client.CoreV1().Secrets(ns.Name).Get(ctx, CredentialSecretName, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			visit(secret)
 		}
 		if page.Continue == "" {
 			return nil

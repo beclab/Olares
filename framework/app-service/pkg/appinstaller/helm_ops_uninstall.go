@@ -86,10 +86,21 @@ func (h *HelmOps) UninstallAll() error {
 
 func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.Configuration,
 	namespace, releaseName string) error {
+	mainRelease := namespace == h.app.Namespace && releaseName == h.app.AppName
+	revoke := func() error {
+		if !mainRelease {
+			return nil
+		}
+		return errors.Join(h.ReleaseOlaresCLICredential(), h.setUserDirectoryPermission(client, false))
+	}
 	// A previous rollback can have completed Helm and namespace deletion
 	// before a later cleanup step failed. Its local Secret grant is gone.
 	ns, lookupErr := client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
 	if apierrors.IsNotFound(lookupErr) {
+		// A cluster binding survives namespace deletion.
+		if mainRelease {
+			return h.setUserDirectoryPermission(client, false)
+		}
 		return nil
 	}
 	if lookupErr != nil {
@@ -105,8 +116,7 @@ func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.C
 			return err
 		}
 		if ns.DeletionTimestamp != nil {
-			h.ReleaseOlaresCLICredential()
-			return nil
+			return revoke()
 		}
 		pvcs, err := client.CoreV1().PersistentVolumeClaims(namespace).List(h.ctx, metav1.ListOptions{})
 		if err != nil {
@@ -126,19 +136,8 @@ func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.C
 		return err
 	}
 
-	// Receiver and caller UIDs are rechecked by the mesh controller.
-	// Removing the workload withdraws its grant without a tenant proxy.
-
-	// Also covers the install-failure path, which tears down through the same
-	// call, so a grant minted for an install that never finished is revoked
-	// instead of outliving it.
-	if namespace == h.app.Namespace && releaseName == h.app.AppName {
-		if err := h.ReleaseOlaresCLICredential(); err != nil {
-			return err
-		}
-		return h.setUserDirectoryPermission(client, false)
-	}
-	return nil
+	// Failed installs also tear down through this path.
+	return revoke()
 }
 
 // WaitForPodsDeleted blocks until no pods remain in the given namespace, up to

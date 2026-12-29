@@ -102,11 +102,14 @@ func reconcileUserDirectoryBinding(ctx context.Context, kube kubernetes.Interfac
 		if err != nil {
 			return err
 		}
-		if current.Annotations[userDirectoryManager] != app || current.Annotations["meta.helm.sh/release-name"] != "" {
+		if app == "" || current.Annotations[userDirectoryManager] != app || current.Annotations["meta.helm.sh/release-name"] != "" {
 			if enabled {
 				return fmt.Errorf("user directory ClusterRoleBinding %s belongs to a different deployment", name)
 			}
 			return nil
+		}
+		if current.RoleRef != role {
+			return fmt.Errorf("user directory ClusterRoleBinding %s has an unexpected role", name)
 		}
 		if !enabled {
 			uid, version := current.UID, current.ResourceVersion
@@ -117,9 +120,6 @@ func reconcileUserDirectoryBinding(ctx context.Context, kube kubernetes.Interfac
 				return nil
 			}
 			return err
-		}
-		if current.RoleRef != role {
-			return fmt.Errorf("user directory ClusterRoleBinding %s has an unexpected role", name)
 		}
 		if slices.Equal(current.Subjects, subjects) {
 			return nil
