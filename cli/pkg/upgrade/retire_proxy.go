@@ -135,7 +135,10 @@ func credentialGuard(ctx context.Context, c client.Reader) error {
 	return nil
 }
 
-func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configuration, user, admin string, uid types.UID) error {
+func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configuration, user, admin string, uid types.UID, waitAccess func() error) error {
+	if waitAccess == nil {
+		return fmt.Errorf("missing access readiness check")
+	}
 	name := "systemserver"
 	if user != admin {
 		name += "-" + user
@@ -150,7 +153,7 @@ func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configu
 		if len(live) > 0 {
 			return fmt.Errorf("legacy proxy reappeared after retirement")
 		}
-		return nil
+		return waitAccess()
 	}
 	if !missing {
 		if err != nil {
@@ -161,11 +164,25 @@ func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configu
 		}
 	}
 	remaining, err := proxyInventory(ctx, c, name, user)
-	if err != nil || missing && len(remaining) == 0 {
+	if err != nil {
 		return err
+	}
+	if missing && len(remaining) == 0 {
+		return waitAccess()
 	}
 	if err = WaitForTenantUpgrade(ctx, c, user, uid); err != nil {
 		return err
+	}
+	if err = waitAccess(); err != nil {
+		return err
+	}
+	// Authorization can take time. Do not remove the proxy on stale launcher or entry evidence.
+	ready, err := tenantUpgradeReady(ctx, c, user, uid)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return fmt.Errorf("tenant entry changed during handoff")
 	}
 	if err = credentialGuard(ctx, c); err != nil {
 		return err

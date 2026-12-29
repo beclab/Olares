@@ -178,38 +178,42 @@ func bindUpgradeTenant(ctx context.Context, c client.Reader, name string, uid ty
 }
 
 func WaitForTenantUpgrade(ctx context.Context, c client.Reader, user string, uid types.UID) error {
-	ns := "user-space-" + user
 	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		var bfl apps.StatefulSet
-		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "bfl"}, &bfl); err != nil {
-			return false, err
-		}
-		var receipt core.ConfigMap
-		if err := bindUpgradeTenant(ctx, c, user, uid, &bfl, &receipt); err != nil {
-			return false, err
-		}
-		if bfl.Generation < 1 || bfl.Status.ObservedGeneration != bfl.Generation || bfl.Status.ReadyReplicas == 0 || bfl.Status.ReadyReplicas != bfl.Status.Replicas || bfl.Status.UpdatedReplicas != bfl.Status.Replicas {
-			return false, nil
-		}
-		required := receipt.Data["required-entries"]
-		if required == "" {
-			return false, nil
-		}
-		for _, name := range strings.Split(required, ",") {
-			if len(validation.IsDNS1123Label(name)) != 0 {
-				return false, fmt.Errorf("invalid entry requirement")
-			}
-			var reg unstructured.Unstructured
-			reg.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.olares.io", Version: "v1alpha1", Kind: "SharedRouteRegistry"})
-			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &reg); err != nil {
-				return false, client.IgnoreNotFound(err)
-			}
-			if !entryCurrent(&reg, &receipt, uid) {
-				return false, nil
-			}
-		}
-		return true, nil
+		return tenantUpgradeReady(ctx, c, user, uid)
 	})
+}
+
+func tenantUpgradeReady(ctx context.Context, c client.Reader, user string, uid types.UID) (bool, error) {
+	ns := "user-space-" + user
+	var bfl apps.StatefulSet
+	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "bfl"}, &bfl); err != nil {
+		return false, err
+	}
+	var receipt core.ConfigMap
+	if err := bindUpgradeTenant(ctx, c, user, uid, &bfl, &receipt); err != nil {
+		return false, err
+	}
+	if bfl.Generation < 1 || bfl.Status.ObservedGeneration != bfl.Generation || bfl.Status.ReadyReplicas == 0 || bfl.Status.ReadyReplicas != bfl.Status.Replicas || bfl.Status.UpdatedReplicas != bfl.Status.Replicas {
+		return false, nil
+	}
+	required := receipt.Data["required-entries"]
+	if required == "" {
+		return false, nil
+	}
+	for _, name := range strings.Split(required, ",") {
+		if len(validation.IsDNS1123Label(name)) != 0 {
+			return false, fmt.Errorf("invalid entry requirement")
+		}
+		var reg unstructured.Unstructured
+		reg.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.olares.io", Version: "v1alpha1", Kind: "SharedRouteRegistry"})
+		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &reg); err != nil {
+			return false, client.IgnoreNotFound(err)
+		}
+		if !entryCurrent(&reg, &receipt, uid) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func entryCurrent(o *unstructured.Unstructured, receipt *core.ConfigMap, uid types.UID) bool {

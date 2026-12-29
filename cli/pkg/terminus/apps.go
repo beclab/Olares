@@ -95,10 +95,10 @@ func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if err := rollout.WaitForAccess(ctx, c, a.KubeConf.Arg.User.UserName, rollout.owner); err != nil {
-		return fmt.Errorf("waiting for initial tenant access: %w", err)
+	if err := rollout.WaitWizard(ctx, runtime.GetSystemInfo().GetLocalIp()); err != nil {
+		return err
 	}
-	return rollout.WaitWizard(ctx, runtime.GetSystemInfo().GetLocalIp())
+	return rollout.WaitForAccess(ctx, c, runtime.GetInstallerDir(), a.KubeConf.Arg.User.UserName, rollout.owner)
 }
 
 type PrepareAppValues struct {

@@ -39,6 +39,8 @@ type Store struct {
 	// performed on read-only passes before reporting convergence.
 	Check    func(context.Context) error
 	takeover bool
+	// Inspect the verified inventory before any grants can be withdrawn.
+	observe func(live, want meshObjects)
 }
 
 func (s Store) api(kind string) dynamic.ResourceInterface {
@@ -116,6 +118,9 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 	}
 	if err = s.Check(ctx); err != nil {
 		return false, err
+	}
+	if s.observe != nil {
+		s.observe(live, want)
 	}
 	// Servers survive loss of every caller. A retired listener requires a
 	// separate workload retirement, never a transient grant reconciliation.
