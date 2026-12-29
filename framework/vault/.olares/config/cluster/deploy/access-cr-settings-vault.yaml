@@ -4,8 +4,6 @@ kind: AppCapabilitySet
 metadata:
   name: settings-vault
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -42,8 +40,6 @@ kind: AppAccessPolicy
 metadata:
   name: gateway-settings-vault
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -69,8 +65,6 @@ kind: AppAccessPolicy
 metadata:
   name: desktop-vault-devices
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -83,8 +77,6 @@ kind: AppAccessPolicy
 metadata:
   name: sysevent-vault-users
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -102,8 +94,6 @@ kind: AppAccessPolicy
 metadata:
   name: auth-vault-termipass
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:

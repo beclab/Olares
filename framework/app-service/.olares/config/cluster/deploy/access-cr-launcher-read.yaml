@@ -3,8 +3,6 @@ kind: AppCapabilitySet
 metadata:
   name: bfl-app-list
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -83,8 +81,6 @@ kind: AppAccessPolicy
 metadata:
   name: bfl-list-own-apps
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   system:
     source:
@@ -100,8 +96,6 @@ kind: AppAccessPolicy
 metadata:
   name: bfl-application-operations
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   system:
     source:
