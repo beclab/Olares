@@ -9,6 +9,10 @@
 {{- $nats_password := "" -}}
 {{- $probe_secret := "" -}}
 {{ if $auth_secret -}}
+{{- $a := default dict $auth_secret.metadata.annotations -}}
+{{- if or (ne (index (default dict $auth_secret.metadata.labels) "app.kubernetes.io/managed-by") "Helm") (ne (index $a "meta.helm.sh/release-name") .Release.Name) (ne (index $a "meta.helm.sh/release-namespace") .Release.Namespace) -}}
+{{- fail "unexpected Auth secret owner" -}}
+{{- end -}}
 {{- $jwt_secret = (index $auth_secret "data" "jwt_secret") -}}
 {{- $session_secret = (index $auth_secret "data" "session_secret") -}}
 {{- $hmac_secret = (index $auth_secret "data" "hmac_secret") -}}

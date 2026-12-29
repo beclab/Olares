@@ -19,14 +19,54 @@
 {{- if and $proxy $proxy.metadata.deletionTimestamp }}{{ fail "L4 is being removed" }}{{ end }}
 {{- end }}
 {{- /* Never generate new claim names when enabling Entry on an installed launcher. */}}
+{{ $userspace_sc := printf "juicefs-localpath-userspace-%s" .Values.bfl.username -}}
+{{ $appcache_sc := printf "hostpath-appcache-%s" .Values.bfl.username }}
+{{ $dbdata_sc := printf "hostpath-dbdata-%s" .Values.bfl.username }}
 {{- $storage := deepCopy .Values.bfl }}
 {{- $live := lookup "apps/v1" "StatefulSet" .Release.Namespace "bfl" }}
 {{- if and .Release.IsUpgrade (not $live) }}
+{{- /* Only the failed installation's next revision may reuse its three seeds. */}}
+{{- if ne (int $storage.resumeRevision) .Release.Revision }}
 {{- fail "cannot upgrade Entry without the installed launcher" }}
+{{- end }}
+{{- range $volume, $root := dict "userspace" $userspace_pv_rootpath "appcache" $appcache_pv_rootpath "dbdata" $dbdata_pv_rootpath }}
+{{- $seed := get $storage (printf "%s_rand16" $volume) }}
+{{- if or (not (regexMatch "^[a-z0-9]{16}$" $seed)) (get $storage (printf "%s_pv" $volume)) (get $storage (printf "%s_pvc" $volume)) }}
+{{- fail "invalid launcher recovery record" }}
+{{- end }}
+{{- $suffix := printf "%s-%s-%s" $volume $storage.username $seed }}
+{{- $pvName := printf "pv-%s" $suffix }}
+{{- $pvcName := printf "pvc-%s" $suffix }}
+{{- $class := get (dict "userspace" $userspace_sc "appcache" $appcache_sc "dbdata" $dbdata_sc) $volume }}
+{{- $pv := lookup "v1" "PersistentVolume" "" $pvName }}
+{{- $pvc := lookup "v1" "PersistentVolumeClaim" $.Release.Namespace $pvcName }}
+{{- range $obj := list $pv $pvc }}
+{{- if $obj }}
+{{- $a := default dict $obj.metadata.annotations }}
+{{- if or $obj.metadata.deletionTimestamp (ne (index (default dict $obj.metadata.labels) "app.kubernetes.io/managed-by") "Helm") (ne (index $a "meta.helm.sh/release-name") $.Release.Name) (ne (index $a "meta.helm.sh/release-namespace") $.Release.Namespace) }}
+{{- fail "unexpected launcher volume owner" }}
+{{- end }}
+{{- if ne $obj.spec.storageClassName $class }}{{ fail "launcher storage class changed" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if and $pv (ne $pv.spec.hostPath.path (printf "%s/%s" $root $pvcName)) }}
+{{- fail "launcher volume path changed" }}
+{{- end }}
+{{- if and $pv $pv.spec.claimRef }}
+{{- $claim := $pv.spec.claimRef }}
+{{- if or (not $pvc) (ne $claim.name $pvcName) (ne $claim.namespace $.Release.Namespace) (and $claim.uid (ne $claim.uid $pvc.metadata.uid)) }}
+{{- fail "launcher volume bound to a different claim" }}
+{{- end }}
+{{- end }}
+{{- if and $pvc $pvc.spec.volumeName (or (not $pv) (ne $pvc.spec.volumeName $pvName)) }}
+{{- fail "launcher claim bound to a different volume" }}
+{{- end }}
+{{- $_ := set $storage (printf "%s_pv" $volume) $pvName }}
+{{- end }}
 {{- end }}
 {{- if $live }}
 {{- $a := default dict $live.metadata.annotations }}
-{{- if or $live.metadata.deletionTimestamp (ne $a.username .Values.bfl.username) (ne (index $a "meta.helm.sh/release-name") .Release.Name) }}
+{{- if or $live.metadata.deletionTimestamp (ne (index (default dict $live.metadata.labels) "app.kubernetes.io/managed-by") "Helm") (ne $a.username .Values.bfl.username) (ne (index $a "meta.helm.sh/release-name") .Release.Name) (ne (index $a "meta.helm.sh/release-namespace") .Release.Namespace) }}
 {{- fail "unexpected launcher owner" }}
 {{- end }}
 {{- $claims := dict }}
@@ -53,7 +93,6 @@
 {{ end }}
 {{ $userspace_pv := printf "pv-userspace-%s-%s" .Values.bfl.username $userspace_rand16 }}
 {{ $userspace_pvc := printf "pvc-userspace-%s-%s" .Values.bfl.username $userspace_rand16 }}
-{{ $userspace_sc := printf "juicefs-localpath-userspace-%s" .Values.bfl.username -}}
 {{ $userspace_storage := "50Gi" -}}
 
 {{ $appcache_rand16 := randAlphaNum 16 | lower }}
@@ -62,7 +101,6 @@
 {{ end }}
 {{ $appcache_pv := printf "pv-appcache-%s-%s" .Values.bfl.username $appcache_rand16 }}
 {{ $appcache_pvc := printf "pvc-appcache-%s-%s" .Values.bfl.username $appcache_rand16 }}
-{{ $appcache_sc := printf "hostpath-appcache-%s" .Values.bfl.username }}
 {{ $appcache_storage := "50Gi" -}}
 
 {{ $dbdata_rand16 := randAlphaNum 16 | lower }}
@@ -71,7 +109,6 @@
 {{ end }}
 {{ $dbdata_pv := printf "pv-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16 }}
 {{ $dbdata_pvc := printf "pvc-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16 }}
-{{ $dbdata_sc := printf "hostpath-dbdata-%s" .Values.bfl.username }}
 {{ $dbdata_storage := "80Gi" -}}
 
 ---

@@ -112,6 +112,9 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	frameworkPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
+	if err = resumeAuth(ctx, k, actionConfig.Releases, vals); err != nil {
+		return err
+	}
 	if err = utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
 		return err
 	}
