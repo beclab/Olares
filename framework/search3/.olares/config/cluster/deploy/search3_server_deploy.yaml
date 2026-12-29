@@ -252,7 +252,7 @@ spec:
             value: os_framework_search3
       containers:
       - name: search3
-        image: docker.io/beclab/search3:preview-files-rag-existing-auth-20261229@sha256:23e8568579a9fd4cda8f0ba4e7554e9cc63a3116c56ca60405efb56c12536221
+        image: docker.io/beclab/search3:preview-files-rag-restore-20261229@sha256:e5f959ff9af5bc12b98f2d94fbc918a9e6ed0673bb4b550b61d8c8599515059b
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
@@ -321,7 +321,7 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: search3monitor
-        image: beclab/search3monitor:v0.4.20
+        image: docker.io/beclab/search3monitor:preview-files-rag-restore-20261229@sha256:13c8b517af224a5b73f42b5c8858032fd45a126757159927c26f441ef8bff75b
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8081
