@@ -17,7 +17,7 @@ import (
 
 const Installation = Group + "/network-installation"
 
-func (r Registry) verifyExecutor(ctx context.Context, installation, executor types.UID) error {
+func (r Registry) VerifyExecutor(ctx context.Context, installation, executor types.UID) error {
 	ns, err := r.Client.CoreV1().Namespaces().Get(ctx, Namespace, meta.GetOptions{})
 	if err != nil {
 		return err

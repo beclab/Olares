@@ -1,0 +1,73 @@
+{{- if .Values.accessMode }}
+{{- if not (has .Values.accessMode (list "manual" "automatic")) }}{{ fail "invalid access mode" }}{{ end }}
+{{- $id := include "traffic.identity" . | mustFromJson }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-mesh-writer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [policy.linkerd.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [servers, serverauthorizations, authorizationpolicies, meshtlsauthentications, networkauthentications, httplocalratelimitpolicies, egressnetworks, httproutes]
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [httproutes, grpcroutes, tlsroutes]
+  matchConditions:
+    - name: mesh
+      expression: >-
+        (request.operation == 'DELETE' && request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller') ||
+        request.resource.group == 'policy.linkerd.io' ||
+        [object,oldObject].exists(o, o != null &&
+          ((has(o.metadata.labels) && 'access.olares.io/mesh-executor' in o.metadata.labels) ||
+           (has(o.spec.parentRefs) && o.spec.parentRefs.exists(p, has(p.group) && (p.group == 'policy.linkerd.io' || (p.group == '' && has(p.kind) && p.kind == 'Service'))))))
+  # Kubernetes 1.33 supplies namespaceObject to validations, not matchConditions.
+  validations:
+    - expression: >-
+        !has(namespaceObject.metadata.annotations) ||
+        namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') != '{{ $id.uid }}' ||
+        (request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' &&
+         request.userInfo.uid == '{{ $id.account }}') ||
+        (request.operation == 'UPDATE' && has(oldObject.metadata.deletionTimestamp) &&
+            has(oldObject.metadata.finalizers) && object.spec == oldObject.spec &&
+            has(object.metadata.labels) == has(oldObject.metadata.labels) &&
+            (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+            has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+            (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+            (!has(object.metadata.finalizers) ||
+             (size(object.metadata.finalizers) < size(oldObject.metadata.finalizers) &&
+              object.metadata.finalizers.all(f, f in oldObject.metadata.finalizers)))) ||
+           (request.operation == 'DELETE' && namespaceObject.status.phase == 'Terminating' &&
+         request.userInfo.username in ['system:serviceaccount:kube-system:namespace-controller','system:kube-controller-manager'])
+      message: Mesh resources require the enrolled traffic controller.
+    - expression: >-
+        request.resource.resource != 'egressnetworks' ||
+        request.userInfo.username != 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' ||
+        (request.operation == 'UPDATE' && request.userInfo.uid == '{{ $id.account }}' &&
+         has(namespaceObject.metadata.annotations) &&
+         namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' &&
+         object.spec == oldObject.spec)
+      message: Only the ownership of an enrolled outbound policy can change.
+    - expression: >-
+        request.operation != 'DELETE' ||
+        request.userInfo.username != 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' ||
+        (request.userInfo.uid == '{{ $id.account }}' &&
+         has(namespaceObject.metadata.annotations) &&
+         namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' &&
+         (request.resource.group == 'policy.linkerd.io' ||
+          (has(oldObject.spec.parentRefs) && size(oldObject.spec.parentRefs)>0 && oldObject.spec.parentRefs.all(p,
+            has(p.group) && (p.group == 'policy.linkerd.io' || (p.group == '' && has(p.kind) && p.kind == 'Service'))))))
+      message: The traffic controller may only delete mesh policies and mesh routes in its installation.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-mesh-writer
+spec:
+  policyName: olares-mesh-writer
+  validationActions: [Deny]
+{{- end }}
