@@ -103,9 +103,6 @@ func (u *upgradeSystemComponents) upgradeMesh(rt connector.Runtime, cfg *rest.Co
 	if err = r.WaitMiddleware(ctx, k); err != nil {
 		return err
 	}
-	if err = terminus.PrepareMedia(ctx, k); err != nil {
-		return err
-	}
 	dir := path.Join(rt.GetInstallerDir(), "wizard/config/os-framework")
 	return upgradeFramework(ctx, u.PipelineCache, dir, values)
 }
