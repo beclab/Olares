@@ -2,15 +2,16 @@ package linkerd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
-	"time"
+	"reflect"
+
+	"github.com/beclab/Olares/cli/pkg/utils"
 
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/storage/driver"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -32,44 +33,45 @@ func Install(ctx context.Context, c client.Client, cfg *action.Configuration, di
 		if err != nil {
 			return err
 		}
-		r, err := cfg.Releases.Last(Name)
-		fresh := errors.Is(err, driver.ErrReleaseNotFound)
-		if !fresh {
-			if err != nil {
-				return err
-			}
-			if err := validateRelease(r, ch.Metadata.Version); err != nil {
-				return err
-			}
+		s := Session{client: c, mesh: cfg, target: target}
+		r, err := s.standalone(true)
+		if err != nil {
+			return err
 		}
 		if cp, _, err := loadCheckpoint(ctx, c); err != nil {
 			return err
 		} else if cp != nil {
 			return fmt.Errorf("Linkerd upgrade in progress")
 		}
-		if fresh || r.Info.Status == release.StatusFailed {
-			if !fresh {
-				if _, err := cfg.Releases.Deployed(Name); !errors.Is(err, driver.ErrNoDeployedReleases) {
-					return fmt.Errorf("cannot retry bootstrap over an existing Linkerd deployment")
-				}
-			}
-			if err := checkBootstrap(ctx, c, !fresh); err != nil {
+		if r == nil || r.Info.Status == release.StatusFailed {
+			if err := checkBootstrap(ctx, c, r != nil); err != nil {
 				return err
 			}
-			if fresh {
-				i := action.NewInstall(cfg)
-				i.Namespace, i.ReleaseName = Namespace, Name
-				i.Timeout = 5 * time.Minute
-				_, err = i.RunWithContext(ctx, ch, nil)
-			} else {
-				// Helm reserves the release name after a failed first install.
-				u := action.NewUpgrade(cfg)
-				u.Namespace = Namespace
-				u.Timeout = 5 * time.Minute
-				_, err = u.RunWithContext(ctx, Name, ch, nil)
+			settings := cli.New()
+			settings.SetNamespace(Namespace)
+			if err := utils.UpgradeCharts(ctx, cfg, settings, Name, filepath.Join(dir, Name), "", Namespace, nil, false); err != nil {
+				return err
 			}
+		} else {
+			// A repaired installer can carry a new target. Never replay
+			// bootstrap hooks or replace PKI over a deployed control plane.
+			last, err := cfg.Releases.Last(Name)
 			if err != nil {
 				return err
+			}
+			published, err := collect(r.Manifest, false)
+			if err != nil {
+				return err
+			}
+			if last.Version != r.Version || r.Chart.Metadata.Version != ch.Metadata.Version || r.Chart.AppVersion() != ch.AppVersion() || !reflect.DeepEqual(published, target) {
+				pins, err := snapshot(ctx, c, 0)
+				if err != nil {
+					return err
+				}
+				if err = checkServices(ctx, c, target); err != nil {
+					return err
+				}
+				return s.deploy(ctx, cfg, ch, pins, r, nil)
 			}
 		}
 		if err := await(ctx, c, target, order...); err != nil {
@@ -87,30 +89,15 @@ func Install(ctx context.Context, c client.Client, cfg *action.Configuration, di
 		if err := syncBundles(ctx, c); err != nil {
 			return err
 		}
-		deployed, err := cfg.Releases.Last(Name)
+		deployed, err := s.standalone(false)
 		if err != nil {
 			return err
 		}
-		if err := validateRelease(deployed, ch.Metadata.Version); err != nil {
-			return err
-		}
-		if deployed.Info.Status != release.StatusDeployed {
+		if deployed == nil || deployed.Info.Status != release.StatusDeployed || deployed.Chart.Metadata.Version != ch.Metadata.Version || deployed.Chart.AppVersion() != ch.AppVersion() {
 			return fmt.Errorf("Linkerd installation did not complete")
 		}
 		return nil
 	})
-}
-
-func validateRelease(r *release.Release, version string) error {
-	if r == nil || r.Info == nil || r.Namespace != Namespace || r.Name != Name || r.Chart == nil ||
-		r.Chart.Metadata == nil || r.Chart.Name() != Name || r.Chart.Metadata.Version != version {
-		return fmt.Errorf("unexpected Linkerd release")
-	}
-	if r.Info.Status != release.StatusDeployed && r.Info.Status != release.StatusFailed {
-		return fmt.Errorf("Linkerd release is %s", r.Info.Status)
-	}
-	_, err := collect(r.Manifest, false)
-	return err
 }
 
 // Allow a clean reinstall to reuse a complete retained PKI. A failed first

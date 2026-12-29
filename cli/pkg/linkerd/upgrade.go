@@ -258,7 +258,12 @@ func (s *Session) upgrade(ctx context.Context, ch *chart.Chart) error {
 			return err
 		}
 	}
-	if err := cp.verify(ctx, s.client, len(old) > 0); err != nil {
+	return s.deploy(ctx, cfg, ch, cp, mesh, baseline)
+}
+
+// deploy applies only the target manifests, preserving the existing trust root.
+func (s *Session) deploy(ctx context.Context, cfg *action.Configuration, ch *chart.Chart, cp *checkpoint, mesh *release.Release, baseline kube.ResourceList) error {
+	if err := cp.verify(ctx, s.client, cp.Source > 0); err != nil {
 		return err
 	}
 	next := 1
@@ -292,7 +297,7 @@ func (s *Session) upgrade(ctx context.Context, ch *chart.Chart) error {
 	if err := await(ctx, s.client, s.target, order...); err != nil {
 		return err
 	}
-	if err := cp.verify(ctx, s.client, len(old) > 0); err != nil {
+	if err := cp.verify(ctx, s.client, cp.Source > 0); err != nil {
 		return err
 	}
 	installed, err := s.standalone(false)

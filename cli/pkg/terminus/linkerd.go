@@ -43,6 +43,9 @@ func (t *InstallLinkerd) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
+	if err := linkerd.WaitForWriter(context.Background(), c); err != nil {
+		return err
+	}
 	dir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
 	if err := linkerd.Install(context.Background(), c, mesh, dir); err != nil {
 		return err

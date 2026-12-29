@@ -48,6 +48,9 @@ func (u *upgradeLinkerd) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
+	if err := linkerd.WaitForWriter(context.Background(), c); err != nil {
+		return err
+	}
 	dir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
 	session, err := linkerd.Upgrade(context.Background(), c, mesh, system, dir)
 	if err != nil {
