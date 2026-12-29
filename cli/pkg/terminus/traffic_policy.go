@@ -158,7 +158,7 @@ func checkTrafficRelease(dir string) (bool, error) {
 	_, declared := settings.Annotations["access.olares.io/traffic-controller"]
 	// Older mesh packages predate the annotation. Still reject partial bundles.
 	files := []string{
-		"traffic-policy-controller/Chart.yaml", "traffic-policy-controller/templates/grants.yaml", "linkerd/Chart.yaml", "os-framework/templates/deploy/entry-channel.yaml",
+		"traffic-policy-controller/Chart.yaml", "linkerd/Chart.yaml", "os-framework/templates/deploy/entry-channel.yaml",
 		"settings/templates/crds/appcapabilitysets.access.olares.io.yaml",
 		"settings/templates/crds/appaccessrequests.access.olares.io.yaml",
 		"settings/templates/crds/appaccesspolicies.access.olares.io.yaml",

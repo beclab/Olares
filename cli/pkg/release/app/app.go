@@ -10,8 +10,6 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/util"
 )
 
-const accessDir = "wizard/config/traffic-policy-controller/access"
-
 type Manager struct {
 	olaresRepoRoot string
 	distPath       string
@@ -47,16 +45,6 @@ func (m *Manager) Package() error {
 	}
 
 	if err := util.RemoveDir(filepath.Join(m.distPath, osChartTemplatePath)); err != nil {
-		return err
-	}
-
-	// An incremental build must not keep grants from a removed module.
-	dist, err := os.OpenRoot(m.distPath)
-	if err != nil {
-		return err
-	}
-	defer dist.Close()
-	if err := dist.RemoveAll(accessDir); err != nil {
 		return err
 	}
 
@@ -108,21 +96,6 @@ func (m *Manager) packageModule(mod string) error {
 				return nil
 			}
 			return err
-		}
-		// Include only in-tree framework declarations as data for TPC. Keep
-		// modules separate so a filename collision cannot replace a grant.
-		if mod == "framework" && filepath.Ext(path) == ".yaml" && !strings.HasPrefix(info.Name(), ".") {
-			rel, err := filepath.Rel(modPath, path)
-			if err != nil {
-				return err
-			}
-			if match, _ := filepath.Match(filepath.FromSlash("*/.olares/config/cluster/access/*.yaml"), rel); match {
-				if !info.Mode().IsRegular() {
-					return fmt.Errorf("invalid access file: %s", path)
-				}
-				module, _, _ := strings.Cut(rel, string(filepath.Separator))
-				return util.CopyFile(path, filepath.Join(m.distPath, accessDir, module, info.Name()))
-			}
 		}
 		if !strings.EqualFold(info.Name(), ".olares") {
 			return nil

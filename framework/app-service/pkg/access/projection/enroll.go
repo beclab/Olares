@@ -2,8 +2,6 @@ package projection
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,37 +12,21 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-type Pin struct {
-	Kind, Name, Hash string
-	UID              types.UID
-}
-
-// OwnedDeclaration checks Helm ownership and liveness only. The projector
-// still verifies the pinned UID and spec before publishing a binding.
-func OwnedDeclaration(o *unstructured.Unstructured, kind string, installation types.UID) bool {
+// Admission reserves system declarations for the installer. Never accept
+// request-derived grants or unowned objects from the same namespace.
+func ownedDeclaration(o *unstructured.Unstructured, kind string, installation types.UID) bool {
 	return installation != "" && access.Current(o, kind) && o.GetGeneration() > 0 &&
-		helmOwned(o, "traffic-policy-controller", access.Namespace) && o.GetAnnotations()[access.Installation] == string(installation)
+		helmOwned(o, "os-framework", "os-framework") && o.GetAnnotations()[access.Installation] == string(installation) &&
+		(kind == "AppCapabilitySet" || kind == "AppAccessPolicy" && value(o, "spec", "system", "targetRef") != "" && value(o, "spec", "requestRef") == "")
 }
 
-// A reviewed declaration cannot be substituted by an object of the same name.
-// Revocations may only remove the active grant.
-func (p Pin) matches(o *unstructured.Unstructured, installation types.UID) bool {
-	if !OwnedDeclaration(o, p.Kind, installation) || o.GetName() != p.Name || o.GetUID() != p.UID {
-		return false
-	}
-	spec, found, err := unstructured.NestedMap(o.Object, "spec")
-	if err != nil || !found {
-		return false
-	}
-	if p.Kind == "AppAccessPolicy" && spec["desiredState"] == "Revoked" {
-		spec["desiredState"] = "Active"
-	}
-	raw, err := json.Marshal(spec)
-	return err == nil && fmt.Sprintf("%x", sha256.Sum256(raw)) == p.Hash
+// The informer nominates candidates only. Verify live ownership and the
+// same generation before resolving receivers or publishing any grant.
+func sameDeclaration(pin, live *unstructured.Unstructured, installation types.UID) bool {
+	return ownedDeclaration(live, pin.GetKind(), installation) && live.GetName() == pin.GetName() &&
+		live.GetUID() == pin.GetUID() && live.GetGeneration() == pin.GetGeneration() && access.SameSpec(live, pin)
 }
 
-// enroll works on a fresh copy per pass. Missing optional components leave
-// their listeners denied. No runtime discovery can add to the installer pins.
 func (i *Installation) enroll(ctx context.Context, r access.Registry, installation types.UID) error {
 	if len(i.Pins) == 0 {
 		return nil
@@ -52,22 +34,22 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 	c := access.Catalog{Sets: map[string]*unstructured.Unstructured{}, Policies: map[string]*unstructured.Unstructured{}}
 	for _, pin := range i.Pins {
 		objects, plural := c.Sets, "appcapabilitysets"
-		switch pin.Kind {
+		switch pin.GetKind() {
 		case "AppAccessPolicy":
 			objects, plural = c.Policies, "appaccesspolicies"
 		case "AppCapabilitySet":
 		default:
 			return fmt.Errorf("unexpected declaration kind")
 		}
-		if pin.Name == "" || objects[pin.Name] != nil {
+		if pin.GetName() == "" || objects[pin.GetName()] != nil {
 			return fmt.Errorf("invalid declaration pin")
 		}
-		o, err := r.Read(ctx, plural, pin.Name)
+		o, err := r.Read(ctx, plural, pin.GetName())
 		if err != nil {
 			return err
 		}
-		if o != nil && pin.matches(o, installation) {
-			objects[pin.Name] = o
+		if sameDeclaration(pin, o, installation) {
+			objects[pin.GetName()] = o
 		}
 	}
 	receivers := map[string]access.Receiver{}

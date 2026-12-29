@@ -2,11 +2,11 @@ package projection
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,11 +25,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
+// The observer and writer Roles are scoped to these two system namespaces.
+// Independent of the application release, including when it is still empty.
+var receiverNamespaces = []string{"os-framework", "os-protected"}
+
 type Worker struct {
 	access.RequestReconciler
 	sources                  map[string]types.UID
 	projection               string
-	digests                  map[string]map[string]string
 	tenants                  func(context.Context) (map[string]types.UID, error)
 	declarations, candidates client.Reader
 	swept                    *sync.Map
@@ -59,18 +62,20 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 	}
 	w := Worker{RequestReconciler: r, sources: sources, tenants: tenants, declarations: mgr.GetCache(), candidates: mgr.GetAPIReader(), swept: &sync.Map{}}
 	w.projection = os.Getenv("TRAFFIC_PROJECTION")
-	if err := json.Unmarshal([]byte(os.Getenv("TRAFFIC_DIGESTS")), &w.digests); err != nil || len(w.digests) == 0 || len(w.projection) != 64 {
-		return fmt.Errorf("missing Helm declarations")
+	if len(w.projection) != 64 {
+		return fmt.Errorf("missing traffic release revision")
 	}
 	var keys []reconcile.Request
-	for ns, hashes := range w.digests {
-		if (ns != "os-framework" && ns != "os-protected") || sources[ns] == "" || len(hashes) == 0 {
-			return fmt.Errorf("invalid target namespace %s", ns)
+	for _, ns := range receiverNamespaces {
+		if sources[ns] == "" {
+			return fmt.Errorf("missing receiver namespace %s", ns)
 		}
 		keys = append(keys, reconcile.Request{NamespacedName: types.NamespacedName{Name: ns, Namespace: access.Namespace}})
 	}
 	enqueue := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
-		if _, ok := o.(*core.ConfigMap); ok && !strings.HasPrefix(o.GetName(), "network-user-space-") {
+		// The installation key set also seeds reconciliation on leader change
+		// when no declarations or tenant workloads have arrived yet.
+		if _, ok := o.(*core.ConfigMap); ok && o.GetName() != "shared-user-auth-jwks" && !strings.HasPrefix(o.GetName(), "network-user-space-") {
 			return nil
 		}
 		return keys
@@ -88,7 +93,7 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 // Store retains deny listeners even after the last declaration disappears.
 func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
 	name := key.Name
-	if key.Namespace != access.Namespace || len(w.digests[name]) == 0 {
+	if key.Namespace != access.Namespace || !slices.Contains(receiverNamespaces, name) {
 		return reconcile.Result{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)

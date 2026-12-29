@@ -24,8 +24,8 @@ type Installation struct {
 	UID           types.UID
 	Listeners     []Listener
 	Registrations []Registration
-	// TPC binds the release hashes to the original object identities.
-	Pins    []Pin
+	// Snapshots from the scoped declaration informers, valid for this pass only.
+	Pins    []*unstructured.Unstructured
 	Sources map[string]types.UID
 }
 
