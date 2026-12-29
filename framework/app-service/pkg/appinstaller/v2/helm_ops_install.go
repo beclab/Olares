@@ -273,6 +273,9 @@ func (h *HelmOpsV2) prepareNamespaces() error {
 				return err
 			}
 		}
+		if err := h.PrepareReleaseAccess(nsName); err != nil {
+			return err
+		}
 	}
 
 	return nil

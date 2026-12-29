@@ -1,0 +1,140 @@
+{{- if .Values.accessMode }}
+{{- $id := include "traffic.identity" . | mustFromJson }}
+{{- range $ns := .Values.entryNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-application-releases, namespace: {{ $ns }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-application-releases}
+subjects: [{kind: ServiceAccount, name: app-service, namespace: os-framework}]
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-receiver-reports}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: observer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-admission'"
+  validations:
+    - expression: >-
+        request.namespace == 'os-app-access' &&
+        object.metadata.name.matches('^report-[a-f0-9-]{36}$') &&
+        object.metadata.name == 'report-' + object.data['pod'] &&
+        object.metadata.labels['access.olares.io/shared-receiver'] == 'true' &&
+        object.metadata.annotations['access.olares.io/installation'] == '{{ $id.uid }}' &&
+        (oldObject == null || (oldObject.data['pod'] == object.data['pod'] &&
+         oldObject.metadata.annotations['access.olares.io/installation'] == '{{ $id.uid }}'))
+      message: The admission observer may only refresh a receiver report for its original Pod.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-release-binding}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [rolebindings, clusterrolebindings]
+  matchConditions:
+    - name: installer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service'"
+  # Kubernetes 1.33 declares namespaceObject.metadata.UID but supplies the JSON key uid.
+  validations:
+    - expression: >-
+        object.roleRef.kind != 'ClusterRole' || object.roleRef.name != 'olares-application-releases' ||
+        (request.resource.resource == 'rolebindings' && namespaceObject != null &&
+         object.metadata.name == object.roleRef.name &&
+         has(object.metadata.annotations) && 'access.olares.io/namespace-uid' in object.metadata.annotations &&
+         object.metadata.annotations['access.olares.io/namespace-uid'] != '' &&
+         object.metadata.annotations['access.olares.io/namespace-uid'] == dyn(namespaceObject.metadata)['uid'] &&
+         size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+         object.subjects[0].name == 'app-service' && object.subjects[0].namespace == 'os-framework' &&
+         ((request.namespace.startsWith('user-space-') &&
+           namespaceObject.metadata.annotations['access.olares.io/runtime-tenant'] == '{{ $id.uid }}') ||
+          (!request.namespace.matches('^(os-|kube-|kubesphere-|user-|default$|kubekey-system$)') &&
+           namespaceObject.metadata.labels['applications.app.bytetrade.io/install_user'] != '' &&
+           namespaceObject.metadata.labels['applications.app.bytetrade.io/name'] != '')))
+      message: Helm history access must be local to a verified release namespace.
+    - expression: >-
+        object.roleRef.kind != 'ClusterRole' ||
+        !(object.roleRef.name in ['olares-network-writer','olares-mesh-observer','olares-shared-listener']) ||
+        (request.resource.resource == 'rolebindings' && namespaceObject != null &&
+         object.metadata.name == object.roleRef.name &&
+         object.metadata.annotations['access.olares.io/namespace-uid'] == dyn(namespaceObject.metadata)['uid'] &&
+         (object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' ||
+          (object.roleRef.name != 'olares-network-writer' &&
+           namespaceObject.metadata.labels[?'app.bytetrade.io/app-shared'].orValue('') == 'true' &&
+           object.metadata.annotations[?'access.olares.io/installation'].orValue('') == '{{ $id.uid }}' &&
+           namespaceObject.metadata.annotations[?'access.olares.io/installation'].orValue('') == '{{ $id.uid }}')) &&
+         size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+         object.subjects[0].name == 'olares-traffic-policy-controller' && object.subjects[0].namespace == 'os-app-access' &&
+         ((request.namespace.startsWith('user-space-') &&
+           namespaceObject.metadata.annotations['access.olares.io/runtime-tenant'] == '{{ $id.uid }}') ||
+          (request.namespace == 'user-system-' + namespaceObject.metadata.labels[?'bytetrade.io/ns-owner'].orValue('') &&
+           namespaceObject.metadata.labels[?'bytetrade.io/ns-type'].orValue('') == 'user-internal') ||
+          (!request.namespace.matches('^(os-|kube-|kubesphere-|user-|default$|kubekey-system$)') &&
+           namespaceObject.metadata.labels['applications.app.bytetrade.io/install_user'] != '' &&
+           namespaceObject.metadata.labels['applications.app.bytetrade.io/name'] != '')))
+      message: Traffic roles must be local to an Olares workload and bound to the traffic controller.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-runtime-tenant}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+  variables:
+    - name: tenant
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/runtime-tenant'].orValue('') : ''"
+    - name: prior
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/runtime-tenant'].orValue('') : ''"
+    - name: installer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service'"
+  validations:
+    - expression: >-
+        (variables.tenant == '' && variables.prior == '') ||
+        (variables.tenant == '{{ $id.uid }}' &&
+         object.metadata.name == 'user-space-' + object.metadata.labels['bytetrade.io/ns-owner'] &&
+         object.metadata.labels['bytetrade.io/ns-type'] == 'user-space' &&
+         object.metadata.annotations['access.olares.io/owner-uid'] != '' &&
+         ((request.operation == 'CREATE' && variables.installer) ||
+          (request.operation == 'UPDATE' && variables.prior == variables.tenant &&
+           object.metadata.annotations['access.olares.io/owner-uid'] == oldObject.metadata.annotations['access.olares.io/owner-uid'])))
+      message: Only the user controller can reserve a new runtime tenant.
+    - expression: >-
+        !variables.installer || oldObject == null ||
+        (has(object.metadata.labels) ? object.metadata.labels[?'access.olares.io/network-uid'].orValue('') : '') ==
+        (has(oldObject.metadata.labels) ? oldObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') : '') ||
+        (object.metadata.labels['access.olares.io/network-uid'] == dyn(oldObject.metadata)['uid'] &&
+         (variables.prior == '{{ $id.uid }}' ||
+          (object.metadata.name == 'user-system-' + object.metadata.labels[?'bytetrade.io/ns-owner'].orValue('') &&
+           object.metadata.labels[?'bytetrade.io/ns-type'].orValue('') == 'user-internal') ||
+          (!object.metadata.name.matches('^(os-|kube-|kubesphere-|user-|default$|kubekey-system$)') &&
+           object.metadata.labels['applications.app.bytetrade.io/install_user'] == object.metadata.labels['bytetrade.io/ns-owner'] &&
+           object.metadata.labels['applications.app.bytetrade.io/name'] != '')))
+      message: The registrar may enroll only a verified Olares namespace generation.
+{{- range $name := list "olares-receiver-reports" "olares-release-binding" "olares-runtime-tenant" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: {{ $name }}}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+{{- end }}
+{{- end }}

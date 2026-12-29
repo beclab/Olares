@@ -8,6 +8,8 @@ metadata:
   finalizers:
   - finalizers.kubesphere.io/namespaces
   labels:
+    bytetrade.io/ns-owner: '{{ .Values.user.name }}'
+    bytetrade.io/ns-type: user-space
     kubernetes.io/metadata.name: {{ .Values.namespace.name }}
     kubesphere.io/namespace: {{ .Values.namespace.name }}
     kubesphere.io/workspace: system-workspace

@@ -1,0 +1,32 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: lldap, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-lldap}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-lldap}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-lldap}
+subjects:
+  - {kind: ServiceAccount, name: lldap, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: lldap-authelia-pod, namespace: os-framework}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: lldap-authelia-pod, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: lldap-authelia-pod}
+subjects:
+  - {kind: ServiceAccount, name: lldap, namespace: os-platform}
