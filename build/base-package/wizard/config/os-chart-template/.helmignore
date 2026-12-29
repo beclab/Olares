@@ -21,3 +21,5 @@
 .idea/
 *.tmproj
 .vscode/
+
+templates/deploy/linkerd-*.yaml

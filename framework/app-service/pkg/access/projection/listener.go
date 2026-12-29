@@ -29,6 +29,22 @@ func (l Listener) jwks() bool {
 	return l.Namespace == "os-framework" && l.Port == access.AppServiceJWKSPort && len(l.Selector) == 1 && l.Selector["tier"] == "app-service"
 }
 
+// Older installers also supplied the key listener. Servers deduplicates
+// identical entries and rejects conflicting selectors in either format.
+func (i *Installation) reserveJWKS() {
+	for _, l := range i.Listeners {
+		if l.Port != 6755 {
+			continue
+		}
+		l.Port = access.AppServiceJWKSPort
+		if l.jwks() && !slices.ContainsFunc(i.Listeners, func(x Listener) bool {
+			return x.Workload == l.Workload && x.jwks()
+		}) {
+			i.Listeners = append(i.Listeners, l)
+		}
+	}
+}
+
 func (l Listener) name() string {
 	return objectName("server", []any{l.Namespace, l.Workload, l.Port})
 }

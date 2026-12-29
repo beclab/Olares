@@ -24,7 +24,7 @@ type Installation struct {
 	UID           types.UID
 	Listeners     []Listener
 	Registrations []Registration
-	// The installer supplies only hashes and UIDs for system declarations.
+	// TPC binds the release hashes to the original object identities.
 	Pins    []Pin
 	Sources map[string]types.UID
 }
@@ -120,7 +120,7 @@ func value(obj *unstructured.Unstructured, path ...string) string {
 }
 
 func (i Installation) desired(ctx context.Context, r access.Registry, installation, executor types.UID) (Output, error) {
-	if i.Namespace == "" || i.UID == "" || len(i.Listeners) == 0 {
+	if i.Namespace == "" || i.UID == "" {
 		return Output{}, fmt.Errorf("missing mesh inventory")
 	}
 	spaces := map[string]types.UID{i.Namespace: i.UID}
@@ -131,6 +131,9 @@ func (i Installation) desired(ctx context.Context, r access.Registry, installati
 		}
 	}
 	for _, g := range i.Registrations {
+		if g.Set == nil && g.Policy != nil && g.Request == nil && len(g.Callers) == 0 {
+			continue // Blocked system policy, retained only for status.
+		}
 		if g.Target.Namespace != i.Namespace || g.Target.NamespaceUID != i.UID {
 			return Output{}, fmt.Errorf("foreign target")
 		}

@@ -77,8 +77,8 @@ for mod in "${PACKAGE_MODULE[@]}";do
     done
 done
 
-# Use the same release compiler as olares-cli, including on cross-builds.
-env -u GOOS -u GOARCH go -C "$(dirname "$0")/../cli" run -mod=readonly ./cmd/package-traffic "$PWD" "$(cd "$DIST" && pwd)"
+run_cmd "cp -rf framework/app-service/.olares/config/traffic-policy-controller ${DIST}/wizard/config/"
+run_cmd "cp -rf framework/app-gateway/.olares/config/linkerd ${DIST}/wizard/config/"
 
 echo "packaging launcher ..."
 run_cmd "cp -rf framework/bfl/.olares/config/launcher ${DIST}/wizard/config/"

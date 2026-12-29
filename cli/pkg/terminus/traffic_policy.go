@@ -13,7 +13,6 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/cache"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
-	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -27,8 +26,9 @@ type InstallTrafficPolicyModule struct {
 	common.KubeModule
 }
 type InstallTrafficPolicy struct {
-	UpgradeOwner string
-	Tenants      map[string]types.UID
+	UpgradeOwner         string
+	Tenants, Workloads   map[string]types.UID
+	PreviousInstallation types.UID
 	common.KubeAction
 }
 
@@ -69,16 +69,16 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
-	chartPath := path.Join(dir, policy.Chart)
+	chartPath := path.Join(dir, Chart)
 	chart, err := loader.Load(chartPath)
 	if err != nil {
 		return fmt.Errorf("load traffic policy chart: %w", err)
 	}
 	image := controllerImage(chart.Metadata.Annotations, chart.Metadata.AppVersion)
-	if err = policy.WaitPrerequisites(ctx, k); err != nil {
+	if err = WaitPrerequisites(ctx, k); err != nil {
 		return err
 	}
-	rollout, err := policy.Prepare(ctx, k, image)
+	rollout, err := Prepare(ctx, k, image)
 	if err != nil {
 		return err
 	}
@@ -97,39 +97,35 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	config, settings, err := utils.InitConfig(cfg, policy.Namespace)
+	config, settings, err := utils.InitConfig(cfg, Namespace)
 	if err != nil {
 		return err
 	}
 	if t.UpgradeOwner != "" {
-		if err = rollout.VerifyUpgradeTenants(ctx, k, d, t.Tenants); err != nil {
-			return err
+		if t.PreviousInstallation != "" && t.PreviousInstallation != rollout.uid || t.Tenants[rollout.userSpace] != rollout.owner {
+			return fmt.Errorf("upgrade identity changed")
 		}
+		rollout.tenants, rollout.workloads, rollout.upgrade = t.Tenants, t.Workloads, true
 	}
 	if err = rollout.Scope(ctx, k); err != nil {
 		return err
 	}
 	values := rollout.Values()
 	values["helmInstaller"] = installer
-	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, values, false); err != nil {
+	if err = utils.UpgradeCharts(ctx, config, settings, Chart, chartPath, "", Namespace, values, false); err != nil {
 		return err
-	}
-	if t.UpgradeOwner != "" {
-		if err = rollout.InventoryUpgrade(ctx, k); err != nil {
-			return err
-		}
 	}
 	if err = rollout.Start(ctx, k, owner); err != nil {
 		return err
 	}
-	t.PipelineCache.Set(policy.Name, rollout)
+	t.PipelineCache.Set(Name, rollout)
 	return nil
 }
 
 // RequireTrafficRollout keeps system charts behind the controller readiness gate.
-func RequireTrafficRollout(pipeline *cache.Cache) (*policy.Rollout, error) {
-	stored, _ := pipeline.Get(policy.Name)
-	rollout, _ := stored.(*policy.Rollout)
+func RequireTrafficRollout(pipeline *cache.Cache) (*Rollout, error) {
+	stored, _ := pipeline.Get(Name)
+	rollout, _ := stored.(*Rollout)
 	if rollout == nil {
 		return nil, fmt.Errorf("missing traffic policy rollout")
 	}
@@ -163,7 +159,7 @@ func checkTrafficRelease(dir string) (bool, error) {
 	_, declared := settings.Annotations["access.olares.io/traffic-controller"]
 	// Older mesh packages predate the annotation. Still reject partial bundles.
 	files := []string{
-		"traffic-policy-controller/Chart.yaml", "traffic-policy-controller/grants.json", "linkerd/Chart.yaml", "os-framework/templates/deploy/entry-channel.yaml",
+		"traffic-policy-controller/Chart.yaml", "traffic-policy-controller/templates/grants.yaml", "linkerd/Chart.yaml", "os-framework/templates/deploy/entry-channel.yaml",
 		"settings/templates/crds/appcapabilitysets.access.olares.io.yaml",
 		"settings/templates/crds/appaccessrequests.access.olares.io.yaml",
 		"settings/templates/crds/appaccesspolicies.access.olares.io.yaml",
@@ -186,7 +182,7 @@ func checkTrafficRelease(dir string) (bool, error) {
 		return false, fmt.Errorf("incomplete access release")
 	}
 	if found == 0 {
-		for _, name := range []string{policy.Chart, "linkerd"} {
+		for _, name := range []string{Chart, "linkerd"} {
 			if _, err := os.Stat(filepath.Join(root, name)); err == nil {
 				return false, fmt.Errorf("incomplete access release")
 			} else if !os.IsNotExist(err) {
@@ -211,3 +207,5 @@ func UserCharts(dir string, bundled bool) ([]string, error) {
 	}
 	return charts, nil
 }
+
+func (r *Rollout) Installation() (types.UID, string) { return r.uid, r.image }
