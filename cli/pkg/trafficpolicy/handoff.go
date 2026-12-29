@@ -1,6 +1,7 @@
 package trafficpolicy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,10 +12,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	admission "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -66,8 +69,34 @@ func guarded(ctx context.Context, k kubernetes.Interface) error {
 	return nil
 }
 
-// Transfer accepts only the exact, reviewed legacy object generations. Never
-// discover the approved set from the very inventory being taken over.
+// Only the built-in 1.12.9 policies may be transferred without an explicit
+// receipt. Reconstruct the old controller's spec, including its self rule.
+func legacyPolicy(p *net.NetworkPolicy, owner string, tunnels []net.NetworkPolicyPeer) bool {
+	if p.DeletionTimestamp != nil || len(p.Labels)+len(p.Annotations)+len(p.OwnerReferences)+len(p.Finalizers) != 0 {
+		return false
+	}
+	var expected *net.NetworkPolicy
+	switch {
+	case p.Namespace == "os-protected" && owner == "" && p.Name == security.NPSystemProvider.Name:
+		expected = security.NPSystemProvider.DeepCopy()
+	case p.Namespace == "os-protected" && owner == "" && p.Name == "os-protected-np":
+		expected = security.NPOSProtected.DeepCopy()
+	case owner != "" && p.Namespace == "user-space-"+owner && p.Name == "user-space-np":
+		expected = security.NPUserSpace.DeepCopy()
+		expected.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels[security.NamespaceOwnerLabel] = owner
+		expected.Spec.Ingress = append(expected.Spec.Ingress, net.NetworkPolicyIngressRule{From: tunnels})
+	default:
+		return false
+	}
+	if p.Name != security.NPSystemProvider.Name {
+		rule := &expected.Spec.Ingress[0]
+		rule.From = append(rule.From, net.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{MatchLabels: map[string]string{core.LabelMetadataName: p.Namespace}}})
+	}
+	expected.Spec.PolicyTypes = []net.PolicyType{net.PolicyTypeIngress}
+	return equality.Semantic.DeepEqual(expected.Spec, p.Spec)
+}
+
+// Transfer pins reviewed generations before giving the controller write access.
 func (r *Rollout) Transfer(ctx context.Context, k kubernetes.Interface, name string, plan Plan) error {
 	if r.uid == "" || r.account == "" || plan.UID == "" || name == Namespace || plan.State < 1 || plan.State > 3 {
 		return errors.New("invalid network handoff")
@@ -97,25 +126,61 @@ func (r *Rollout) Transfer(ctx context.Context, k kubernetes.Interface, name str
 		if enrolled && r.owned(&p, plan.UID) {
 			continue
 		}
-		if plan.State == 1 || p.UID == "" || p.ResourceVersion == "" || plan.Previous[p.Name] != string(p.UID)+"/"+p.ResourceVersion ||
+		generation := string(p.UID) + "/" + p.ResourceVersion
+		if r.upgrade && plan.State == 2 && plan.Previous[p.Name] == "" && legacyPolicy(&p, plan.Owner, r.tunnels) {
+			if plan.Previous == nil {
+				plan.Previous = map[string]string{}
+			}
+			plan.Previous[p.Name] = generation
+		}
+		if plan.State == 1 || p.UID == "" || p.ResourceVersion == "" || p.DeletionTimestamp != nil || plan.Previous[p.Name] != generation ||
 			len(p.Finalizers)+len(p.OwnerReferences)+len(p.Spec.Egress) > 0 || !slices.Equal(p.Spec.PolicyTypes, []net.PolicyType{net.PolicyTypeIngress}) {
 			return fmt.Errorf("unreviewed policy %s/%s", name, p.Name)
+		}
+	}
+	configs := k.CoreV1().ConfigMaps(Namespace)
+	key := "network-" + name
+	live, err := configs.Get(ctx, key, meta.GetOptions{})
+	create := apierrors.IsNotFound(err)
+	if create {
+		live = &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: key, Namespace: Namespace, Annotations: map[string]string{installation: string(r.uid)}}}
+	} else if err != nil {
+		return err
+	} else {
+		var old Plan
+		decoder := json.NewDecoder(bytes.NewBufferString(live.Data["inventory"]))
+		decoder.DisallowUnknownFields()
+		if !ownedPlan(live, r.uid) || decoder.Decode(&old) != nil || old.UID != plan.UID || old.Owner != plan.Owner || old.State != plan.State || !sameSources(old.Dependencies, plan.Dependencies) {
+			return errors.New("conflicting network plan")
+		}
+		// A retry may see only a subset of the original policies. Never
+		// authorize a different generation under an already pinned name.
+		for n, id := range old.Previous {
+			if current, ok := plan.Previous[n]; ok && current != id {
+				return fmt.Errorf("legacy policy changed: %s", n)
+			}
+		}
+		if len(old.Previous) > 0 {
+			if plan.Previous == nil {
+				plan.Previous = map[string]string{}
+			}
+			maps.Copy(plan.Previous, old.Previous)
 		}
 	}
 	body, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
-	configs := k.CoreV1().ConfigMaps(Namespace)
-	cm := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: "network-" + name, Namespace: Namespace, Annotations: map[string]string{installation: string(r.uid)}}, Data: map[string]string{"inventory": string(body)}}
-	live, err := configs.Get(ctx, cm.Name, meta.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		_, err = configs.Create(ctx, cm, meta.CreateOptions{})
-	} else if err == nil && (live.DeletionTimestamp != nil || live.Annotations[installation] != string(r.uid) || !maps.Equal(cm.Data, live.Data)) {
-		return errors.New("conflicting network plan")
-	}
-	if err != nil {
-		return err
+	if live.Data["inventory"] != string(body) {
+		live.Data = map[string]string{"inventory": string(body)}
+		if create {
+			_, err = configs.Create(ctx, live, meta.CreateOptions{})
+		} else {
+			_, err = configs.Update(ctx, live, meta.UpdateOptions{})
+		}
+		if err != nil {
+			return err
+		}
 	}
 	roles := k.RbacV1().RoleBindings(name)
 	binding := &rbac.RoleBinding{ObjectMeta: meta.ObjectMeta{Name: writer, Namespace: name, Annotations: map[string]string{installation: string(r.uid)}},
@@ -140,6 +205,25 @@ func (r *Rollout) Transfer(ctx context.Context, k kubernetes.Interface, name str
 	ns.Annotations[installation] = string(r.uid)
 	_, err = k.CoreV1().Namespaces().Update(ctx, ns, meta.UpdateOptions{})
 	return err
+}
+
+func sameSources(old, next []Source) bool {
+	byName := make(map[string]Source, len(old))
+	for _, s := range old {
+		byName[s.Namespace] = s
+	}
+	for _, s := range next {
+		if prior, ok := byName[s.Namespace]; ok && (prior.UID != s.UID || prior.Owner != s.Owner) {
+			return false
+		}
+	}
+	return true
+}
+
+func ownedPlan(cm *core.ConfigMap, uid types.UID) bool {
+	return uid != "" && cm.DeletionTimestamp == nil && cm.Annotations[installation] == string(uid) &&
+		cm.Annotations["meta.helm.sh/release-name"] == "" && len(cm.OwnerReferences) == 0 &&
+		len(cm.BinaryData) == 0 && len(cm.Data) == 1 && json.Valid([]byte(cm.Data["inventory"]))
 }
 
 func (r *Rollout) owned(p *net.NetworkPolicy, uid types.UID) bool {

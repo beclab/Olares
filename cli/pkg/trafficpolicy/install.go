@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	net "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -25,6 +26,7 @@ type Rollout struct {
 	tenants      map[string]types.UID
 	upgrade      bool
 	replicas     []ReplicaPin
+	tunnels      []net.NetworkPolicyPeer
 	previous     map[string]map[string]string
 	userSpace    string
 	uid, account types.UID

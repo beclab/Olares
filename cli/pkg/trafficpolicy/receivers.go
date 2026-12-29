@@ -5,7 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+	"time"
+
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -13,10 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"maps"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"slices"
-	"time"
 )
 
 type declaration struct {
@@ -85,7 +87,7 @@ func (r *Rollout) PublishReceivers(ctx context.Context, k kubernetes.Interface, 
 			return err
 		}
 		data, err := json.Marshal(live.Object["spec"])
-		if err != nil || live.GetDeletionTimestamp() != nil || live.GetUID() == "" || live.GetGeneration() < 1 || live.GetAnnotations()[installation] != string(r.uid) || fmt.Sprintf("%x", sha256.Sum256(data)) != item.Entry.Hash {
+		if err != nil || !helmOwned(live, Chart, Namespace) || live.GetDeletionTimestamp() != nil || live.GetUID() == "" || live.GetGeneration() < 1 || live.GetAnnotations()[installation] != string(r.uid) || fmt.Sprintf("%x", sha256.Sum256(data)) != item.Entry.Hash {
 			return fmt.Errorf("declaration changed: %s", key)
 		}
 		plan := plans[ns]
@@ -113,11 +115,44 @@ func (r *Rollout) PublishReceivers(ctx context.Context, k kubernetes.Interface, 
 		if err != nil {
 			return err
 		}
-		if err = r.record(ctx, k, "mesh-"+name, nil, map[string]string{"inventory": string(raw)}); err != nil {
+		if err = r.publishPlan(ctx, k, plans[name], string(raw)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Only refresh a plan after every declaration and workload has been verified.
+func (r *Rollout) publishPlan(ctx context.Context, k kubernetes.Interface, next *registration, raw string) error {
+	api := k.CoreV1().ConfigMaps(Namespace)
+	name := "mesh-" + next.Namespace
+	cm, err := api.Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return r.record(ctx, k, name, nil, map[string]string{"inventory": raw})
+	}
+	if err != nil {
+		return err
+	}
+	var old registration
+	if !ownedPlan(cm, r.uid) || json.Unmarshal([]byte(cm.Data["inventory"]), &old) != nil || old.Namespace != next.Namespace || old.UID != next.UID {
+		return fmt.Errorf("foreign receiver plan %s", name)
+	}
+	for ns, uid := range next.Sources {
+		if prior, ok := old.Sources[ns]; ok && prior != uid {
+			return fmt.Errorf("source namespace changed: %s", ns)
+		}
+	}
+	if cm.Data["inventory"] == raw {
+		return nil
+	}
+	cm.Data["inventory"] = raw
+	_, err = api.Update(ctx, cm, meta.UpdateOptions{})
+	return err
+}
+
+func helmOwned(obj meta.Object, name, namespace string) bool {
+	a := obj.GetAnnotations()
+	return a["meta.helm.sh/release-name"] == name && a["meta.helm.sh/release-namespace"] == namespace && obj.GetLabels()["app.kubernetes.io/managed-by"] == "Helm"
 }
 
 func receiverListener(ctx context.Context, k kubernetes.Interface, ns string, o *unstructured.Unstructured) (listener, error) {
@@ -155,7 +190,7 @@ func receiverListener(ctx context.Context, k kubernetes.Interface, ns string, o 
 	default:
 		return l, fmt.Errorf("invalid workload")
 	}
-	if obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil || sel == nil || len(sel.MatchLabels) == 0 || len(sel.MatchExpressions) > 0 || pod.Spec.ServiceAccountName == "" || pod.Spec.ServiceAccountName == "default" || pod.Spec.ServiceAccountName != t["serviceAccount"] {
+	if !helmOwned(obj, framework, framework) || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil || sel == nil || len(sel.MatchLabels) == 0 || len(sel.MatchExpressions) > 0 || pod.Spec.ServiceAccountName == "" || pod.Spec.ServiceAccountName == "default" || pod.Spec.ServiceAccountName != t["serviceAccount"] {
 		return l, fmt.Errorf("untrusted workload %s", name)
 	}
 	for key, v := range sel.MatchLabels {

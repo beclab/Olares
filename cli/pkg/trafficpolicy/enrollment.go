@@ -13,6 +13,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -226,6 +227,14 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user, local
 	nodes, err := k.CoreV1().Nodes().List(ctx, meta.ListOptions{})
 	if err != nil {
 		return err
+	}
+	r.tunnels = nil
+	if r.upgrade {
+		for _, n := range nodes.Items {
+			if ip, ok := n.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"]; ok {
+				r.tunnels = append(r.tunnels, net.NetworkPolicyPeer{IPBlock: &net.IPBlock{CIDR: ip + "/32"}})
+			}
+		}
 	}
 	wizard, err := wizardTarget(nodes, localIP)
 	if err != nil {
