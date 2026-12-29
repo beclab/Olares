@@ -4,7 +4,7 @@
 
 ```
 olares-cli router call transcribe meeting.m4a --language en
-olares-cli router call speak "hello" --out hello.mp3
+olares-cli router call speech --model <model> --format mp3 --out <new-path>.mp3 -- "hello"
 olares-cli router call vad meeting.m4a
 olares-cli router call diarize meeting.m4a
 olares-cli router call enhance noisy.wav --out clean.wav
@@ -43,14 +43,18 @@ ffmpeg -i meeting.m4a -vn -ar 16000 -ac 1 -c:a flac meeting-16k-mono.flac
 
 ## Speech workbench jobs
 
-Use `router call speech` with a model whose catalog card declares creative speech generation. Router returns a generation ID that points to a job in that model's speech workbench. The audio is also available in the workbench history for the same Olares user.
+For new audio files and chat attachments use `router call speech`. Select a model with `creative.media` set to `speech` and `generate` in its operations via `router call models --operations -o json`. Router returns a generation ID that points to a job in that model's speech workbench. The audio is also available in the workbench history for the same Olares user.
 
 ```
 olares-cli router call speech --model Olares/Qwen/Qwen3-TTS-12Hz-1.7B --no-wait -o json -- "Read this aloud."
 olares-cli router call speech --id <generation-id> --out speech.wav
 ```
 
-Use a stable `--idempotency-key` when a submission may be retried. Keep the generation ID to collect the same job. The workbench selects a preset voice unless one is specified with `--voice`. Use `--format mp3` to request MP3.
+Start a new job per model and take, even for identical text. Use a fresh output path and `--idempotency-key`. Never substitute old audio. After a timeout or disconnect, collect the original job with `--id`. If the receipt was lost, retry the same request with its original key. Never switch routes on an uncertain outcome. The workbench selects a preset voice unless one is specified with `--voice`. Use `--format mp3` to request MP3.
+
+Only when workbench generation is explicitly unsupported or requires an upgrade (`studio_upgrade_required`), automatically use `router call speak` with the same model, text and voice and a fresh `--out` path. On success tell the user the recording was generated but was not saved in workbench History. Report other errors. Check workbench support afresh for each new request.
+
+For explicit live read-aloud requests, pipe `router call speak` directly to a player. This does not create a workbench history entry.
 
 ## Asynchronous tasks
 
@@ -59,8 +63,6 @@ Submit asynchronously only when the selected HTTP operation advertises async sup
 ```
 olares-cli router call transcribe meeting-16k-mono.flac --model default-stt --async
 olares-cli router call task get <task-id> --model default-stt --wait -o json > transcript.json
-olares-cli router call speak "read this" --model default-tts --async
-olares-cli router call task result <task-id> --model default-tts --out speech.mp3
 ```
 
 Each piece is a separate task and a separate billable call. One engine has one worker and a queue of 32 waiting tasks; a full queue refuses new work. Results expire after 1800 seconds, and tasks live only in memory, so a pod restart loses them. On a timeout, keep the id and model and use `task get` or `task list` before considering a resubmission — blindly submitting again can run and bill the work twice. Polls consume Router RPM quota; use `task get --wait` rather than a tight manual loop.
