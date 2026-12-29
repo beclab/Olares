@@ -1,0 +1,113 @@
+package network
+
+import (
+	"fmt"
+	"maps"
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// WorkloadScope contains only selectors resolved from registered Services
+// and dependency names from the installed Application.
+type WorkloadScope struct {
+	SharedChart bool
+	References  []string
+	Entrances   []map[string]string
+}
+
+func workloadPolicies(in Inputs) ([]net.NetworkPolicy, error) {
+	ns, owner := in.Target.Namespace, in.Target.Owner
+	if owner == "" || in.Nodes == nil || in.Nodes.Continue != "" || in.Nodes.RemainingItemCount != nil && *in.Nodes.RemainingItemCount != 0 ||
+		platform(ns.Name) || strings.HasPrefix(ns.Name, "user-space-") || len(in.Internal)+len(in.Dependencies) != 0 {
+		return nil, fmt.Errorf("invalid workload scope")
+	}
+	shared := ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue
+	system := ns.Name == "user-system-"+owner
+	rules := security.NetworkPolicies{security.NPAppSpace.DeepCopy()}
+	rules.SetName("app-np")
+	switch {
+	case system:
+		rules = security.NetworkPolicies{security.NPUserSystem.DeepCopy()}
+		rules.SetName("user-system-np")
+	case ns.Labels[constants.ApplicationNameLabel] == "" || ns.Labels[constants.ApplicationInstallUserLabel] != owner:
+		return nil, fmt.Errorf("missing application registration")
+	case ns.Labels[security.NamespaceMiddlewareLabel] == "true" && !shared && !in.Workload.SharedChart:
+		rules = security.NetworkPolicies{security.NPAppSpace.DeepCopy()}
+		// Middleware clients are installed application workloads and shared services.
+		rules.Main().Spec.Ingress[0].From = append(rules.Main().Spec.Ingress[0].From, net.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{MatchLabels: selector{ownerLabel: owner}, MatchExpressions: []meta.LabelSelectorRequirement{
+			{Key: ScopeLabel, Operator: meta.LabelSelectorOpExists}, {Key: constants.ApplicationNameLabel, Operator: meta.LabelSelectorOpExists},
+		}}})
+		rules.SetName("middleware-np")
+	case in.Workload.SharedChart:
+		rules = security.NetworkPolicies{security.NPSharedSpace.DeepCopy(), security.NPSystemProvider.DeepCopy(), security.NPSharedEntrance.DeepCopy()}
+		rules.SetName("shared-np")
+		security.ExcludeSharedEntrancePods(&rules.Main().Spec.PodSelector)
+	case shared:
+		rules = security.SharedNamespacePolicies()
+		rules.SetName("app-np")
+	}
+	first := &rules.Main().Spec.Ingress[0]
+	for _, peer := range first.From {
+		if sel := peer.NamespaceSelector; sel != nil {
+			if shared && sel.MatchLabels[typeLabel] == security.UserSpace {
+				delete(sel.MatchLabels, ownerLabel)
+			} else if _, ok := sel.MatchLabels[ownerLabel]; ok {
+				sel.MatchLabels[ownerLabel] = owner
+			}
+		}
+	}
+	first.From = append(first.From, net.NetworkPolicyPeer{PodSelector: &meta.LabelSelector{}})
+	for _, ref := range in.Workload.References {
+		key := constants.ApplicationClusterDep
+		if strings.HasSuffix(ref, ".*") {
+			key = constants.ApplicationGroupClusterDep
+			ref = strings.TrimSuffix(ref, ".*")
+		}
+		if ref != "" {
+			first.From = append(first.From, net.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{MatchLabels: selector{key: ref}}})
+		}
+	}
+	tunnels, _ := nodePeers(in.Nodes)
+	var out []net.NetworkPolicy
+	for _, rule := range rules {
+		if rule == rules.Main() || rule.Name == security.SharedEntranceNetworkPolicyName {
+			security.AppendNodeTunnelIngressRule(rule, tunnels)
+		}
+		p := policy(ns, rule.Name, nil)
+		p.Spec = rule.Spec
+		p.Spec.PolicyTypes = []net.PolicyType{net.PolicyTypeIngress}
+		if !system {
+			unmeshed(&p)
+		}
+		out = append(out, p)
+	}
+
+	if !system {
+		// Only the authenticated gateway may enter application proxies.
+		// Shared entrances have a separate direct-access fence.
+		target := maps.Clone(proxy)
+		if shared || in.Workload.SharedChart {
+			target[constants.AppSharedEntrancesLabel] = "true"
+		} else if len(in.Workload.Entrances) == 0 {
+			return out, nil
+		} else if len(in.Workload.Entrances) == 1 {
+			target = meshed(in.Workload.Entrances[0])
+		}
+		p := policy(ns, "mesh-inbound", target)
+		p.Spec = GatewayTransport(target)
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// GatewayTransport is also the exact contract checked before publishing an entry.
+func GatewayTransport(target map[string]string) net.NetworkPolicySpec {
+	from := namespace("os-gateway")
+	from.PodSelector = &meta.LabelSelector{MatchLabels: meshed(gateway)}
+	return net.NetworkPolicySpec{PodSelector: meta.LabelSelector{MatchLabels: meshed(target)}, PolicyTypes: []net.PolicyType{net.PolicyTypeIngress}, Ingress: []net.NetworkPolicyIngressRule{{From: []net.NetworkPolicyPeer{from}, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 4143)}}}}
+}
