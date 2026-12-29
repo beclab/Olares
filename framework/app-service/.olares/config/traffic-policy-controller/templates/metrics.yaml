@@ -1,0 +1,39 @@
+{{- if .Values.accessMode }}
+{{- /* Preserve external namespace ownership. Only extend an existing underlay
+       isolation policy; creating the first NP here could isolate unrelated clients. */}}
+{{- range $ns, $target := dict
+    "kubesphere-system" (dict "name" "olares-bfl-ks-api" "labels" (dict "app" "ks-apiserver" "tier" "backend"))
+    "kubesphere-monitoring-system" (dict "name" "olares-bfl-prometheus" "labels" (dict "app.kubernetes.io/name" "prometheus" "app.kubernetes.io/instance" "k8s" "app.kubernetes.io/component" "prometheus")) }}
+{{- $base := lookup "networking.k8s.io/v1" "NetworkPolicy" $ns "underlayer-system-np" }}
+{{- $prior := lookup "networking.k8s.io/v1" "NetworkPolicy" $ns $target.name }}
+{{- if and $base (not $base.metadata.deletionTimestamp) (empty $base.spec.podSelector)
+      (or (not $prior) (and (eq (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $prior) $.Release.Name)
+                            (eq (dig "metadata" "annotations" "meta.helm.sh/release-namespace" "" $prior) $.Release.Namespace))) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $target.name }}
+  namespace: {{ $ns }}
+spec:
+  policyTypes: [Ingress]
+  podSelector:
+    matchLabels: {{ $target.labels | toJson }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {bytetrade.io/ns-type: user-space}
+            matchExpressions:
+              - {key: access.olares.io/network-uid, operator: Exists}
+              - {key: bytetrade.io/ns-owner, operator: Exists}
+          podSelector:
+            matchLabels:
+              tier: bfl
+              statefulset.kubernetes.io/pod-name: bfl-0
+              linkerd.io/proxy-statefulset: bfl
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - {protocol: TCP, port: 9090}
+{{- end }}
+{{- end }}
+{{- end }}

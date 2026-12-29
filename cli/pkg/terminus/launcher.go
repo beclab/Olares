@@ -64,6 +64,9 @@ func (t *InstallBFL) Execute(runtime connector.Runtime) error {
 	}
 	vals[common.HelmValuesKeyOlaresRootFSPath] = storage.OlaresRootDir
 
+	if err := resumeLauncher(actionConfig.Releases, launchName, ns, vals); err != nil {
+		return err
+	}
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, launchName, launchPath, "", ns, vals, false); err != nil {
 		return err
 	}

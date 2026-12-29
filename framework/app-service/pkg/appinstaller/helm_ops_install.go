@@ -1030,6 +1030,9 @@ func ParseAppPermission(data []appcfg.AppPermission) []appcfg.AppPermission {
 
 func (h *HelmOps) Install() error {
 	var err error
+	if err := h.PrepareReleaseAccess(h.App().Namespace); err != nil {
+		return err
+	}
 	values, err := h.SetValues(true)
 	if err != nil {
 		klog.Errorf("set values err %v", err)
