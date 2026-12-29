@@ -143,7 +143,7 @@ func (r *Rollout) publishPlan(ctx context.Context, k kubernetes.Interface, next 
 		return err
 	}
 	var old registration
-	if !ownedPlan(cm, r.uid) || json.Unmarshal([]byte(cm.Data["inventory"]), &old) != nil || old.Namespace != next.Namespace || old.UID != next.UID {
+	if cm.DeletionTimestamp != nil || cm.Annotations[installation] != string(r.uid) || cm.Annotations["meta.helm.sh/release-name"] != "" || len(cm.OwnerReferences) != 0 || len(cm.BinaryData) != 0 || len(cm.Data) != 1 || json.Unmarshal([]byte(cm.Data["inventory"]), &old) != nil || old.Namespace != next.Namespace || old.UID != next.UID {
 		return fmt.Errorf("foreign receiver plan %s", name)
 	}
 	for ns, uid := range next.Sources {

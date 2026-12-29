@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	core "k8s.io/api/core/v1"
@@ -65,6 +66,50 @@ var paths = map[string]path{
 	"infisical-events":      {"os-framework", "os-protected", meshed(selector{"app": "tapr-sysevent"}), meshed(selector{"app": "infisical"}), []int32{4143}},
 	"mesh-control":          {"enrolled", "os-mesh", proxy, proxy, []int32{4143}},
 	"mesh-inbound":          {"enrolled", "mesh", proxy, proxy, []int32{4143}},
+}
+
+// BaselineServices selects only fixed system transports. The controller
+// rebinds each selected namespace UID before resolving selectors and ports.
+func BaselineServices(target, source string) []string {
+	tenant := strings.HasPrefix(source, "user-space-")
+	if strings.HasPrefix(target, "user-space-") {
+		if source == target || source == "os-gateway" || source == "os-framework" {
+			return []string{"mesh-inbound"}
+		}
+		return nil
+	}
+	if tenant {
+		source = "user-space"
+	} else if !platform(source) {
+		return nil
+	}
+	var services []string
+	for name, path := range paths {
+		if path.source == source && path.target == target {
+			services = append(services, name)
+		}
+	}
+	switch target {
+	case "os-mesh":
+		if source != "os-network" {
+			services = append(services, "mesh-control")
+		}
+	case "os-gateway":
+		if source != "os-network" && source != "os-mesh" {
+			services = append(services, "mesh-inbound")
+		}
+	case "os-framework":
+		switch source {
+		case "os-gateway", "user-space", "os-framework", "os-platform", "os-protected":
+			services = append(services, "mesh-inbound")
+		}
+	case "os-platform":
+		if source == "os-platform" || source == "os-framework" {
+			services = append(services, "mesh-inbound")
+		}
+	}
+	slices.Sort(services)
+	return services
 }
 
 func role(b Binding) string {
