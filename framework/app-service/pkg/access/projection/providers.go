@@ -1,0 +1,55 @@
+package projection
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// Only installer-labelled candidates for this receiver are examined. Each
+// candidate still requires fresh approval, workload and issuance reads.
+func (i *Installation) attachRequests(ctx context.Context, r access.Registry, installation types.UID, live client.Reader) error {
+	pinned := map[types.UID]bool{}
+	for _, g := range i.Registrations {
+		if g.Request == nil && g.Set != nil {
+			pinned[g.Set.GetUID()] = true
+		}
+	}
+	if len(pinned) == 0 {
+		return nil
+	}
+	// The receiver is a label, not a selectable API field. Filter on the server.
+	list := new(unstructured.UnstructuredList)
+	list.SetAPIVersion(access.Group + "/" + access.Version)
+	list.SetKind("AppAccessRequestList")
+	if err := live.List(ctx, list, client.InNamespace(access.Namespace), client.MatchingLabels{access.ReceiverNamespaceKey: i.Namespace}); err != nil {
+		return err
+	}
+	if remaining := list.GetRemainingItemCount(); list.GetContinue() != "" || remaining != nil && *remaining != 0 {
+		return fmt.Errorf("incomplete provider candidates")
+	}
+	for n := range list.Items {
+		req := &list.Items[n]
+		record, err := access.Issued(req)
+		if err != nil || record.Revoked || req.GetDeletionTimestamp() != nil || !pinned[types.UID(req.GetAnnotations()[access.Group+"/target-uid"])] {
+			continue
+		}
+		policy, err := r.Read(ctx, "appaccesspolicies", "request-"+string(req.GetUID()))
+		if err != nil {
+			return err
+		}
+		if policy == nil || policy.GetUID() != record.PolicyUID {
+			continue
+		}
+		app, err := r.ResolveApplication(ctx, req, installation)
+		if err != nil || app.Target.Namespace != i.Namespace || app.Target.NamespaceUID != i.UID || !pinned[app.Set.GetUID()] {
+			continue
+		}
+		i.Registrations = append(i.Registrations, Registration{Set: app.Set, Request: req, Policy: policy, Target: app.Target, Callers: []Caller{{Instance: app.Source, Selector: app.Selector}}})
+	}
+	return nil
+}
