@@ -1,0 +1,74 @@
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-writer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [networkpolicies]
+  variables:
+    - name: writer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller'"
+    - name: enrolled
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.annotations) &&
+        namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' &&
+        has(namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') != ''
+  validations:
+    - expression: >-
+        variables.writer ?
+          (variables.enrolled && request.userInfo.uid == '{{ $id.account }}' &&
+           (object == null ||
+             (has(object.metadata.labels) &&
+              object.metadata.labels[?'access.olares.io/network-uid'].orValue('') == namespaceObject.metadata.labels['access.olares.io/network-uid'] &&
+              object.spec.policyTypes == ['Ingress'] &&
+              (!has(object.spec.egress) || size(object.spec.egress) == 0)))) :
+          (!variables.enrolled ||
+           (request.operation == 'DELETE' && namespaceObject.status.phase == 'Terminating' &&
+            request.userInfo.username in ['system:serviceaccount:kube-system:namespace-controller','system:kube-controller-manager']))
+      message: The enrolled namespace has a single network writer.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-enrollment
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+  variables:
+    - name: scope
+      expression: "has(object.metadata.labels) ? object.metadata.labels[?'access.olares.io/network-uid'].orValue('') : ''"
+    - name: priorScope
+      expression: "oldObject != null && has(oldObject.metadata.labels) ? oldObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') : ''"
+    - name: installation
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
+    - name: priorInstallation
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
+  validations:
+    - expression: >-
+        (variables.scope == variables.priorScope && variables.installation == variables.priorInstallation) ||
+        (request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
+         variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
+         authorizer.requestResource.check('enroll-network').allowed())
+      message: Network enrollment is bound to the current namespace generation.
+{{- range $policy := list "olares-network-writer" "olares-network-enrollment" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $policy }}
+spec:
+  policyName: {{ $policy }}
+  validationActions: [Deny]
+{{- end }}
