@@ -40,7 +40,7 @@
                 "endpoint": {
                   "address": {
                     "socketAddress": {
-                      "address": "authelia-backend.user-system-admin.svc.cluster.local",
+                      "address": "authelia-backend.os-framework.svc.cluster.local",
                       "portValue": 9091
                     }
                   }
@@ -202,7 +202,7 @@
                 "endpoint": {
                   "address": {
                     "socketAddress": {
-                      "address": "authelia-backend.user-system-alice.svc.cluster.local",
+                      "address": "authelia-backend.os-framework.svc.cluster.local",
                       "portValue": 9091
                     }
                   }
@@ -364,7 +364,7 @@
                 "endpoint": {
                   "address": {
                     "socketAddress": {
-                      "address": "authelia-backend.user-system-bob.svc.cluster.local",
+                      "address": "authelia-backend.os-framework.svc.cluster.local",
                       "portValue": 9091
                     }
                   }
@@ -582,6 +582,34 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -611,7 +639,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-admin.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_admin",
                           "timeout": "15s"
                         },
@@ -768,6 +796,34 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -840,6 +896,34 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -869,7 +953,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-alice.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_alice",
                           "timeout": "15s"
                         },
@@ -1026,6 +1110,34 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -1098,6 +1210,34 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -1127,7 +1267,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-bob.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_bob",
                           "timeout": "15s"
                         },
@@ -1284,6 +1424,34 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -1376,6 +1544,34 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -1405,7 +1601,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-admin.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_admin",
                           "timeout": "15s"
                         },
@@ -1562,6 +1758,34 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -1634,6 +1858,34 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -1663,7 +1915,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-alice.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_alice",
                           "timeout": "15s"
                         },
@@ -1820,6 +2072,34 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -1892,6 +2172,34 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -1921,7 +2229,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-bob.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_bob",
                           "timeout": "15s"
                         },
@@ -2078,6 +2386,34 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }

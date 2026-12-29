@@ -18,6 +18,7 @@ type UserInfo struct {
 	Did               string
 	Zone              string
 	IsEphemeral       bool
+	WizardHandoffs    []string // Former guest names whose status polls belong to this creator.
 	AccessLevel       uint64
 	AllowCIDRs        []string
 	DenyAll           bool
@@ -72,10 +73,23 @@ type SSLConfig struct {
 	Ephemeral bool
 }
 
+// EntryMTLSMaterial is L4→app-gateway client trust material (Entry CA, not Linkerd).
+type EntryMTLSMaterial struct {
+	ClientCert string
+	ClientKey  string
+	CA         string
+}
+
+func (m *EntryMTLSMaterial) Ready() bool {
+	return m != nil && m.ClientCert != "" && m.ClientKey != "" && m.CA != ""
+}
+
 type Resources struct {
-	Users             []*UserInfo
-	RegistryAvailable bool
-	RegistryPodCIDRs  []string
+	Users                 []*UserInfo
+	EntryMTLS             *EntryMTLSMaterial
+	UnavailableEntryUsers []string
+	RegistryAvailable     bool
+	RegistryPodCIDRs      []string
 }
 
 func (r *Resources) DeepCopy() *Resources {
@@ -83,12 +97,18 @@ func (r *Resources) DeepCopy() *Resources {
 		return nil
 	}
 	out := &Resources{
-		RegistryAvailable: r.RegistryAvailable,
-		RegistryPodCIDRs:  append([]string(nil), r.RegistryPodCIDRs...),
+		RegistryAvailable:     r.RegistryAvailable,
+		RegistryPodCIDRs:      append([]string(nil), r.RegistryPodCIDRs...),
+		UnavailableEntryUsers: append([]string(nil), r.UnavailableEntryUsers...),
+	}
+	if r.EntryMTLS != nil {
+		cp := *r.EntryMTLS
+		out.EntryMTLS = &cp
 	}
 	if r.Users != nil {
 		for _, u := range r.Users {
 			uc := *u
+			uc.WizardHandoffs = append([]string(nil), u.WizardHandoffs...)
 			uc.AllowCIDRs = append([]string(nil), u.AllowCIDRs...)
 			uc.AllowedDomains = append([]string(nil), u.AllowedDomains...)
 			uc.ServerNameDomains = append([]string(nil), u.ServerNameDomains...)
@@ -117,10 +137,12 @@ func (r *Resources) DeepCopy() *Resources {
 
 // Sort sorts all list fields for deterministic comparison and stable xDS output.
 func (r *Resources) Sort() {
+	sort.Strings(r.UnavailableEntryUsers)
 	sort.Slice(r.Users, func(i, j int) bool {
 		return r.Users[i].Name < r.Users[j].Name
 	})
 	for _, u := range r.Users {
+		sort.Strings(u.WizardHandoffs)
 		sort.Strings(u.AllowCIDRs)
 		sort.Strings(u.AllowedDomains)
 		sort.Strings(u.ServerNameDomains)
