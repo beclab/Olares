@@ -191,7 +191,7 @@ wger 将训练计划、训练日志、身体测量和营养记录集中在一款
 </template>
 <template #Hermes-Agent>
 
-以下步骤适用于 Olares 1.12.8 或更高版本上的 [Hermes Agent](hermes.md)。如果使用 [Hermes Agent (Legacy)](hermes-legacy.md)，请展开下方的旧版配置步骤。
+使用 Hermes Agent 需要 Olares 1.12.8 或更高版本。
 
 1. 从启动台打开 **Hermes Agent**。在对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
 2. 将 `WGER_MCP_ENDPOINT` 替换为刚复制的端点地址，保留末尾的 `/mcp`。在终端中运行以下命令。
@@ -208,37 +208,7 @@ wger 将训练计划、训练日志、身体测量和营养记录集中在一款
    - **查看体重** `get_body_weight_history`
    - **记录体重** `log_body_weight`
 
-:::details 配置 Hermes Agent (Legacy)
-1. 在文件管理器中打开 **Data** > **hermesagent** > **home**，备份 `config.yaml`。
-2. 在 `mcp_servers` 下添加以下 `wger_lab` 配置。将 `WGER_MCP_ENDPOINT` 和 `WGER_MCP_TOKEN` 替换为刚获取的值，保留 Endpoint 后面的 `/mcp`。保留现有的服务器和模型设置；如果文件中已有 `mcp_servers`，请将条目添加到该键下，不要重复创建。
-
-   ```yaml
-   mcp_servers:
-     wger_lab:
-       url: "WGER_MCP_ENDPOINT/mcp"
-       headers:
-         Authorization: "Bearer WGER_MCP_TOKEN"
-       connect_timeout: 30
-       timeout: 60
-       tools:
-         include:
-           - list_routines
-           - get_routine
-           - search_exercises
-           - get_exercise
-           - list_workout_logs
-           - list_workout_sessions
-           - list_nutrition_plans
-           - list_log_items
-           - nutrition_summary
-           - get_body_weight_history
-           - log_body_weight
-   ```
-
-3. 保存文件，从启动台打开 **Hermes CLI**。如果已进入对话，输入 `/exit` 返回命令行。
-:::
-
-运行 `hermes` 开始新对话。每次发送一个请求，检查 wger 工具返回的结果。
+5. 运行 `hermes` 开始新对话。每次发送一个请求，检查 wger 工具返回的结果。
 
 </template>
 </Tabs>

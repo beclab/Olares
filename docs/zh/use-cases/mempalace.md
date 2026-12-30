@@ -27,11 +27,11 @@ MemPalace 是面向 AI Agent 的本地记忆服务。它按原文保存笔记和
 
 ## 前提条件
 
-- **Olares OS：** 1.12.7 或更高版本。
+安装 MemPalace 需要 Olares 1.12.7 或更高版本。
 
 如需借助 AI Agent 整理和查找项目信息，请在阅读相应章节前配置好以下应用：
 
-- **Hermes Agent**：在 Olares 1.12.8 或更高版本上[配置 Hermes Agent](hermes.md)，选择 Router 的 `default-chat` 模型。Olares 1.12.7 用户可使用 [Hermes Agent (Legacy)](hermes-legacy.md)。
+- **Hermes Agent**：在 Olares 1.12.8 或更高版本上[配置 Hermes Agent](hermes.md)，选择 Router 的 `default-chat` 模型。
 - **OpenClaw：** 按照 [OpenClaw 配置指南](openclaw.md#初始化-openclaw)完成配置，使用 OpenClaw 2026.10.5 或更高版本，并选择 Router 的 `default-chat` 模型。
 
 ## MemPalace 如何组织记忆
@@ -120,41 +120,8 @@ MemPalace 将保存的文本分为三个层级：
    hermes mcp add mempalace --url "<mempalace-endpoint-url>/mcp"
    ```
 
-3. 使用 Olares 默认配置时，终端询问是否需要认证，输入 `n`。
+3. Olares 默认配置无需认证。当终端询问是否需要认证时，输入 `n`。
 4. 当终端询问是否启用全部工具时，输入 `select`。只勾选 `mempalace_status`、`mempalace_search`、`mempalace_add_drawer`、`mempalace_get_drawer`、`mempalace_diary_write`，然后确认。
-
-:::details 配置 Hermes Agent (Legacy)
-1. 打开 Olares Files，找到 **Data** > **hermesagent** > **home** > `config.yaml`。
-2. 点击 <i class="material-symbols-outlined">edit_square</i> 进入编辑。
-3. 在 `mcp_servers` 下添加 `mempalace`。将 `<mempalace-endpoint-url>` 替换为上一步复制的完整 URL：
-
-   ```yaml
-   mcp_servers:
-     mempalace:
-       url: "<mempalace-endpoint-url>/mcp"
-       tools:
-         include:
-           - mempalace_status
-           - mempalace_search
-           - mempalace_add_drawer
-           - mempalace_get_drawer
-           - mempalace_diary_write
-   ```
-
-4. 在现有的 `platform_toolsets.cli` 列表中添加 `mcp-mempalace`：
-
-   ```yaml
-   platform_toolsets:
-     cli:
-       - hermes-cli
-       - mcp-mempalace
-   ```
-
-   将上述内容加入 `config.yaml` 中已有的列表，不要删除其他 MCP 服务或 CLI 工具集。
-
-5. 点击 <i class="material-symbols-outlined">save</i> 保存更改。
-6. 从启动台打开 **Hermes CLI**。如果已进入对话，输入 `/exit` 返回命令行。
-:::
 
 ### 阅读导入的简报
 

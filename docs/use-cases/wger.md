@@ -189,7 +189,7 @@ Choose an agent below. Both use the same queries later in this guide.
 </template>
 <template #Hermes-Agent>
 
-Use [Hermes Agent](hermes.md) on Olares 1.12.8 or later. For [Hermes Agent (Legacy)](hermes-legacy.md), expand the instructions below.
+Hermes Agent requires Olares 1.12.8 or later.
 
 1. Open **Hermes Agent** from Launchpad. In a chat, expand the right sidebar and click **+** > **Terminal**.
 2. Replace `WGER_MCP_ENDPOINT` with the endpoint you copied. Keep `/mcp` at the end of the URL. Run the command in the terminal.
@@ -206,37 +206,7 @@ Use [Hermes Agent](hermes.md) on Olares 1.12.8 or later. For [Hermes Agent (Lega
    - **Weight history** `get_body_weight_history`
    - **Record weight** `log_body_weight`
 
-:::details Connect Hermes Agent (Legacy)
-1. In Files, go to **Data** > **hermesagent** > **home** and make a backup of `config.yaml`.
-2. Add the following `wger_lab` entry under `mcp_servers`. Replace `WGER_MCP_ENDPOINT` and `WGER_MCP_TOKEN` with the values you obtained above, keeping `/mcp` after the endpoint. Preserve existing servers and your model settings. If `mcp_servers` already exists, add the entry under it instead of creating a second key.
-
-   ```yaml
-   mcp_servers:
-     wger_lab:
-       url: "WGER_MCP_ENDPOINT/mcp"
-       headers:
-         Authorization: "Bearer WGER_MCP_TOKEN"
-       connect_timeout: 30
-       timeout: 60
-       tools:
-         include:
-           - list_routines
-           - get_routine
-           - search_exercises
-           - get_exercise
-           - list_workout_logs
-           - list_workout_sessions
-           - list_nutrition_plans
-           - list_log_items
-           - nutrition_summary
-           - get_body_weight_history
-           - log_body_weight
-   ```
-
-3. Save the file and open **Hermes CLI** from Launchpad. If a chat is open, enter `/exit` to return to the shell.
-:::
-
-Run `hermes` to start a new chat. Send one request at a time and review the wger tool results.
+5. Run `hermes` to start a new chat. Send one request at a time and review the wger tool results.
 
 </template>
 </Tabs>

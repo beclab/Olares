@@ -160,7 +160,7 @@ Cognee 将文档转化为相互关联、可供你和 AI 代理回忆的知识。
 
 ### 连接 Hermes Agent
 
-以下步骤适用于 Olares 1.12.8 或更高版本上的 [Hermes Agent](hermes.md)。如果使用 [Hermes Agent (Legacy)](hermes-legacy.md)，请展开下方的旧版配置步骤。
+先在 Olares 1.12.8 或更高版本上[配置 Hermes Agent](hermes.md)。
 
 1. 从启动台打开 **Hermes Agent**。在对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
 2. 将 `<mcp-url>` 替换为上面得到的完整地址，包括末尾的 `/mcp`。在终端中运行以下命令。
@@ -169,29 +169,9 @@ Cognee 将文档转化为相互关联、可供你和 AI 代理回忆的知识。
    hermes mcp add cognee --url "<mcp-url>"
    ```
 
-3. 使用 Olares 默认配置时，终端询问是否需要认证，输入 `n`。
+3. Olares 默认配置无需认证。当终端询问是否需要认证时，输入 `n`。
 4. 当终端询问是否启用全部工具时，输入 `select`。只勾选 `recall`，然后确认。
-
-:::details 配置 Hermes Agent (Legacy)
-1. 打开文件管理器，进入**数据** > **hermesagent** > **home**。
-2. 双击 `config.yaml`，点击右上角的编辑图标。
-3. 在 `mcp_servers` 下添加以下连接，替换已有的 `cognee` 条目，其他条目保持不变。把 `<mcp-url>` 替换为上面获取的 MCP URL。这个示例只启用 `recall` 工具。
-
-   ```yaml
-   mcp_servers:
-     cognee:
-       url: <mcp-url>
-       tools:
-         include:
-           - recall
-   ```
-
-4. 保存文件。
-5. 从启动台打开 **Hermes CLI**。
-6. 如果有已打开的 Hermes Agent 会话，输入 `/exit` 返回命令行。
-:::
-
-运行 `hermes` 开始新对话，发送上面 Lares 示例中的 `recall` 提示词。将回答和引用的段落与原始文档对照。
+5. 运行 `hermes` 开始新对话，发送上面 Lares 示例中的 `recall` 提示词。将回答和引用的段落与原始文档对照。
 
 ## 了解更多
 

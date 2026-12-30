@@ -27,11 +27,11 @@ This guide follows a fictional kitchen renovation project called Lakeview. You w
 
 ## Prerequisites
 
-- **Olares OS:** Version 1.12.7 or later.
+MemPalace requires Olares 1.12.7 or later.
 
 To make project information easier to organize and find with AI agents, set up these apps before following their sections:
 
-- **Hermes Agent:** [Set up Hermes Agent](hermes.md) on Olares 1.12.8 or later and choose Router’s `default-chat` model. On Olares 1.12.7, use [Hermes Agent (Legacy)](hermes-legacy.md).
+- **Hermes Agent:** [Set up Hermes Agent](hermes.md) on Olares 1.12.8 or later and choose Router’s `default-chat` model.
 - **OpenClaw:** Follow the [OpenClaw setup guide](openclaw.md#initialize-openclaw) with OpenClaw 2026.10.5 or later, using Router's `default-chat` model.
 
 ## How MemPalace organizes memory
@@ -122,39 +122,6 @@ Use the Hermes terminal to search the brief and save a meeting note. You can do 
 
 3. When asked whether the server requires authentication, enter `n` for the default Olares setup.
 4. At the prompt to enable all tools, enter `select`. Keep only `mempalace_status`, `mempalace_search`, `mempalace_add_drawer`, `mempalace_get_drawer`, `mempalace_diary_write` selected and confirm.
-
-:::details Connect Hermes Agent (Legacy)
-1. Open Olares Files and locate **Data** > **hermesagent** > **home** > `config.yaml`.
-2. Click <i class="material-symbols-outlined">edit_square</i> to edit.
-3. Add the `mempalace` entry under `mcp_servers`. Replace `<mempalace-endpoint-url>` with the full URL copied above:
-
-   ```yaml
-   mcp_servers:
-     mempalace:
-       url: "<mempalace-endpoint-url>/mcp"
-       tools:
-         include:
-           - mempalace_status
-           - mempalace_search
-           - mempalace_add_drawer
-           - mempalace_get_drawer
-           - mempalace_diary_write
-   ```
-
-4. Add `mcp-mempalace` to the existing `platform_toolsets.cli` list:
-
-   ```yaml
-   platform_toolsets:
-     cli:
-       - hermes-cli
-       - mcp-mempalace
-   ```
-
-   Add these entries to the existing lists in `config.yaml` without removing your other MCP servers or CLI toolsets.
-
-5. Click <i class="material-symbols-outlined">save</i> to save the changes.
-6. Open **Hermes CLI** from Launchpad. If a chat is open, enter `/exit` to return to the shell.
-:::
 
 ### Read the imported brief
 

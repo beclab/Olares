@@ -30,7 +30,7 @@ Hindsight 是开源的智能体记忆服务，让 AI 在不同对话中记住并
 
 ## 前提条件
 
-- Olares 1.12.8 或更高版本。旧版 Hermes Agent 支持 Olares 1.12.7。
+- Olares 1.12.8 或更高版本。
 - 能够访问 [Router](olares-router.md)，用于连接本地模型。
 - 已安装并配置 [Hermes Agent](hermes.md)，能够正常对话。
 - 以下模型：
@@ -74,10 +74,6 @@ Hindsight 的默认设置可直接连接 Router，无需填写模型地址或 Ro
    ```
 
 2. 从启动台打开 **Hermes Agent**。在对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
-
-   :::info 使用旧版 Hermes Agent
-   如果你使用的是 [Hermes Agent (Legacy)](hermes-legacy.md)，从启动台打开 **Hermes CLI**。如果已进入对话，输入 `/exit` 返回命令行。
-   :::
 
 3. 在终端中，将示例地址替换为刚复制的端点地址，运行以下命令检查连接。
 
@@ -153,13 +149,7 @@ Hermes 一次只能使用一个外部记忆服务。选择 Hindsight 会替换�
 
 如果你希望 Hermes 只在你明确要求时读写记忆，可以修改 Hindsight 插件的设置。
 
-1. 打开文件管理器，进入**数据**。如果使用默认配置，按下表找到对应的文件。
-
-   | 应用 | 文件路径 |
-   | --- | --- |
-   | Hermes Agent | `hermesagent2/agent/live/hindsight/config.json` |
-   | Hermes Agent (Legacy) | `hermesagent/home/hindsight/config.json` |
-
+1. 打开文件管理器，进入**数据** > **hermesagent2** > **agent** > **live** > **hindsight**，打开默认配置文件 `config.json`。
 2. 将 `auto_retain` 和 `auto_recall` 都设为 `false`。如果缺少某个字段，请添加该字段，保留其他设置。
 3. 保存文件。在终端中输入 `/exit`，再运行 `hermes` 使设置生效。
 
@@ -202,7 +192,7 @@ Hermes 一次只能使用一个外部记忆服务。选择 Hindsight 会替换�
 
 ### 选择 Hermes 使用的记忆库
 
-1. 打开对应版本的 [Hindsight 配置文件](#关闭自动记忆)。
+1. 打开 [Hindsight 配置文件](#关闭自动记忆)。
 2. 将 `bank_id` 设为 `"hermes-personal"`，将 `bank_id_template` 设为空字符串 `""`，让不同对话使用同一个记忆库。保留其他设置。
 3. 保存文件。在终端中输入 `/exit`，再运行 `hermes` 开始新对话。[保存一条信息](#手动保存和检索记忆)，确认它出现在 `hermes-personal` 中。
 

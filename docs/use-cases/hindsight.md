@@ -26,7 +26,7 @@ In this guide, you will learn how to:
 
 ## Prerequisites
 
-- Olares 1.12.8 or later (1.12.7 or later for Hermes Agent (Legacy)).
+- Olares 1.12.8 or later.
 - Access to [Router](olares-router.md) for local model connections.
 - [Hermes Agent](hermes.md) installed and configured to respond to messages.
 - The following models:
@@ -70,10 +70,6 @@ Hindsight connects to Router with its default settings. You do not need to enter
    ```
 
 2. Open **Hermes Agent** from Launchpad. In a chat, expand the right sidebar and click **+** > **Terminal**.
-
-   :::info Hermes Agent (Legacy)
-   If you use [Hermes Agent (Legacy)](hermes-legacy.md), open **Hermes CLI** from Launchpad. Enter `/exit` if a chat is already open.
-   :::
 
 3. In the terminal, replace the example URL with the endpoint you copied and run the health check.
 
@@ -149,13 +145,7 @@ A memory bank groups memories under one ID. By default, the plugin uses a bank n
 
 To save and recall information only on request, edit the Hindsight settings for your Hermes profile.
 
-1. Open Files and go to **Data**. For the default profile, open the file for your version of Hermes.
-
-   | App | File |
-   | --- | --- |
-   | Hermes Agent | `hermesagent2/agent/live/hindsight/config.json` |
-   | Hermes Agent (Legacy) | `hermesagent/home/hindsight/config.json` |
-
+1. In Files, open **Data** > **hermesagent2** > **agent** > **live** > **hindsight**. Open `config.json` for the default Hermes profile.
 2. Set `auto_retain` and `auto_recall` to `false`. Add either field if missing. Keep the other settings unchanged.
 3. Save the file. In the terminal, enter `/exit` and run `hermes` again to load the changes.
 
@@ -198,7 +188,7 @@ Use separate banks for different projects or users. Connect agents to the same b
 
 ### Choose the bank Hermes uses
 
-1. Open the [Hindsight configuration file](#turn-off-automatic-memory) for your version of Hermes.
+1. Open the [Hindsight configuration file](#turn-off-automatic-memory).
 2. Set `bank_id` to `"hermes-personal"` and `bank_id_template` to `""` so Hermes uses the same bank across conversations. Keep the other settings unchanged.
 3. Save the file. Enter `/exit` and run `hermes` again. [Save a fact](#save-and-recall-memories-manually) and check that it appears in `hermes-personal`.
 
