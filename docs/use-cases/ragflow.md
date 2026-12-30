@@ -24,12 +24,16 @@ Both apps require Olares 1.12.7 or later. Choose the instance that holds your do
 | **RAGFlow Shared** | An administrator installs one instance for the team and manages app access. Grant knowledge base access in RAGFlow. | **RAGFlow Shared MCP** |
 
 :::warning Upgrading a personal installation from 0.27.2 to 1.1.0
-Wait for document processing to finish, pause edits and scheduled imports, and back up the database, files, and credentials separately. The first start creates another backup and migrates your data. Check free space on both the app and database volumes using the [recovery guide](https://github.com/beclab/apps/blob/main/ragflow/RECOVERY.md).
+1. Wait for document processing to finish. Pause edits and scheduled imports.
+2. Back up your database, files, and credentials. Follow the [recovery guide](https://github.com/beclab/apps/blob/main/ragflow/RECOVERY.md) to check that the app and database volumes have room for the automatic backup and migration.
+3. After the upgrade, restart canceled parsing jobs and reconfigure files from legacy Tag datasets. For Tongyi-Qianwen, select your regional **Base URL** again under **Model providers** and save.
 
-If migration stalls, keep the app and backups intact. Do not downgrade the image or uninstall the app. Uninstalling can delete the database even if you keep the files.
+If migration stops, keep the app and backups intact. Do not downgrade or uninstall RAGFlow. Uninstalling can delete the database even if you keep the files.
 :::
 
-After upgrading, restart any canceled parsing jobs and reconfigure files from legacy Tag datasets. If you use Tongyi-Qianwen, select your regional **Base URL** again under **Model providers** and save. Older shared installations on chart 1.0.40 require a separate export and import plan.
+:::info RAGFlow Shared
+If you use the shared installation on chart 1.0.40, arrange a separate data export and import with your administrator.
+:::
 
 ## Enable MCP
 

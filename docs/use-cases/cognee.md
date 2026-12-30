@@ -156,8 +156,19 @@ Register Cognee as an MCP server in Lares, then ask a question that uses the `re
 
 ### Connect Hermes Agent
 
-These steps use [Hermes Agent (Legacy)](hermes-legacy.md). The new Hermes Agent uses a different data directory and terminal.
+Use [Hermes Agent](hermes.md) on Olares 1.12.8 or later. For [Hermes Agent (Legacy)](hermes-legacy.md), expand the instructions below.
 
+1. Open **Hermes Agent** from Launchpad. In a chat, expand the right sidebar and click **+** > **Terminal**.
+2. Replace `<mcp-url>` with the full Cognee MCP URL, including `/mcp`. Run the command in the terminal.
+
+   ```bash
+   hermes mcp add cognee --url "<mcp-url>"
+   ```
+
+3. When asked whether the server requires authentication, enter `n` for the default Olares setup.
+4. At the prompt to enable all tools, enter `select`. Keep only `recall` selected and confirm.
+
+:::details Connect Hermes Agent (Legacy)
 1. Open Files and go to **Data** > **hermesagent** > **home**.
 2. Double-click `config.yaml` and click the edit icon in the upper-right corner.
 3. Add the following connection under `mcp_servers`, replacing any existing `cognee` entry and keeping other entries unchanged. Replace `<mcp-url>` with the MCP URL obtained above. This example enables only the `recall` tool.
@@ -174,8 +185,9 @@ These steps use [Hermes Agent (Legacy)](hermes-legacy.md). The new Hermes Agent 
 4. Save the file changes.
 5. Open **Hermes CLI** from Launchpad.
 6. If a Hermes Agent session is open, enter `/exit` to return to the shell.
-7. Run `hermes` to start a new agent session and load the configuration. Use the same recall prompt as Lares.
-8. Compare the answer and the returned source text with the original documents you added.
+:::
+
+Run `hermes` to start a new chat. Send the same `recall` prompt as in the Lares example, then compare the answer and quoted passages with your original documents.
 
 ## Learn more
 

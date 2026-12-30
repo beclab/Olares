@@ -20,8 +20,6 @@ Hindsight 是开源的智能体记忆服务，让 AI 在不同对话中记住并
 
 本文以 Hermes Agent 为例，介绍如何保存信息、在新对话中检索记忆，以及控制何时保存记忆。
 
-本文的 Hermes 操作适用于 **Hermes Agent (Legacy)**。独立的 Hermes CLI 和 Hermes Dashboard 入口以及 `hermesagent/home` 目录都属于旧版应用。
-
 ## 学习目标
 
 本教程将介绍如何：
@@ -32,9 +30,9 @@ Hindsight 是开源的智能体记忆服务，让 AI 在不同对话中记住并
 
 ## 前提条件
 
-- 一台运行 Olares 1.12.7 或更高版本、具有足够磁盘空间和内存的 Olares 设备。
+- Olares 1.12.8 或更高版本。旧版 Hermes Agent 支持 Olares 1.12.7。
 - 能够访问 [Router](olares-router.md)，用于连接本地模型。
-- 已安装并配置 [Hermes Agent (Legacy)](hermes-legacy.md)，能够正常对话。
+- 已安装并配置 [Hermes Agent](hermes.md)，能够正常对话。
 - 以下模型：
 
   | 模型类型 | 模型 | 获取方式 |
@@ -75,7 +73,13 @@ Hindsight 的默认设置可直接连接 Router，无需填写模型地址或 Ro
    https://2b85162e1.laresprime.olares.com
    ```
 
-2. 从启动台打开 Hermes CLI，在 Hermes 中检查连接。将下面的示例地址替换为刚复制的端点地址，再运行：
+2. 从启动台打开 **Hermes Agent**。在对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
+
+   :::info 使用旧版 Hermes Agent
+   如果你使用的是 [Hermes Agent (Legacy)](hermes-legacy.md)，从启动台打开 **Hermes CLI**。如果已进入对话，输入 `/exit` 返回命令行。
+   :::
+
+3. 在终端中，将示例地址替换为刚复制的端点地址，运行以下命令检查连接。
 
    ```bash
    export HINDSIGHT_API_URL="https://your-hindsight-api-host"
@@ -92,11 +96,13 @@ Hindsight 的默认设置可直接连接 Router，无需填写模型地址或 Ro
 
 ## 连接 Hermes Agent
 
-Hindsight 插件让 Hermes 能够保存对话中的信息，并在后续对话中使用。
+:::warning 自动保存对话
+Hermes 一次只能使用一个外部记忆服务。选择 Hindsight 会替换当前服务，并默认自动保存对话。请用不含敏感信息的内容测试连接。配置完成后，你可以[关闭自动记忆](#关闭自动记忆)。
+:::
 
 每个记忆库（bank）都有自己的 ID，Hermes 通过它确定在哪里保存和检索记忆。插件默认使用名为 `hermes` 的记忆库。可以先使用这个库，需要区分项目或在智能体之间共享记忆时，再[创建或选择其他记忆库](#管理记忆库)。
 
-1. 在 Hermes CLI 中安装 Hindsight 插件：
+1. 在刚才的终端中安装 Hindsight 插件。
 
    ```bash
    hermes plugins install hindsight
@@ -119,58 +125,45 @@ Hindsight 插件让 Hermes 能够保存对话中的信息，并在后续对话�
    | API key | 按 **Enter** 跳过。 |
    | Starter memory template | 选择适合的模板，或选择 **Blank**，从空白记忆库开始。 |
 
-5. 从启动台打开 Hermes Dashboard，进入 **Plugins** 页面。在 **Runtime Provider Plugins** 下，确认 **Memory Provider** 为 `hindsight`，状态为 ready 或 active。
+5. 运行以下命令，检查记忆服务是否可用。
 
-   ![Hermes Plugins 页面中已启用的 Hindsight 记忆服务](/images/manual/use-cases/hindsight-hermes-provider-active.png#bordered)
+   ```bash
+   hermes memory status
+   ```
+
+   确认输出中的记忆服务为 `hindsight`，状态为 `Status: available`。
 
 ## 确认 Hermes 已保存记忆
 
-1. 在 Hermes CLI 或 Hermes Dashboard 中开始新对话，告诉它一条信息。例如：
+1. 在终端中运行 `hermes` 开始新对话，发送以下消息。
 
    ```text
    我在 Olares 上开发和部署应用。
    ```
 
-   Hermes 会自动通过 Hindsight 保存这条信息。
-
 2. 从启动台打开 Hindsight，选择 `hermes` 记忆库，等待这条信息出现。这表示 Hermes 已通过 Hindsight 保存了信息。
 
    ![hermes 记忆库中由 Hermes 自动保存的信息](/images/manual/use-cases/hindsight-hermes-auto-saved-memory.png#bordered)
+
+3. 在终端中输入 `/exit`，再运行 `hermes` 开始新对话。问“我在哪里开发和部署应用？”，检查回答中是否提到 Olares。
 
 ## 控制 Hermes 如何保存和检索记忆
 
 ### 关闭自动记忆
 
-Hermes 可以在每轮对话前自动检索记忆，并保存新的对话内容。
+如果你希望 Hermes 只在你明确要求时读写记忆，可以修改 Hindsight 插件的设置。
 
-若希望只在主动要求时读写记忆，关闭自动检索和自动保存：
+1. 打开文件管理器，进入**数据**。如果使用默认配置，按下表找到对应的文件。
 
-1. 在 Hermes Dashboard 的 **Plugins** 页面，确认选中的是刚才配置的 profile（配置档案）。
-2. 在 Hindsight 设置中，关闭 **Auto Recall** 和 **Auto Retain**。保持 **Mode**、**API URL** 和 **Bank ID** 不变。
-3. 点击 **Save**，刷新页面，确认两个开关仍处于关闭状态。
+   | 应用 | 文件路径 |
+   | --- | --- |
+   | Hermes Agent | `hermesagent2/agent/live/hindsight/config.json` |
+   | Hermes Agent (Legacy) | `hermesagent/home/hindsight/config.json` |
 
-:::details 找不到开关时，通过配置文件修改
-这些设置属于 Hermes Agent 中的 Hindsight 插件。
-
-1. 打开文件管理器，进入 **Data** > **hermesagent** > **home** > **hindsight**。
-
-2. 打开 `config.json`，添加或修改以下字段。保留其他字段，包括连接和记忆库设置：
-
-   ```json
-   {
-     "auto_retain": false,
-     "auto_recall": false
-   }
-   ```
-
-3. 保存文件。
-
-4. 开始新的 Hermes 对话，让修改生效。
-:::
+2. 将 `auto_retain` 和 `auto_recall` 都设为 `false`。如果缺少某个字段，请添加该字段，保留其他设置。
+3. 保存文件。在终端中输入 `/exit`，再运行 `hermes` 使设置生效。
 
 ### 手动保存和检索记忆
-
-在 Hermes CLI 或 Hermes Dashboard 中，可以让 Hermes 保存信息、检索信息，或结合已有记忆分析问题。
 
 1. 要保存一条信息或偏好，让 Hermes 使用 `hindsight_retain`：
 
@@ -192,7 +185,7 @@ Hermes 可以在每轮对话前自动检索记忆，并保存新的对话内容�
 
 4. 打开 Hindsight，选择 Hermes 使用的记忆库，默认为 `hermes`。确认部署偏好已出现在记忆库中。
 
-要让 Hermes 自动管理记忆，重新开启 **Auto Recall** 和 **Auto Retain**。
+如需恢复自动记忆，将这两个字段都改为 `true`，保存后重新启动终端对话。
 
 ## 管理记忆库
 
@@ -209,29 +202,9 @@ Hermes 可以在每轮对话前自动检索记忆，并保存新的对话内容�
 
 ### 选择 Hermes 使用的记忆库
 
-1. 打开 Hermes Dashboard，进入 **Plugins** 页面，在 **Runtime Provider Plugins** 下找到 Hindsight 设置。
-2. 将 **Bank ID** 设为 `hermes-personal`，保持 **Bank ID Template** 为空，以使用这个固定的记忆库。
-3. 点击 **Save**，刷新页面，确认记忆库 ID 已保存。
-4. 开始新的 Hermes 对话，[保存一条信息](#手动保存和检索记忆)，确认它出现在 `hermes-personal` 中。
-
-:::details 通过配置文件更换记忆库
-也可以在 Hindsight 插件的配置文件中更换记忆库。
-
-1. 打开文件管理器，进入 **Data** > **hermesagent** > **home** > **hindsight**。
-
-2. 打开 `config.json`，修改以下字段。将 `hermes-personal` 替换为你的记忆库 ID，保留其他字段，包括连接设置：
-
-   ```json
-   {
-     "bank_id": "hermes-personal",
-     "bank_id_template": ""
-   }
-   ```
-
-3. 保存文件。
-
-4. 开始新的 Hermes 对话，让修改生效。[保存一条信息](#手动保存和检索记忆)，确认它出现在所选记忆库中。
-:::
+1. 打开对应版本的 [Hindsight 配置文件](#关闭自动记忆)。
+2. 将 `bank_id` 设为 `"hermes-personal"`，将 `bank_id_template` 设为空字符串 `""`，让不同对话使用同一个记忆库。保留其他设置。
+3. 保存文件。在终端中输入 `/exit`，再运行 `hermes` 开始新对话。[保存一条信息](#手动保存和检索记忆)，确认它出现在 `hermes-personal` 中。
 
 ## 更换 Hindsight 使用的模型
 
@@ -323,7 +296,7 @@ Hindsight 收到的模型 API 密钥为空。
 
 ### 为什么 API 健康检查会显示登录提示？
 
-检查 Hindsight API 入口的[认证级别](../manual/olares/settings/manage-entrance.md#设置认证级别和模式)，确认设为**内部**。按[获取 Hindsight API 地址](#获取-hindsight-api-地址)中的步骤，在 Hermes CLI 中运行检查。从电脑访问入口时，开启 LarePass VPN。
+检查 Hindsight API 入口的[认证级别](../manual/olares/settings/manage-entrance.md#设置认证级别和模式)，确认设为**内部**。按[获取 Hindsight API 地址](#获取-hindsight-api-地址)中的步骤，在 Hermes 终端中运行检查。从电脑访问入口时，开启 LarePass VPN。
 
 ### 为什么 Hindsight 启动时报 `upstream_circuit_open`？
 
@@ -345,6 +318,6 @@ Hindsight 需要提取事实、计算嵌入向量，并在后台整理记忆。�
 
 ## 了解更多
 
-- [Hermes Agent (Legacy)](hermes-legacy.md)：配置智能体及其模型连接。
+- [Hermes Agent](hermes.md)：配置智能体及其模型连接。
 - [Olares Router](olares-router.md)：配置模型路由，了解认证方式。
 - [Hindsight 文档](https://hindsight.vectorize.io/)：了解记忆库、集成方式和 API 功能。

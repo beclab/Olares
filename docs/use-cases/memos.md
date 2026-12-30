@@ -14,13 +14,11 @@ doc_updated: "2026-12-30"
 
 Memos keeps short notes in a searchable timeline. Each note has its own visibility setting within the site.
 
+Memos requires Olares 1.12.7 or later.
+
 ## Set up your account
 
-:::details Before you upgrade
-Before upgrading, leave room for a copy of the affected files. If Memos fails to start after the upgrade, keep it installed and follow the [recovery guide](https://github.com/beclab/apps/blob/main/memos/RECOVERY.md).
-:::
-
-1. Install Memos from Market on Olares 1.12.7 or later. Open the app from Launchpad and create the first account, which manages the instance.
+1. Install Memos from Market. Open the app from Launchpad and create the first account, which manages the instance.
 2. Review registration settings before sharing the site. The [Olares entrance policy](../manual/olares/settings/manage-entrance.md) controls who can reach the site.
 
 ## Write and find a memo
@@ -31,3 +29,4 @@ Before upgrading, leave room for a copy of the affected files. If Memos fails to
 ## Learn more
 
 - [Get started with Memos](https://usememos.com/docs/getting-started)
+- [Recover Memos if it fails to start after an upgrade](https://github.com/beclab/apps/blob/main/memos/RECOVERY.md)

@@ -14,9 +14,11 @@ doc_updated: "2026-12-30"
 
 MTranServer translates text on your Olares device using the CPU. An Olares administrator installs the shared service. Its API entrance is hidden from Launchpad.
 
+MTranServer requires Olares 1.12.7 or later.
+
 ## Get the translation URL
 
-1. Install **MTranServer** from Market on Olares 1.12.7 or later. Wait for the installation to finish. Olares downloads the translation models during installation. You don't need a GPU or a Hugging Face token.
+1. Install **MTranServer** from Market. Wait for the installation to finish. Olares downloads the translation models during installation. You don't need a GPU or a Hugging Face token.
 2. In **Settings** > **Applications** > **MTranServer**, select **MTranServer API** under **Entrances**. Copy the HTTPS **Endpoint** for your account. The shared HTTP address is for apps running on Olares.
 3. Append `/imme` to the HTTPS address. The complete URL should look like `https://<mtranserver-host>/imme`.
 

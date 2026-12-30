@@ -14,13 +14,15 @@ doc_updated: "2026-12-30"
 
 ntfy delivers messages to everyone subscribed to a topic on the same server. Choose a long, random topic name and keep it private. Anyone who can reach this server and knows the topic may be able to read or send messages.
 
+ntfy requires Olares 1.12.7 or later.
+
 ## Get the ntfy server address
 
-:::details Before you upgrade
+:::warning Pause publishers before upgrading
 Resume ntfy if paused, then pause all publishers until the upgrade finishes. Leave room for a second copy of the database and unexpired attachments. If the upgrade stops, keep publishers paused while you retry.
 :::
 
-1. Install **ntfy** from Market on Olares 1.12.7 or later.
+1. Install **ntfy** from Market.
 2. In **Settings** > **Applications** > **ntfy**, open the entrance and copy the HTTPS **Endpoint**.
 3. On your Android phone, enable [LarePass VPN](../manual/larepass/private-network.md) and allow notifications for the [ntfy app](https://docs.ntfy.sh/subscribe/phone/).
 

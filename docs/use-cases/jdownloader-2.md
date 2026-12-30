@@ -14,9 +14,11 @@ doc_updated: "2026-12-30"
 
 JDownloader 2 saves downloads to `/output` by default. In Olares Files, the same folder is `Home/Downloads/jdownloader2`.
 
+JDownloader 2 requires Olares 1.12.7 or later.
+
 ## Check the download location
 
-1. Install **JDownloader 2** from Market on Olares 1.12.7 or later. Open it from Launchpad.
+1. Install **JDownloader 2** from Market. Open it from Launchpad.
 2. Add a direct link to a small file you have permission to download. In **LinkGrabber**, check the destination and start the download.
 3. Once the transfer finishes, look in `Home/Downloads/jdownloader2`, including any subfolder named after the package.
 

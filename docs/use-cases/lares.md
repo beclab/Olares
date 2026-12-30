@@ -73,7 +73,9 @@ When a local chat model shares a GPU with a media app on Olares One, wait for th
 ## Generate speech in a conversation
 
 1. In Router, open **Audio** and make sure a text-to-speech model is available. Under **Default models**, check that `default-tts` is **Callable**.
-2. In Lares, enter a request such as “Generate an audio clip that says ‘Welcome to our morning briefing.’”
+2. Send the following request to Lares.
+
+   > Read this sentence aloud: “Welcome to our morning briefing.”
 3. Play the audio attached to the reply.
 
 ## Add the capability you need

@@ -223,10 +223,6 @@ gpustack/bge-reranker-v2-m3-GGUF:Q8_0
 
 ### 使用 Ollama 配置模型 {#ollama}
 
-新建的 Ollama 实例共用已下载的模型和标签。删除标签前，请先确认其他实例是否还在使用它。删除后，所有实例都将失去该标签。
-
-如需访问私有模型，请新建实例，并在模型仓库中授权该实例的公钥。每个实例都有自己的密钥。打开文件管理器，进入该实例的数据目录，复制 `ollama/id_ed25519.pub` 的内容。请妥善保管私钥文件 `id_ed25519`，不要上传。
-
 从 Ollama 模型库选择模型及标签。`<model>` 为模型名称，`<tag>` 指定模型版本或量化类型。
 
 | 字段 | 格式与用途 |
@@ -267,6 +263,19 @@ OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAM
 - **OLLAMA_REQUIRED_GPU_MEMORY**：`23Gi`
 
 </details>
+
+:::warning 删除模型标签前
+新建的 Ollama 实例共用已下载的模型和标签。在一个实例中删除标签，其他实例也会失去该标签。删除前，请确认没有其他实例在使用它。
+:::
+
+:::tip 访问私有模型
+每个新实例都有独立的密钥对。创建实例后，请为该实例授权。
+
+1. 打开文件管理器，进入**数据**，找到该实例的目录。
+2. 复制 `ollama/id_ed25519.pub` 的内容，将公钥添加到模型仓库。
+
+请勿上传私钥文件 `id_ed25519`。
+:::
 
 ### 使用 SGLang 配置 Hugging Face 模型 {#sglang}
 
@@ -315,10 +324,16 @@ cyankiwi/Qwen3.5-9B-AWQ-4bit
 
 ### 使用 vLLM 配置 Hugging Face 模型 {#vllm}
 
-新建的实例支持 NVIDIA 显卡以及 AMD 和 Intel 独立显卡。更新 vLLM 引擎基座不会更改已有实例。新实例共用模型文件，配置各自独立。如需沿用旧实例 Cache 目录中的设置，请在新实例中重新配置。
+新建的 vLLM 实例支持 NVIDIA 显卡以及 AMD 和 Intel 独立显卡。
 
-:::details 在 NVIDIA 版 vLLM 0.35.0 中沿用旧配置
-从 `ENGINE_ARGS` 中移除 `--mamba-cache-mode`、`--disable-cascade-attn` 和 `--log-config-file`。如果自定义了 Python 3.12 二进制扩展，请针对 Python 3.14 重新编译。此版本不再支持 Mamba1 和 DBRX 模型。
+:::info 沿用旧实例的设置
+更新引擎基座不会更改已有实例。新实例共用模型文件，各自保留独立的配置。如需沿用旧实例的设置，请参照旧实例 Cache 目录中的配置，在新实例中重新设置。
+
+如果使用 NVIDIA 版 vLLM 0.35.0，启动实例前还需检查以下几项。
+
+- 确认模型受支持。此版本已不再支持 Mamba1 和 DBRX。
+- 从 `ENGINE_ARGS` 中移除 `--mamba-cache-mode`、`--disable-cascade-attn` 和 `--log-config-file`。
+- 如果使用了自定义的 Python 3.12 二进制扩展，请针对 Python 3.14 重新编译。
 :::
 
 选择 vLLM 支持的 Hugging Face 模型仓库，其中需包含 `.safetensors` 权重。`<repo>` 包含用户或组织名及仓库名。

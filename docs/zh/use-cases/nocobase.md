@@ -18,13 +18,15 @@ doc_updated: "2026-12-30"
 
 NocoBase 可以分别配置数据结构和操作界面。先定义数据表，再用表格区块展示记录。
 
+安装 NocoBase 需要 Olares 1.12.7 或更高版本。
+
 ## 修改管理员凭据
 
-:::details 升级前的准备
+:::info 升级所需空间
 如果升级需要复制文件，请先检查符号链接。除完整副本所需的空间外，还要预留副本大小的 10% 和额外的 64 MiB。
 :::
 
-1. 在 Olares 1.12.7 或更高版本的应用市场安装 NocoBase。从启动台打开应用，使用 [NocoBase 应用详情页](https://www.olares.com/market/app/market.olares/nocobase)中的初始账号和密码登录。
+1. 在应用市场安装 NocoBase。从启动台打开应用，使用 [NocoBase 应用详情页](https://www.olares.com/market/app/market.olares/nocobase)中的初始账号和密码登录。
 2. 邀请其他用户前，请先修改默认管理员邮箱和密码。
 
 ## 在页面上展示数据

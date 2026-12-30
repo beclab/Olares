@@ -31,7 +31,7 @@ Lares 是 Olares 官方 AI 助手。它使用 Router 连接的模型，并通过
 ## 前提条件
 
 - Olares 1.12.7 或更高版本。
-- 已从 Market 安装 Lares 0.28.0 和 Router。
+- 已从应用市场安装 Lares 0.28.0 和 Router。
 - 已安装支持工具调用的对话模型，且模型在 Router 中可用。本指南使用 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
 ## 了解 Lares 如何连接 Olares
@@ -76,7 +76,9 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 ## 在对话中生成语音
 
 1. 打开 Router 的 **Audio** 页面，确认有可用的语音合成模型。在 **Default models** 中确认 `default-tts` 显示 **Callable**。
-2. 在 Lares 中输入“请把这句话生成一段语音，内容是‘大家早上好，欢迎收听今天的简报。’”
+2. 向 Lares 发送以下请求。
+
+   > 请用语音朗读这句话：“大家早上好，欢迎收听今天的简报。”
 3. 播放回复中附带的音频。
 
 ## 添加所需能力

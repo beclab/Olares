@@ -219,10 +219,6 @@ gpustack/bge-reranker-v2-m3-GGUF:Q8_0
 
 ### Configure models with Ollama {#ollama}
 
-New Ollama instances share downloaded models and tags. Before deleting a tag, check whether other instances use it. Deleting the tag removes it for all of them.
-
-For a private model, create a new instance and authorize its public key in the model registry. Each instance has its own key. In Files, open the instance’s data directory and copy the contents of `ollama/id_ed25519.pub`. Keep the private key file `id_ed25519` on the device.
-
 Choose a model and tag from the Ollama library. `<model>` is the model name, and `<tag>` identifies its version or quantization.
 
 | Field | Format and purpose |
@@ -263,6 +259,19 @@ OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAM
 - **OLLAMA_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
+
+:::warning Before you delete a model tag
+New Ollama instances share downloaded models and tags. Deleting a tag removes it from every instance that shares it. Check which instances use the tag first.
+:::
+
+:::tip Access a private model
+Each new instance has its own key pair. After you create the instance:
+
+1. In Files, open **Data** and select the instance's directory.
+2. Copy the contents of `ollama/id_ed25519.pub` and add the public key to the model registry.
+
+Keep the private key (`id_ed25519`) on your device.
+:::
 
 ### Configure SGLang for Hugging Face models {#sglang}
 
@@ -311,10 +320,16 @@ This example uses `--reasoning-parser qwen3` to extract reasoning and `--tool-ca
 
 ### Configure vLLM for Hugging Face models {#vllm}
 
-New instances support NVIDIA GPUs and discrete AMD and Intel GPUs. Updating the vLLM base app leaves existing instances unchanged. New instances share model files but keep separate settings. If you used an older instance, reapply any settings you need from its Cache directory.
+New vLLM instances support NVIDIA GPUs and discrete AMD and Intel GPUs.
 
-:::details Reuse settings with vLLM 0.35.0 on NVIDIA
-Remove `--mamba-cache-mode`, `--disable-cascade-attn`, and `--log-config-file` from `ENGINE_ARGS`. Rebuild custom Python 3.12 binary extensions for Python 3.14. This version no longer supports Mamba1 or DBRX models.
+:::info Reuse settings from an existing instance
+Updating the base app leaves existing instances unchanged. New instances share model files but have separate settings. To reuse settings from the old instance's Cache directory, apply them to the new instance.
+
+For vLLM 0.35.0 on NVIDIA, check the following before you start the instance:
+
+- Choose a supported model. Mamba1 and DBRX are no longer supported.
+- Remove `--mamba-cache-mode`, `--disable-cascade-attn`, and `--log-config-file` from `ENGINE_ARGS`.
+- If you use custom Python 3.12 binary extensions, rebuild them for Python 3.14.
 :::
 
 Choose a Hugging Face repository with `.safetensors` weights supported by vLLM. `<repo>` includes the user or organization and repository name.

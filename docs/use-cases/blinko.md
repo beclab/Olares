@@ -14,13 +14,11 @@ doc_updated: "2026-12-30"
 
 Blinko stores quick thoughts and longer notes on Olares. You can start writing without installing Ollama or connecting an AI provider.
 
+Blinko requires Olares 1.12.7 or later.
+
 ## Create a note
 
-:::details Before you upgrade
-Before upgrading, leave room for a copy of the affected files. If Blinko fails to start after the upgrade, keep it installed and follow the [recovery guide](https://github.com/beclab/apps/blob/main/blinko/RECOVERY.md).
-:::
-
-1. Install **Blinko** from Market on Olares 1.12.7 or later. Open it from Launchpad and follow the prompts to create your account or sign in.
+1. Install **Blinko** from Market. Open it from Launchpad and follow the prompts to create your account or sign in.
 2. Choose **Blinko** for a quick thought or **Note** for a longer entry you want to keep. Write a few words and save the entry.
 3. Reload the page and search for a phrase you wrote to find the entry again.
 
@@ -33,3 +31,4 @@ Before upgrading, leave room for a copy of the affected files. If Blinko fails t
 
 - [Choose between Blinko and Note](https://docs.blinko.space/en/how-to-use/blinko-or-note)
 - [Configure AI and embedding models](https://docs.blinko.space/en/how-to-use/ai/ai-setting)
+- [Recover Blinko if it fails to start after an upgrade](https://github.com/beclab/apps/blob/main/blinko/RECOVERY.md)

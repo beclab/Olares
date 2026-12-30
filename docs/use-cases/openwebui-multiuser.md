@@ -14,7 +14,9 @@ doc_updated: "2026-12-30"
 
 Configure additional user accounts in Open WebUI to share your local models and AI resources. This configuration enables multiple people to use the same Open WebUI instance on your Olares device using their own separate accounts.
 
-In Open WebUI 0.14.2, everyone with access to a shared folder can see the memories stored in it. Review the folder’s memories before inviting members. Keep private memories outside shared folders.
+:::warning Shared memories
+In Open WebUI 0.14.2, all members of a shared folder can read its memories. Remove private information before inviting anyone.
+:::
 
 ## Learning objectives
 

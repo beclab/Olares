@@ -14,9 +14,11 @@ doc_updated: "2026-12-30"
 
 DeepSeek-OCR2 WebUI V3 runs OCR on your Olares GPU. You can start with a single image to check recognition before processing a PDF.
 
+DeepSeek-OCR2 WebUI V3 requires Olares 1.12.7 or later.
+
 ## Start the shared service
 
-1. Ask an administrator to install **DeepSeek-OCR2 WebUI V3** from Market on Olares 1.12.7 or later. Check the GPU and memory requirements for your device in Market.
+1. Ask an administrator to install **DeepSeek-OCR2 WebUI V3** from Market. Check the GPU and memory requirements for your device in Market.
 2. Open the [shared app](../manual/olares/market/shared-apps.md) from Launchpad. Wait for the download page to switch to the recognition interface. If the download fails, ask the administrator to check [Hugging Face access](../manual/hugging-face-access.md) in Olares.
 
 ## Check the recognized text

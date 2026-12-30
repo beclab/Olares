@@ -14,9 +14,11 @@ doc_updated: "2026-12-30"
 
 MeTube downloads media on your Olares device. Both audio and video go to Home/Downloads by default.
 
+MeTube requires Olares 1.12.7 or later.
+
 ## Start a download
 
-1. Install Metube from Market on Olares 1.12.7 or later. Open it from Launchpad.
+1. Install MeTube from Market. Open it from Launchpad.
 2. Paste a link to media you own or have permission to download. Choose the video format or audio-only output and add it to the queue.
 
 ## Locate the file

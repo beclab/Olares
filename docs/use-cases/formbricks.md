@@ -14,9 +14,11 @@ doc_updated: "2026-12-30"
 
 A link survey lets people submit feedback in a browser without embedding a form in your site.
 
+Formbricks requires Olares 1.12.7 or later.
+
 ## Create the survey
 
-1. Install Formbricks from Market on Olares 1.12.7 or later. Open it from Launchpad, register an account, and complete the organization and project setup.
+1. Install Formbricks from Market. Open it from Launchpad, register an account, and complete the organization and project setup.
 2. Create a link survey with one question, such as which topic to cover at a workshop. Preview the answer choices and publish the survey.
 
 ## Check access and responses

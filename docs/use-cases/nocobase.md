@@ -14,13 +14,15 @@ doc_updated: "2026-12-30"
 
 NocoBase separates the structure of your data from the pages people use to edit it. Start with a collection and a table block.
 
+NocoBase requires Olares 1.12.7 or later.
+
 ## Secure the administrator account
 
-:::details Before you upgrade
+:::info Disk space for upgrades
 If the upgrade needs to copy your files, check any symbolic links first. Leave enough space for one full copy plus 10% of its size and another 64 MiB.
 :::
 
-1. Install NocoBase from Market on Olares 1.12.7 or later. Open the app from Launchpad and sign in with the initial credentials in the [NocoBase listing](https://www.olares.com/market/app/market.olares/nocobase).
+1. Install NocoBase from Market. Open the app from Launchpad and sign in with the initial credentials in the [NocoBase listing](https://www.olares.com/market/app/market.olares/nocobase).
 2. Change the default administrator email and password before inviting users.
 
 ## Show data on a page
