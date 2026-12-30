@@ -52,27 +52,14 @@ automountServiceAccountToken: false
 {{- range $ns := list .Release.Namespace $namespace }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: jfsnotify-proxy
-  namespace: {{ $ns }}
-rules:
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [get]
-  - apiGroups: [sys.bytetrade.io]
-    resources: [fswatchers]
-    verbs: [get, create, update, delete]
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: jfsnotify-proxy
+  name: olares-jfsnotify-proxy
   namespace: {{ $ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: jfsnotify-proxy
+  kind: ClusterRole
+  name: olares-jfsnotify-proxy
 subjects:
   - kind: ServiceAccount
     name: jfsnotify-proxy

@@ -64,7 +64,37 @@ spec:
           (!request.namespace.matches('^(os-|kube-|kubesphere-|user-|default$|kubekey-system$)') &&
            namespaceObject.metadata.labels['applications.app.bytetrade.io/install_user'] != '' &&
            namespaceObject.metadata.labels['applications.app.bytetrade.io/name'] != '')))
+      reason: Forbidden
       message: Helm history access must be local to a verified release namespace.
+    - expression: >-
+        object.roleRef.kind != 'ClusterRole' || !(object.roleRef.name in ['olares-tenant-inputs', 'olares-tenant-cleanup']) ||
+        (request.resource.resource == 'rolebindings' && namespaceObject != null &&
+         request.namespace == 'user-system-' + namespaceObject.metadata.labels['bytetrade.io/ns-owner'] &&
+         namespaceObject.metadata.labels['bytetrade.io/ns-type'] == 'user-internal' &&
+         (object.roleRef.name == 'olares-tenant-inputs' ?
+          namespaceObject.metadata.annotations[?'access.olares.io/owner-uid'].orValue('') != '' :
+          (!('access.olares.io/owner-uid' in namespaceObject.metadata.annotations) &&
+           namespaceObject.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}' &&
+           namespaceObject.metadata.labels['access.olares.io/network-uid'] == dyn(namespaceObject.metadata)['uid'])) &&
+         object.metadata.name == object.roleRef.name &&
+         object.metadata.annotations['access.olares.io/namespace-uid'] == dyn(namespaceObject.metadata)['uid'] &&
+         size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+         object.subjects[0].name == 'app-service' && object.subjects[0].namespace == 'os-framework')
+      reason: Forbidden
+      message: Tenant input access must be local to the current user-system namespace.
+    - expression: >-
+        object.roleRef.kind != 'ClusterRole' || object.roleRef.name != 'olares-jfsnotify-proxy' ||
+        (request.resource.resource == 'rolebindings' && namespaceObject != null &&
+         object.metadata.name == object.roleRef.name &&
+         size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+         object.subjects[0].name == 'jfsnotify-proxy' &&
+         object.subjects[0].namespace == 'user-system-' + namespaceObject.metadata.labels['bytetrade.io/ns-owner'] &&
+         namespaceObject.metadata.annotations['access.olares.io/owner-uid'] != '' &&
+         ((request.namespace == object.subjects[0].namespace && namespaceObject.metadata.labels['bytetrade.io/ns-type'] == 'user-internal') ||
+          (request.namespace == 'user-space-' + namespaceObject.metadata.labels['bytetrade.io/ns-owner'] &&
+           namespaceObject.metadata.annotations['access.olares.io/runtime-tenant'] == '{{ $id.uid }}')))
+      reason: Forbidden
+      message: Only the tenant's JuiceFS proxy may receive its local watcher role.
     - expression: >-
         object.roleRef.kind != 'ClusterRole' ||
         !(object.roleRef.name in ['olares-network-writer','olares-mesh-observer','olares-shared-listener']) ||
@@ -116,6 +146,12 @@ spec:
           (request.operation == 'UPDATE' && variables.prior == variables.tenant &&
            object.metadata.annotations['access.olares.io/owner-uid'] == oldObject.metadata.annotations['access.olares.io/owner-uid'])))
       message: Only the user controller can reserve a new runtime tenant.
+    - expression: >-
+        !variables.installer || oldObject == null || !object.metadata.name.startsWith('user-system-') ||
+        (has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/owner-uid'].orValue('') : '') ==
+        (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/owner-uid'].orValue('') : '')
+      reason: Forbidden
+      message: The installer cannot replace or adopt an existing user-system identity.
     - expression: >-
         !variables.installer || oldObject == null ||
         (has(object.metadata.labels) ? object.metadata.labels[?'access.olares.io/network-uid'].orValue('') : '') ==

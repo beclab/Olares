@@ -43,7 +43,7 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     {{- if (default dict .Values.traffic).accessMode }}
-    resourceNames: [olares-application-releases, olares-network-writer, olares-mesh-observer, olares-shared-listener]
+    resourceNames: [olares-application-releases, olares-network-writer, olares-mesh-observer, olares-shared-listener, olares-tenant-inputs, olares-tenant-cleanup, olares-jfsnotify-proxy]
     {{- else }}
     resourceNames: [olares-application-releases]
     {{- end }}

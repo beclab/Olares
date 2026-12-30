@@ -21,12 +21,36 @@ func ReleaseNamespace(name string) bool {
 // Helm stores release history in Secrets. Bind that access locally, never
 // through the app-service ClusterRole, and never replace a foreign binding.
 func BindRelease(ctx context.Context, c client.Client, ns *core.Namespace, app, owner string) error {
-	const role = "olares-application-releases"
 	tenant := ns.Name == "user-space-"+owner && ns.Labels["bytetrade.io/ns-owner"] == owner && ns.Annotations["access.olares.io/owner-uid"] != "" && ns.Annotations["access.olares.io/runtime-tenant"] != ""
 	application := ReleaseNamespace(ns.Name) && app != "" && ns.Labels[constants.ApplicationNameLabel] == app && ns.Labels[constants.ApplicationInstallUserLabel] == owner
 	if owner == "" || ns.UID == "" || ns.DeletionTimestamp != nil || !application && !tenant || ns.Labels["bytetrade.io/ns-owner"] != "" && ns.Labels["bytetrade.io/ns-owner"] != owner {
 		return errors.New("unverified release namespace")
 	}
+	return bindInstaller(ctx, c, ns, "olares-application-releases")
+}
+
+// BindTenantInputs grants no Helm history or Secret enumeration in user-system.
+func BindTenantInputs(ctx context.Context, c client.Client, ns *core.Namespace, owner, uid string) error {
+	if owner == "" || uid == "" || ns.Name != "user-system-"+owner || ns.UID == "" || ns.DeletionTimestamp != nil ||
+		ns.Labels["bytetrade.io/ns-owner"] != owner || ns.Labels["bytetrade.io/ns-type"] != "user-internal" || ns.Annotations["access.olares.io/owner-uid"] != uid {
+		return errors.New("unverified tenant input namespace")
+	}
+	return bindInstaller(ctx, c, ns, "olares-tenant-inputs")
+}
+
+// BindTenantCleanup is only for enrolled namespaces predating the owner UID.
+// Never give an upgraded tenant the runtime installer's read or write access.
+func BindTenantCleanup(ctx context.Context, c client.Client, ns *core.Namespace, owner, installation string) error {
+	if _, pinned := ns.Annotations["access.olares.io/owner-uid"]; pinned || installation == "" || owner == "" ||
+		ns.Name != "user-system-"+owner || ns.UID == "" || ns.DeletionTimestamp != nil || ns.Labels["bytetrade.io/ns-owner"] != owner ||
+		ns.Labels["bytetrade.io/ns-type"] != "user-internal" || ns.Annotations["access.olares.io/network-installation"] != installation ||
+		ns.Labels["access.olares.io/network-uid"] != string(ns.UID) {
+		return errors.New("unverified tenant cleanup namespace")
+	}
+	return bindInstaller(ctx, c, ns, "olares-tenant-cleanup")
+}
+
+func bindInstaller(ctx context.Context, c client.Client, ns *core.Namespace, role string) error {
 	want := rbac.RoleBinding{ObjectMeta: meta.ObjectMeta{Name: role, Namespace: ns.Name, Annotations: map[string]string{"access.olares.io/namespace-uid": string(ns.UID)}},
 		RoleRef:  rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role},
 		Subjects: []rbac.Subject{{Kind: "ServiceAccount", Namespace: "os-framework", Name: "app-service"}}}

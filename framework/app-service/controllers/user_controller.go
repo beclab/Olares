@@ -9,6 +9,7 @@ import (
 	"time"
 
 	natsevent "github.com/beclab/Olares/framework/app-service/pkg/event"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	traffic "github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/controller"
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
@@ -534,8 +535,9 @@ func (r *UserController) createNamespace(ctx context.Context, user *iamv1alpha2.
 		return err
 	}
 
+	var live client.Client
 	if pin != "" {
-		live, err := client.New(r.KubeConfig, client.Options{Scheme: r.Scheme()})
+		live, err = client.New(r.KubeConfig, client.Options{Scheme: r.Scheme()})
 		if err != nil {
 			return err
 		}
@@ -556,10 +558,21 @@ func (r *UserController) createNamespace(ctx context.Context, user *iamv1alpha2.
 			},
 		},
 	}
+	if pin != "" {
+		userSystemNamespace.Labels = map[string]string{security.NamespaceTypeLabel: security.Internal, security.NamespaceOwnerLabel: user.Name}
+		userSystemNamespace.Annotations[traffic.TenantUID] = string(user.UID)
+	}
 	err = r.Create(ctx, &userSystemNamespace)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
 		klog.Errorf("failed to create user-system namespace %v", err)
 		return err
+	}
+	if live != nil {
+		var system corev1.Namespace
+		if err := live.Get(ctx, client.ObjectKey{Name: userSystemNs}, &system); err != nil {
+			return err
+		}
+		return mesh.BindTenantInputs(ctx, live, &system, user.Name, string(user.UID))
 	}
 	return nil
 }

@@ -56,6 +56,9 @@ func workloadIdentity(ctx context.Context, c client.Reader, ns *core.Namespace, 
 		return "", fmt.Errorf("%w: workload tenant namespace changed", errRetired)
 	}
 	if ns.Name == "user-system-"+owner && ns.Labels[security.NamespaceTypeLabel] == security.Internal {
+		if uid, ok := ns.Annotations[TenantUID]; ok && uid != string(u.UID) {
+			return "", fmt.Errorf("%w: user system owner changed", errRetired)
+		}
 		if creator, ok := ns.Annotations["kubesphere.io/creator"]; !ok || creator != "" && creator != owner {
 			return "", fmt.Errorf("%w: missing user system registration", errRetired)
 		}
@@ -190,6 +193,9 @@ func EnrollWorkload(ctx context.Context, c client.Client, ns *core.Namespace, pi
 		}
 	}
 	if bound {
+		if ns.Name == "user-system-"+owner && ns.Annotations[TenantUID] == "" {
+			return mesh.BindTenantCleanup(ctx, c, ns, owner, string(pin))
+		}
 		return nil
 	}
 	if ns.Annotations == nil {
