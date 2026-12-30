@@ -58,7 +58,15 @@ func (s *Server) ServerRun() {
 	// middleware to allow all clients to communicate using http and allow cors
 	app.Use(cors.New())
 
-	meshEnabled := os.Getenv("TRAFFIC_MIDDLEWARE") == "true"
+	s.registerRoutes(app, os.Getenv("TRAFFIC_MIDDLEWARE") == "true")
+	s.app = app
+	err = app.Listen(":9080")
+	if err != nil {
+		klog.Fatal(err)
+	}
+}
+
+func (s *Server) registerRoutes(app *fiber.App, meshEnabled bool) {
 	adminGuard := func(ctx *fiber.Ctx) error {
 		if meshEnabled {
 			return middleware.DesktopPeer(ctx)
@@ -78,6 +86,7 @@ func (s *Server) ServerRun() {
 	list := middleware.GetUserInfo(s.KubeConfig, middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewaresAll))
 	if meshEnabled {
 		app.Get("/middleware/v1/list", middleware.DesktopInventory, list)
+		app.Get("/middleware/v1/requests", middleware.DesktopInventory, requests)
 		app.Get("/middleware/v1/requests/summary", middleware.DesktopInventory, requests)
 	} else {
 		app.Get("/middleware/v1/list", list)
@@ -87,12 +96,6 @@ func (s *Server) ServerRun() {
 		middleware.RequireAdmin(s.KubeConfig, s.handleScaleMiddleware)))
 	app.Post("/middleware/v1/:middleware/password", adminGuard, middleware.GetUserInfo(s.KubeConfig,
 		middleware.RequireAdmin(s.KubeConfig, s.handleUpdateMiddlewareAdminPassword)))
-
-	s.app = app
-	err = app.Listen(":9080")
-	if err != nil {
-		klog.Fatal(err)
-	}
 }
 
 func (s *Server) Shutdown() {

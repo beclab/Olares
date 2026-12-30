@@ -40,8 +40,13 @@ func DesktopPeer(c *fiber.Ctx) error {
 }
 
 func DesktopInventory(c *fiber.Ctx) error {
-	if c.Method() != "GET" || (c.OriginalURL() != "/middleware/v1/list" && c.OriginalURL() != "/middleware/v1/requests/summary") {
+	if c.Method() != "GET" {
 		return fiber.ErrForbidden
 	}
-	return DesktopPeer(c)
+	switch c.OriginalURL() {
+	case "/middleware/v1/list", "/middleware/v1/requests", "/middleware/v1/requests/summary":
+		return DesktopPeer(c)
+	default:
+		return fiber.ErrForbidden
+	}
 }

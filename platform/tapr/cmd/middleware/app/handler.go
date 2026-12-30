@@ -107,6 +107,12 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 		filterType = aprv1.MiddlewareType(queryType)
 	}
 
+	// Control Hub displays the credentials from the full administrator response.
+	// The summary endpoint must never resolve credential references.
+	includePasswords := ctx.Route().Path == "/middleware/v1/requests"
+	if includePasswords {
+		ctx.Set(fiber.HeaderCacheControl, "no-store")
+	}
 	infos := make([]*MiddlewareRequestInfo, 0, len(middlewares))
 	for _, m := range middlewares {
 		// Optional filter by middleware type via query parameter
@@ -174,9 +180,8 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 			}
 
 		}
-		// The Mesh inventory never resolves credential references.
 		var pwd string
-		if ctx.Route().Path == "/middleware/v1/requests" && credential != nil {
+		if includePasswords && credential != nil {
 			pwd, err = credential.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
 			if err != nil {
 				return err
