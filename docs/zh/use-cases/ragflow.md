@@ -1,13 +1,13 @@
 ---
 outline: [2, 3]
-description: 在 Olares 中开启 RAGFlow 的独立 MCP 入口，用 RAGFlow API 密钥连接客户端并检查知识库检索工具。
+description: 在 Olares 上将 RAGFlow 个人版或 RAGFlow Shared 接入 MCP 客户端，使用 API 密钥连接并检查知识库检索。
 head:
   - - meta
     - name: keywords
-      content: "Olares, RAGFlow, MCP, 知识检索, API 密钥"
-app_version: "1.0.38"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+      content: "Olares, RAGFlow, RAGFlow Shared, MCP, 知识检索, API 密钥"
+app_version: "1.0.41"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -16,21 +16,38 @@ doc_updated: "2026-12-22"
 
 # 将 RAGFlow 接入 MCP 客户端
 
-RAGFlow 在 Olares 上有两个入口。通过 **RAGFlow** 网页入口管理知识库，通过 **RAGFlow MCP** 入口连接 AI 助手。MCP 服务默认关闭。
+通过 MCP 客户端，你可以直接检索 RAGFlow 知识库。MCP 入口默认关闭，不显示在启动台中。
+
+## 选择应用
+
+两个应用均要求 Olares 1.12.7 或更高版本。请选择存放目标文档的应用。两个应用的账号、数据和 API 密钥相互独立。
+
+| 应用 | 安装和授权 | MCP 入口 |
+| --- | --- | --- |
+| **RAGFlow** | 自行从应用市场安装个人实例。 | **RAGFlow MCP** |
+| **RAGFlow Shared** | 管理员为团队安装一个实例并管理应用访问权限。知识库权限在 RAGFlow 中设置。 | **RAGFlow Shared MCP** |
+
+:::warning 从个人版 0.27.2 升级到 1.1.0
+等文档处理完成后，暂停编辑和定时导入，单独备份数据库、文件和凭据。升级后首次启动时，应用会自动创建另一份备份并迁移数据。请参照[恢复指南](https://github.com/beclab/apps/blob/main/ragflow/RECOVERY.md)检查应用和数据库所在存储卷的可用空间。
+
+若迁移中断，请保留应用和备份，不要降级镜像或卸载应用。即使选择保留文件，卸载也可能删除数据库。
+:::
+
+升级后，请重新启动被取消的解析任务，并重新配置旧版 Tag 数据集中的标签文件。如果使用通义千问，请在**模型提供商**中重新选择所在区域的 **Base URL** 并保存。旧共享实例（Chart 1.0.40）需要单独安排数据导出和导入。
 
 ## 开启 MCP
 
-1. 在 Olares 1.12.7 或更高版本的应用市场安装 **RAGFlow**，从启动台打开应用，注册或登录账号。
-2. 点击头像进入个人设置，打开 **API** 页面。使用有权访问知识库的账号[创建 RAGFlow API 密钥](https://ragflow.io/docs/acquire_ragflow_api_key)。
-3. 在 Olares 设置中打开 [RAGFlow 的环境变量](../manual/olares/settings/manage-app-env.md)，将 `MCP_ENABLED` 设为 `true`，保存后等待应用重启。
-4. 打开**设置** > **应用** > **RAGFlow** > **入口**，选择 **RAGFlow MCP**，复制**端点**中的 HTTPS 地址。这个入口不会显示在启动台。如果刚升级应用，也请核对当前网页入口，原来的地址可能已变更。
+1. 从启动台打开所选应用，登录或注册账号。如果是新建的知识库，请先配置对话和嵌入模型，再上传并解析文档。
+2. 打开账号菜单，选择 **API**。使用有权访问知识库的账号[创建 API 密钥](https://ragflow.io/docs/acquire_ragflow_api_key)。
+3. 在 Olares 设置中打开所选应用的[环境变量](../manual/olares/settings/manage-app-env.md)，将 `MCP_ENABLED` 设为 `true`，保存后等待应用重启。如果使用 **RAGFlow Shared**，请联系管理员完成这一步。
+4. 前往**设置** > **应用**，选择对应应用，打开**入口**。找到上表中的 MCP 入口，复制**端点**中的 HTTPS 地址。如果你无权查看这些设置，请联系管理员获取地址。
 
 ## 连接客户端并检查检索工具
 
 1. 使用桌面客户端时，先开启 [LarePass VPN](../manual/larepass/private-network.md)。添加 Streamable HTTP 服务器，地址填 `https://<ragflow-mcp-host>/mcp`，将域名替换为 MCP 端点的域名。使用 SSE 客户端时，将末尾路径改为 `/sse`。
 2. 将 `Authorization` 请求头设为 `Bearer <ragflow-api-key>`，把 `<ragflow-api-key>` 替换为刚创建的 RAGFlow 密钥。保存并刷新工具列表。
-3. 确认列表中出现 `ragflow_retrieval`。如果知识库中已有完成索引的文档，可以让助手查找其中的一条具体信息。
+3. 确认列表中出现 `ragflow_retrieval`。如果知识库中已有完成索引的文档，请让助手查找其中一条具体信息。确认助手调用了 `ragflow_retrieval`，再将返回的段落与原文对照。
 
 ## 了解更多
 
-- [选择 RAGFlow MCP 端点并配置认证](https://ragflow.io/docs/use_ragflow_as_mcp_server#choose-an-endpoint)
+- [选择 RAGFlow MCP 端点并配置认证](https://ragflow.io/docs/v1.1.0/use_ragflow_as_mcp_server#choose-an-endpoint)
