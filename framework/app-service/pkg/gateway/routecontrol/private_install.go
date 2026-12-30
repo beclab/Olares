@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -243,10 +244,22 @@ func bindPrivateRole(ctx context.Context, c client.Client, id meta.ObjectMeta, r
 
 // Only retry objects whose exact generation and authorization match.
 func ensurePrivateObject(ctx context.Context, c client.Client, want client.Object) error {
+	return retry.OnError(retry.DefaultRetry, func(err error) bool {
+		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+	}, func() error {
+		return reconcilePrivateObject(ctx, c, want)
+	})
+}
+
+func reconcilePrivateObject(ctx context.Context, c client.Client, want client.Object) error {
 	live := want.DeepCopyObject().(client.Object)
 	err := c.Get(ctx, client.ObjectKeyFromObject(want), live)
 	if apierrors.IsNotFound(err) {
-		return c.Create(ctx, want)
+		if err := c.Create(ctx, live); err != nil {
+			return err
+		}
+		want.SetUID(live.GetUID())
+		return nil
 	}
 	if err != nil {
 		return err
@@ -257,7 +270,10 @@ func ensurePrivateObject(ctx context.Context, c client.Client, want client.Objec
 	// other pins, owner references, rules and subjects must still match.
 	pins := want.GetAnnotations()
 	current := live.GetAnnotations()
-	rebind := pins[keysPin] != "" && pins[namespacePin] != "" && current[namespacePin] != "" &&
+	// Ordinary entries bind the same auth service without a Shared receiver.
+	ordinary := want.GetObjectKind().GroupVersionKind() == referenceGrantGVK && want.GetNamespace() == authNamespace &&
+		pins[installationKey] != "" && pins[managerPin] != "" && pins[ownerPin] != "" && pins[authPin] != ""
+	rebind := (pins[keysPin] != "" || ordinary) && pins[namespacePin] != "" && current[namespacePin] != "" &&
 		current[namespacePin] != pins[namespacePin] && (want.GetNamespace() == authNamespace || want.GetNamespace() == entryControl)
 	if rebind {
 		current = maps.Clone(current)
@@ -292,6 +308,18 @@ func ensurePrivateObject(ctx context.Context, c client.Client, want client.Objec
 		return conflict
 	}
 	if rebind {
+		// A delayed retry for a retired namespace must not roll back a newer grant.
+		name := strings.TrimPrefix(want.GetName(), PrivatePrefix)
+		if want.GetObjectKind().GroupVersionKind() == referenceGrantGVK {
+			name = strings.TrimPrefix(want.GetName(), "entry-auth-")
+		}
+		var ns core.Namespace
+		if err := c.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
+			return err
+		}
+		if string(ns.UID) != pins[namespacePin] || ns.DeletionTimestamp != nil {
+			return conflict
+		}
 		live.SetAnnotations(current)
 		if err := c.Update(ctx, live); err != nil {
 			return err
