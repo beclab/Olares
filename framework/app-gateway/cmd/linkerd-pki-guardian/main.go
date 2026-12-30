@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-gateway/pkg/entrypki"
 	"github.com/beclab/Olares/framework/app-gateway/pkg/linkerdpki"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -103,6 +104,11 @@ func run() error {
 	probes := linkerdpki.NewProbeState(interval)
 	metrics := linkerdpki.NewMetrics()
 	ctrl := linkerdpki.NewController(cl, ns, interval, probes, metrics)
+	enabled, err := entryEnabled(os.LookupEnv("TRAFFIC_ENTRY_MTLS"))
+	if err != nil {
+		return err
+	}
+	ctrl.WithEntryMTLS(enabled, entrypki.DefaultNamespace)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/startupz", probes.StartupHandler)
@@ -155,6 +161,15 @@ func buildClient() (client.Client, error) {
 		return nil, fmt.Errorf("build client: %w", err)
 	}
 	return cl, nil
+}
+
+// Only releases with the dedicated signer and reader roles may start the
+// Entry worker. Keep the existing Linkerd-only installation inert.
+func entryEnabled(value string, present bool) (bool, error) {
+	if present && value != "true" {
+		return false, errors.New("TRAFFIC_ENTRY_MTLS must be true when set")
+	}
+	return present, nil
 }
 
 func parseInterval(raw string) (time.Duration, error) {

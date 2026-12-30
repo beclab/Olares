@@ -1,3 +1,4 @@
+{{- $entry := dig "traffic" "entryMTLS" false (merge (dict) .Values) }}
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy
 metadata:
@@ -11,12 +12,19 @@ spec:
   provider:
     type: Kubernetes
     kubernetes:
+      {{- if $entry }}
+      envoyServiceAccount:
+        name: app-gateway-proxy
+      envoyService:
+        type: ClusterIP
+      {{- end }}
       envoyDeployment:
         pod:
           priorityClassName: system-cluster-critical
           annotations:
             linkerd.io/inject: enabled
-            config.linkerd.io/opaque-ports: "10080,19001"
+            config.linkerd.io/proxy-enable-native-sidecar: "true"
+            config.linkerd.io/opaque-ports: "10080,19001{{ if $entry }},8443,9444{{ end }}"
   telemetry:
     accessLog:
       settings:
@@ -24,7 +32,7 @@ spec:
             type: JSON
             json:
               authority: '%REQ(:AUTHORITY)%'
-              path: '%REQ(:PATH)%'
+              path: '%REQ_WITHOUT_QUERY(:PATH)%'
               method: '%REQ(:METHOD)%'
               rid: '%REQ(X-REQUEST-ID)%'
               up_cluster: '%UPSTREAM_CLUSTER%'

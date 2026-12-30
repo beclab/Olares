@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	core "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -14,6 +15,7 @@ import (
 
 func TestEnsureAppGatewayMeshNetworkPolicies(t *testing.T) {
 	scheme := runtime.NewScheme()
+	_ = core.AddToScheme(scheme)
 	_ = networkingv1.AddToScheme(scheme)
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
 

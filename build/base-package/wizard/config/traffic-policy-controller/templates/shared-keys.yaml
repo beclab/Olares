@@ -1,0 +1,125 @@
+{{- if .Values.accessMode }}
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+{{- $installer := include "traffic.installer" . }}
+{{- with lookup "v1" "ConfigMap" "os-app-access" "shared-user-auth-jwks" }}
+{{- $annotations := default dict .metadata.annotations }}
+{{- if or $.Release.IsInstall .metadata.deletionTimestamp
+    (ne (index $annotations "access.olares.io/installation") $id.uid)
+    (ne (index $annotations "meta.helm.sh/release-name") $.Release.Name)
+    (ne (index $annotations "meta.helm.sh/release-namespace") $.Release.Namespace)
+    (ne (index (default dict .metadata.labels) "app.kubernetes.io/managed-by") "Helm") }}
+{{- fail "cannot adopt an existing Shared key projection" }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shared-user-auth-jwks
+  namespace: os-app-access
+  annotations:
+    access.olares.io/installation: {{ $id.uid | quote }}
+    access.olares.io/receiver-image: {{ $id.receiver | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: shared-user-auth-jwks, namespace: os-app-access}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [shared-user-auth-jwks], verbs: [get, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: shared-user-auth-jwks, namespace: os-app-access}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: shared-user-auth-jwks}
+subjects:
+  - {kind: ServiceAccount, name: authelia-backend, namespace: os-framework}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-shared-auth-keys}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+        resourceNames: [shared-user-auth-jwks]
+  matchConditions:
+    - name: access-namespace
+      expression: "request.namespace == 'os-app-access'"
+  validations:
+    - expression: >-
+        (request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $installer }}'
+        && (object == null || ((has(object.data) ? object.data : {}) == (oldObject != null && has(oldObject.data) ? oldObject.data : {})
+        && (!has(object.binaryData) || size(object.binaryData) == 0)))) ||
+        (request.operation == 'UPDATE' && request.userInfo.username == 'system:serviceaccount:os-framework:authelia-backend'
+        && object.metadata.annotations['access.olares.io/installation'] == '{{ $id.uid }}'
+        && object.metadata.annotations['access.olares.io/receiver-image'] == oldObject.metadata.annotations['access.olares.io/receiver-image']
+        && object.metadata.annotations.all(k, k == 'access.olares.io/receiver-probe' || (k in oldObject.metadata.annotations && object.metadata.annotations[k] == oldObject.metadata.annotations[k]))
+        && oldObject.metadata.annotations.all(k, k in object.metadata.annotations)
+        && object.metadata.labels == oldObject.metadata.labels
+        && has(object.data) && size(object.data) == 3 && ['current','until','jwks'].all(k,k in object.data)
+        && (!has(object.binaryData) || size(object.binaryData) == 0))
+      message: The Auth projection is restricted to the installer and Auth.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-shared-auth-keys}
+spec:
+  policyName: olares-shared-auth-keys
+  validationActions: [Deny]
+{{- range $resource, $policy := dict "configmaps" "olares-shared-receiver" "services" "olares-shared-service" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: {{ $policy }}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        app.bytetrade.io/app-shared: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [{{ $resource }}]
+  variables:
+    - name: reserved
+      expression: "(object == null ? oldObject.metadata.name : object.metadata.name).matches('^shared-user-[0-9a-f]{24}$')"
+    - name: writer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service'"
+  validations:
+    - expression: >-
+        !variables.reserved ||
+        (variables.writer && request.operation == 'CREATE' &&
+         object.metadata.annotations['access.olares.io/installation'] == '{{ $id.uid }}' &&
+         size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'Service' &&
+         object.metadata.ownerReferences[0].apiVersion == 'v1' &&
+         (oldObject == null || object.metadata.ownerReferences == oldObject.metadata.ownerReferences)) ||
+        {{- if eq $resource "configmaps" }}
+        (request.operation == 'UPDATE' && request.resource.resource == 'configmaps' &&
+         request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' &&
+         request.userInfo.uid == '{{ $id.account }}' &&
+         object.metadata.ownerReferences == oldObject.metadata.ownerReferences &&
+         object.metadata.annotations['access.olares.io/installation'] == '{{ $id.uid }}' &&
+         object.metadata.annotations['access.olares.io/manager'] == oldObject.metadata.annotations['access.olares.io/manager'] &&
+         size(object.metadata.annotations) == 3 && 'access.olares.io/receiver-until' in object.metadata.annotations &&
+         object.data['bootstrap.json'] == oldObject.data['bootstrap.json'] &&
+         size(object.data) == 2 && 'listener.json' in object.data &&
+         (!has(object.binaryData) || size(object.binaryData) == 0)) ||
+        {{- end }}
+        (request.operation == 'DELETE' &&
+         (has(namespaceObject.metadata.deletionTimestamp) ||
+          request.userInfo.username in ['system:serviceaccount:kube-system:generic-garbage-collector','system:kube-controller-manager']))
+      message: Only app-service may bootstrap a Shared receiver and only TPC may update the listener.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: {{ $policy }}}
+spec:
+  policyName: {{ $policy }}
+  validationActions: [Deny]
+{{- end }}
+{{- end }}

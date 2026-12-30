@@ -1,12 +1,15 @@
 package constants
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 )
 
 var (
+	ErrNetworkPending = errors.New("network dependency not ready")
+
 	// Username current userspace username
 	Username string
 
@@ -22,6 +25,7 @@ var (
 	UserAppDataPath = "./appdata/launcher" // user app data pvc
 
 	UserContextAttribute = "UserName"
+	VaultUserAttribute   = "VaultUser"
 
 	KubeSphereNamespace = "kubesphere-system"
 

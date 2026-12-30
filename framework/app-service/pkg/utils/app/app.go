@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"net"
 	"net/netip"
 	"os"
@@ -19,12 +20,12 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/oac"
-	"github.com/go-resty/resty/v2"
 	"github.com/go-viper/mapstructure/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
@@ -232,8 +233,9 @@ func UpdateAppMgrStatus(name string, status v1alpha1.ApplicationManagerStatus, m
 
 // AppEnvPlan holds the values used to render an install before admission writes them.
 type AppEnvPlan struct {
-	Desired  *sysv1alpha1.AppEnv
-	original *sysv1alpha1.AppEnv
+	Desired   *sysv1alpha1.AppEnv
+	original  *sysv1alpha1.AppEnv
+	namespace *corev1.Namespace
 }
 
 func PlanAppEnv(ctx context.Context, c client.Reader, appConfig *appcfg.ApplicationConfig) (*AppEnvPlan, error) {
@@ -300,7 +302,17 @@ func PlanAppEnv(ctx context.Context, c client.Reader, appConfig *appcfg.Applicat
 	if _, err := ResolveAppEnvReferences(ctx, c, desired); err != nil {
 		return nil, err
 	}
-	return &AppEnvPlan{Desired: desired, original: existing}, nil
+	plan := &AppEnvPlan{Desired: desired, original: existing}
+	if pin := os.Getenv("TRAFFIC_ENTRY_UID"); pin != "" && existing == nil && mesh.ReleaseNamespace(desired.Namespace) {
+		if desired.AppName == "" || desired.AppOwner == "" || desired.Namespace != ResolveInstallNamespace(desired.AppName, desired.AppOwner, appConfig) {
+			return nil, fmt.Errorf("invalid application namespace %s", desired.Namespace)
+		}
+		if !appConfig.IsShared() {
+			pin = ""
+		}
+		plan.namespace = mesh.NewReleaseNamespace(desired.Namespace, desired.AppName, desired.AppOwner, pin)
+	}
+	return plan, nil
 }
 
 // Digest identifies the environment inputs approved for the pending upgrade.
@@ -322,8 +334,22 @@ func (p *AppEnvPlan) Apply(ctx context.Context, c client.Client) error {
 	}
 	if p.original == nil {
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Desired.Namespace}}
-		if err := c.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
-			return err
+		if p.namespace != nil {
+			ns = p.namespace.DeepCopy()
+		}
+		if err := c.Create(ctx, ns); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return err
+			}
+			if p.namespace != nil {
+				var live corev1.Namespace
+				if err := c.Get(ctx, client.ObjectKey{Name: ns.Name}, &live); err != nil {
+					return err
+				}
+				if live.DeletionTimestamp != nil || !MatchesAppNamespace(&live, p.Desired.AppName, p.Desired.AppOwner, false) {
+					return fmt.Errorf("application namespace identity conflict in %s", ns.Name)
+				}
+			}
 		}
 		return c.Create(ctx, p.Desired)
 	}
@@ -788,7 +814,6 @@ type ConfigOptions struct {
 	RepoURL      string
 	Owner        string
 	Version      string
-	Token        string
 	Admin        string
 	MarketSource string
 	IsAdmin      bool
@@ -1246,33 +1271,23 @@ func GetIndexAndDownloadChart(ctx context.Context, options *ConfigOptions) (stri
 			if !errors.Is(err, errChartPackageNotFound) {
 				return chartPath, err
 			}
-			klog.Warningf("chart reference %s not found, falling back to index lookup for %s %s",
-				options.ChartURL, options.RawAppName, options.Version)
+			klog.Warningf("chart reference missing, falling back to index lookup for %s %s", options.RawAppName, options.Version)
 		} else {
-			klog.Warningf("ignoring chart reference %q for %s version %q: it names another package",
-				options.ChartURL, options.RawAppName, options.Version)
+			klog.Warningf("ignoring mismatched chart reference for %s version %q", options.RawAppName, options.Version)
 		}
 	}
 
-	client := resty.New().SetTimeout(10*time.Second).
-		SetAuthToken(options.Token).
-		SetHeader(constants.MarketUser, options.Owner).
-		SetHeader(constants.MarketSource, options.MarketSource)
-	if options.ChartOwner != "" {
-		client.SetHeader(constants.MarketUser, options.ChartOwner)
-	}
-	indexFileURL := options.RepoURL
-	if options.RepoURL[len(options.RepoURL)-1] != '/' {
-		indexFileURL += "/"
-	}
-	indexFileURL += "static-index.yaml"
-	resp, err := client.R().SetContext(ctx).Get(indexFileURL)
+	indexFileURL := strings.TrimRight(options.RepoURL, "/") + "/static-index.yaml"
+	client, err := chartClient(options, indexFileURL)
 	if err != nil {
 		return "", err
 	}
-
-	if resp.StatusCode() >= 400 {
-		return "", fmt.Errorf("get app config from repo returns unexpected status code, %d", resp.StatusCode())
+	resp, err := client.SetTimeout(10 * time.Second).R().SetContext(ctx).Get(indexFileURL)
+	if err != nil {
+		return "", errors.New("chart index request failed")
+	}
+	if resp.StatusCode() != 200 {
+		return "", fmt.Errorf("unexpected chart index status code %d", resp.StatusCode())
 	}
 
 	index, err := loadIndex(resp.Body())
@@ -1281,7 +1296,7 @@ func GetIndexAndDownloadChart(ctx context.Context, options *ConfigOptions) (stri
 		return "", err
 	}
 
-	klog.Infof("Success to load chart index from %s", indexFileURL)
+	klog.V(4).Info("Chart index loaded")
 	// get specified version chart, if version is empty return the chart with the latest stable version
 	chartVersion, err := index.Get(options.RawAppName, options.Version)
 
@@ -1534,4 +1549,12 @@ func BuildPrevPortsMap(prevConfig *appcfg.ApplicationConfig) map[string]int32 {
 		}
 	}
 	return m
+}
+
+func MatchesAppNamespace(ns *corev1.Namespace, app, user string, sharedChart bool) bool {
+	installer := ns.Labels[constants.ApplicationInstallUserLabel]
+	owner := ns.Labels[security.NamespaceOwnerLabel]
+	shared := sharedChart && ns.Labels[security.NamespaceSharedLabel] == "true"
+	return app != "" && user != "" && ns.Labels[constants.ApplicationNameLabel] == app &&
+		installer != "" && (owner == "" || owner == installer) && (shared || installer == user)
 }

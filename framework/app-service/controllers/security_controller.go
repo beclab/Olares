@@ -3,12 +3,15 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	traffic "github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/controller"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -68,25 +71,37 @@ func (r *SecurityReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Mana
 		return err
 	}
 
-	// watch the networkpolicy enqueue formarted request
-	err = c.Watch(source.Kind(
-		mgr.GetCache(),
-		&netv1.NetworkPolicy{},
-		handler.TypedEnqueueRequestsFromMapFunc(
-			func(ctx context.Context, np *netv1.NetworkPolicy) []reconcile.Request {
-				return []reconcile.Request{{NamespacedName: types.NamespacedName{
-					Name: np.GetNamespace(),
-				}}}
-			})))
+	// Re-register the new generation even when Helm reuses the namespace.
+	if os.Getenv("TRAFFIC_ENTRY_UID") != "" {
+		if err = c.Watch(source.Kind(mgr.GetCache(), &v1alpha1.ApplicationManager{},
+			handler.TypedEnqueueRequestsFromMapFunc(func(_ context.Context, m *v1alpha1.ApplicationManager) []reconcile.Request {
+				if !mesh.ReleaseNamespace(m.Spec.AppNamespace) {
+					return nil
+				}
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: m.Spec.AppNamespace}}}
+			}))); err != nil {
+			return err
+		}
+	}
 
-	if err != nil {
-		return err
+	// In traffic mode TPC already watches policies and nodes.
+	watchPolicies := os.Getenv("TRAFFIC_ENTRY_UID") == ""
+	if watchPolicies {
+		err = c.Watch(source.Kind(mgr.GetCache(), &netv1.NetworkPolicy{},
+			handler.TypedEnqueueRequestsFromMapFunc(func(ctx context.Context, np *netv1.NetworkPolicy) []reconcile.Request {
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: np.Namespace}}}
+			})))
+		if err != nil {
+			return err
+		}
 	}
 
 	watches := []client.Object{
 		&appsv1.Deployment{},
 		&appsv1.StatefulSet{},
-		&corev1.Node{},
+	}
+	if watchPolicies {
+		watches = append(watches, &corev1.Node{})
 	}
 
 	// watch the object installed by app-installer
@@ -174,9 +189,24 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	pin := os.Getenv("TRAFFIC_ENTRY_UID")
+	if pin != "" && namespace.DeletionTimestamp == nil {
+		// Ignore third-party namespaces before legacy label discovery. The
+		// installer registers platform and user-space namespaces separately.
+		userSystem := security.IsUserSystemNamespaces(namespace.Name)
+		creator, created := namespace.Annotations["kubesphere.io/creator"]
+		created = created && (creator == "" || namespace.Name == "user-system-"+creator)
+		app := mesh.ReleaseNamespace(namespace.Name) && namespace.Labels[constants.ApplicationNameLabel] != "" && namespace.Labels[constants.ApplicationInstallUserLabel] != ""
+		if !app && !(userSystem && created) && !security.IsOSSystemNamespace(namespace.Name) &&
+			!security.IsOSNetworkNamespace(namespace.Name) && !security.IsOSProtectedNamespace(namespace.Name) && !security.IsOSGpuNamespace(namespace.Name) &&
+			!security.IsUserSpaceNamespaces(namespace.Name) {
+			return ctrl.Result{}, nil
+		}
+	}
+
 	logger.Info("namespace reconcile request")
 
-	if namespace.ObjectMeta.DeletionTimestamp.IsZero() {
+	if namespace.DeletionTimestamp == nil && (namespace.Annotations[traffic.Installation] == "" || !mesh.ReleaseNamespace(namespace.Name)) {
 		// When a new namespace that's not a specific one (system, user internal) was created,
 		// we don't give it any labels until the app installer deploys the pods.
 		// non-labels namespace can't access any other namespace's network
@@ -189,6 +219,34 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		}
 	}
 
+	// Upgrade existing application namespaces only after owner reconciliation.
+	if pin != "" && namespace.DeletionTimestamp == nil && mesh.ReleaseNamespace(namespace.Name) {
+		owner, app := namespace.Labels[security.NamespaceOwnerLabel], namespace.Labels[constants.ApplicationNameLabel]
+		if app != "" && owner != "" && owner == namespace.Labels[constants.ApplicationInstallUserLabel] {
+			if err := mesh.BindRelease(ctx, r.Client, namespace, app, owner); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+	}
+	if pin != "" {
+		if namespace.DeletionTimestamp != nil {
+			// Kubernetes collects the policies. Release only our legacy finalizer.
+			const finalizer = "finalizers.bytetrade.io/namespaces"
+			if funk.Contains(namespace.Finalizers, finalizer) {
+				namespace.Finalizers = funk.FilterString(namespace.Finalizers, func(s string) bool { return s != finalizer })
+				return ctrl.Result{}, r.Update(ctx, namespace)
+			}
+			return ctrl.Result{}, nil
+		}
+		// Namespace registration is the only handoff. The old writer must
+		// neither race TPC nor prune policies in unrelated namespaces.
+		return ctrl.Result{}, traffic.EnrollWorkload(ctx, r.Client, namespace, types.UID(pin))
+	}
+	// Admission fences concurrent legacy writes once the installer transfers this UID.
+	if namespace.UID != "" && namespace.Labels["access.olares.io/network-uid"] == string(namespace.UID) &&
+		namespace.Annotations["access.olares.io/network-installation"] != "" {
+		return ctrl.Result{}, nil
+	}
 	if err := r.reconcileNetworkPolicy(ctx, namespace); err != nil {
 		if apierrors.IsConflict(err) {
 			logger.Info("Conflict while update namespace network policy.")

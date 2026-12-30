@@ -2,16 +2,22 @@ package watchers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"bytetrade.io/web3os/bfl/pkg/constants"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
+	coreinformers "k8s.io/client-go/informers/core/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
@@ -54,6 +60,22 @@ func NewWatchers(ctx context.Context, kubeconfig *rest.Config, resync time.Durat
 		workqueue:       workqueue.NewNamedRateLimitingQueue(workqueue.DefaultControllerRateLimiter(), "Watchers"),
 		informerFactory: dynamicinformer.NewDynamicSharedInformerFactory(client, resync),
 	}
+}
+
+// WatchConfigMap subscribes to one named configuration. Its initial list
+// must not block activation or the other independent informers.
+func (w *Watchers) WatchConfigMap(k kubernetes.Interface, namespace, name string, handler cache.ResourceEventHandler) error {
+	if namespace == "" || name == "" {
+		return fmt.Errorf("missing ConfigMap namespace or name")
+	}
+	informer := coreinformers.NewFilteredConfigMapInformer(k, namespace, 0, nil, func(opts *metav1.ListOptions) {
+		opts.FieldSelector = fields.OneTermEqualSelector("metadata.name", name).String()
+	})
+	if _, err := informer.AddEventHandler(handler); err != nil {
+		return err
+	}
+	go informer.Run(w.ctx.Done())
+	return nil
 }
 
 func (l *Watchers) Run(workers int) error {
@@ -108,21 +130,25 @@ func (l *Watchers) processNextWorkItem() bool {
 		var ok bool
 		if eobj, ok = obj.(EnqueueObj); !ok {
 			l.workqueue.Forget(obj)
-			utilruntime.HandleError(fmt.Errorf("expected string in workqueue but got %#v", obj))
+			utilruntime.HandleError(fmt.Errorf("unexpected work item of type %T", obj))
 			return nil
 		}
 
 		// Run the syncHandler, passing it the namespace/name string of the
 		// Foo resource to be synced.
 		if err := eobj.Subscribe.Do(l.ctx, eobj.Obj, eobj.Action); err != nil {
+			if errors.Is(err, constants.ErrNetworkPending) {
+				l.workqueue.AddAfter(eobj, 2*time.Second)
+				return nil
+			}
 			// Put the item back on the workqueue to handle any transient errors.
 			l.workqueue.AddAfter(eobj, applicationQueueDelay)
-			return fmt.Errorf("error syncing '%v': %s, requeuing", eobj, err.Error())
+			return fmt.Errorf("error syncing %T, requeuing: %w", eobj.Obj, err)
 		}
 		// Finally, if no error occurs we Forget this item so it does not
 		// get queued again until another change happens.
 		l.workqueue.Forget(obj)
-		klog.Infof("Successfully synced '%v'", eobj)
+		klog.V(4).Infof("Successfully synced %T", eobj.Obj)
 		return nil
 	}(obj)
 

@@ -1,0 +1,113 @@
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+{{- $peers := list -}}
+{{- range $name, $ns := .Values.platformNamespaces -}}
+  {{- if $ns.peer }}{{ $peers = append $peers $name }}{{ end -}}
+{{- end -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-writer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [networkpolicies]
+  variables:
+    - name: writer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller'"
+    - name: enrolled
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.annotations) &&
+        namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' &&
+        has(namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') != ''
+  validations:
+    - expression: >-
+        variables.writer ?
+          (variables.enrolled && request.userInfo.uid == '{{ $id.account }}' &&
+           (object == null ||
+             (has(object.metadata.labels) &&
+              object.metadata.labels[?'access.olares.io/network-uid'].orValue('') == namespaceObject.metadata.labels['access.olares.io/network-uid'] &&
+              ((object.spec.policyTypes == ['Ingress'] && (!has(object.spec.egress) || size(object.spec.egress) == 0)) ||
+               (object.metadata.name.matches('^egress-[a-f0-9]{32}$') && object.spec.policyTypes == ['Egress'] &&
+                (!has(object.spec.ingress) || size(object.spec.ingress) == 0)))))) :
+          (!variables.enrolled ||
+           (request.operation == 'UPDATE' && has(oldObject.metadata.deletionTimestamp) &&
+            has(oldObject.metadata.finalizers) && object.spec == oldObject.spec &&
+            has(object.metadata.labels) == has(oldObject.metadata.labels) &&
+            (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+            has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+            (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+            (!has(object.metadata.finalizers) ||
+             (size(object.metadata.finalizers) < size(oldObject.metadata.finalizers) &&
+              object.metadata.finalizers.all(f, f in oldObject.metadata.finalizers)))) ||
+           (request.operation == 'DELETE' && namespaceObject.status.phase == 'Terminating' &&
+            request.userInfo.username in ['system:serviceaccount:kube-system:namespace-controller','system:kube-controller-manager']))
+      message: The enrolled namespace has a single network writer.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-enrollment
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+  variables:
+    - name: scope
+      expression: "has(object.metadata.labels) ? object.metadata.labels[?'access.olares.io/network-uid'].orValue('') : ''"
+    - name: priorScope
+      expression: "oldObject != null && has(oldObject.metadata.labels) ? oldObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') : ''"
+    - name: installation
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
+    - name: priorInstallation
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
+    - name: role
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
+    - name: priorRole
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
+    - name: approvalMode
+      expression: >-
+        has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/approval-mode'] : optional.none()
+    - name: previousApprovalMode
+      expression: >-
+        oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/approval-mode'] : optional.none()
+    - name: canEnroll
+      expression: >-
+        request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
+        variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
+        authorizer.group('').resource('namespaces').name(request.name).check('enroll-network').allowed()
+  validations:
+    - expression: >-
+        object.metadata.name != 'os-app-access' || variables.approvalMode == variables.previousApprovalMode ||
+        (variables.approvalMode.orValue('') in ['automatic', 'manual'] &&
+         !request.userInfo.username.startsWith('system:serviceaccount:') &&
+         request.userInfo.username != 'system:anonymous' &&
+         authorizer.group('access.olares.io').resource('appaccessrequests').namespace('os-app-access').check('configure-approval').allowed())
+      message: Changing the access approval mode requires configure-approval and an explicit automatic or manual value.
+    - expression: >-
+        variables.role == variables.priorRole ||
+        (variables.role == 'peer' && object.metadata.name in
+         {{ mustToJson $peers }} && variables.canEnroll)
+      message: Only the installer may register a platform peer before network transfer.
+    - expression: >-
+        (variables.scope == variables.priorScope && variables.installation == variables.priorInstallation) ||
+        variables.canEnroll
+      message: Network enrollment is bound to the current namespace generation.
+{{- range $policy := list "olares-network-writer" "olares-network-enrollment" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $policy }}
+spec:
+  policyName: {{ $policy }}
+  validationActions: [Deny]
+{{- end }}

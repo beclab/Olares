@@ -31,6 +31,24 @@ func TestDeviceAuthTemplates(t *testing.T) {
 				require.NoError(t, os.Mkdir(filepath.Join(chart, "templates"), 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(chart, "Chart.yaml"), []byte("apiVersion: v2\nname: test\nversion: 0.1.0\n"), 0600))
 				src := string(template)
+				if tc.name == "authelia" && mode == "upgrade" {
+					// Offline Helm cannot look up the existing release-owned Secret.
+					src = strings.Replace(src, `lookup "v1" "Secret" .Release.Namespace "authelia-secrets"`, `.Values.live`, 1)
+					require.NoError(t, os.WriteFile(filepath.Join(chart, "values.yaml"), []byte(`live:
+  metadata:
+    labels: {app.kubernetes.io/managed-by: Helm}
+    annotations: {meta.helm.sh/release-name: test, meta.helm.sh/release-namespace: os-framework}
+  data:
+    jwt_secret: Zml4dHVyZQ==
+    session_secret: Zml4dHVyZQ==
+    hmac_secret: Zml4dHVyZQ==
+    encryption_key: Zml4dHVyZQ==
+    redis_password: Zml4dHVyZQ==
+    pg_password: Zml4dHVyZQ==
+    nats_password: Zml4dHVyZQ==
+    probe_secret: Zml4dHVyZQ==
+`), 0600))
+				}
 				if mode == "repeat" {
 					// Simulate lookup after the post-upgrade task has updated the live Deployment.
 					src = strings.Replace(src, `lookup "apps/v1" "Deployment" $namespace "lldap"`, `.Values.live`, 1)
@@ -98,10 +116,11 @@ func TestAppServiceIdentityTemplates(t *testing.T) {
 	chart := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(chart, "templates"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(chart, "Chart.yaml"), []byte("apiVersion: v2\nname: test\nversion: 0.1.0\n"), 0600))
-	const name = "appservice_deploy.yaml"
-	src, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/" + name)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(chart, "templates", name), src, 0600))
+	for _, name := range []string{"appservice_deploy.yaml", "appservice_runtime.yaml"} {
+		src, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/" + name)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(chart, "templates", name), src, 0600))
+	}
 	for _, mode := range []string{"install", "upgrade"} {
 		t.Run(mode, func(t *testing.T) {
 			args := []string{"template", "test", chart, "--namespace", "os-framework", "--set", "rootPath=/test"}
@@ -111,10 +130,10 @@ func TestAppServiceIdentityTemplates(t *testing.T) {
 			out, err := exec.Command(helm, args...).CombinedOutput()
 			require.NoError(t, err, string(out))
 			manifest := string(out)
-			require.NotContains(t, manifest, "app-service-runtime")
+			require.NotContains(t, manifest, "cluster-admin")
 			require.Contains(t, manifest, "kind: ServiceAccount\nmetadata:\n  name: app-service\n  namespace: os-framework")
-			require.Contains(t, manifest, "kind: ClusterRoleBinding\nmetadata:\n  name: os-framework:app-service-rb\n")
-			require.Contains(t, manifest, "kind: ClusterRole\n  name: cluster-admin\nsubjects:\n  - kind: ServiceAccount\n    name: app-service\n    namespace: os-framework")
+			require.Contains(t, manifest, "kind: ClusterRoleBinding\nmetadata: {name: olares-app-service-runtime}\n")
+			require.Contains(t, manifest, "roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-app-service-runtime}\nsubjects:\n  - {kind: ServiceAccount, name: app-service, namespace: os-framework}")
 			require.Contains(t, manifest, "serviceAccountName: app-service\n")
 			require.Contains(t, manifest, "serviceAccountName: os-internal\n")
 		})

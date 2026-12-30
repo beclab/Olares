@@ -1,0 +1,15 @@
+accessMode: automatic
+system:
+  trafficMiddleware: true
+  traffic:
+    entryMTLS: true
+    verifyUsers: true
+
+# Installer-owned bindings are applied only after admission is enforcing.
+platformNamespaces:
+  os-framework: {peer: true, meshWriter: true}
+  os-platform: {peer: true}
+  os-network: {peer: true}
+  os-gateway: {peer: true}
+  os-mesh: {peer: true}
+  os-protected: {meshWriter: true}

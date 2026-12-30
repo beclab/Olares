@@ -13,6 +13,7 @@ import (
 
 // Server serves admission independently of the application API and its controllers.
 type Server struct {
+	ReportHandler                            http.Handler
 	Address, ProbeAddress, CertFile, KeyFile string
 	Handler                                  http.Handler
 	DrainDelay                               time.Duration
@@ -48,10 +49,14 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	probes := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	// Share the health listener, never the privileged admission mux.
+	if s.ReportHandler != nil {
+		mux.Handle("POST /app-service/v1/receiver/observe", s.ReportHandler)
+	}
+	probes := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 6 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: server.TLSConfig.Clone()}
 	errorsCh := make(chan error, 2)
 	go func() { errorsCh <- server.ServeTLS(listener, "", "") }()
-	go func() { errorsCh <- probes.Serve(probeListener) }()
+	go func() { errorsCh <- probes.ServeTLS(probeListener, "", "") }()
 	serverCtx, stopServer := context.WithCancel(ctx)
 	defer stopServer()
 	started := make(chan error, 1)
@@ -88,7 +93,7 @@ func (s *Server) Run(ctx context.Context) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	shutdownErr := server.Shutdown(shutdownCtx)
-	_ = probes.Shutdown(shutdownCtx)
+	shutdownErr = errors.Join(shutdownErr, probes.Shutdown(shutdownCtx))
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		return serveErr
 	}

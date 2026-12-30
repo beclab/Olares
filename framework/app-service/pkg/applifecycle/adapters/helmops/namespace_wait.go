@@ -8,6 +8,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/ports"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
@@ -56,7 +57,7 @@ func (o *Ops) WaitForNamespaceDeleted(ctx context.Context, req ports.NamespaceWa
 		return ports.WorkloadResult{}
 	}
 
-	if err := o.deleteNamespaces(ctx, targets); err != nil {
+	if err := o.deleteNamespaces(ctx, targets, req); err != nil {
 		return ports.WorkloadResult{Err: err}
 	}
 
@@ -123,10 +124,29 @@ func (o *Ops) probeNamespaces(ctx context.Context, targets []string) (bool, erro
 // deleteNamespaces issues Delete for each target. NotFound is
 // treated as already-gone success so cancel-after-uninstall and
 // cancel-when-never-created share one path.
-func (o *Ops) deleteNamespaces(ctx context.Context, targets []string) error {
+func (o *Ops) deleteNamespaces(ctx context.Context, targets []string, req ports.NamespaceWaitRequest) error {
 	for _, name := range targets {
-		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
-		if err := o.c.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
+		if req.AM == nil {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+			if err := o.c.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("helmops: delete namespace %q: %w", name, err)
+			}
+			continue
+		}
+		err := apputils.RetryNamespaceDelete(func() (*corev1.Namespace, error) {
+			var ns corev1.Namespace
+			err := o.upgradeReader.Get(ctx, types.NamespacedName{Name: name}, &ns)
+			return &ns, err
+		}, func(ns *corev1.Namespace) error {
+			if !apputils.MatchesAppNamespace(ns, req.AM.Spec.AppName, req.AM.Spec.AppOwner, name != req.Primary) {
+				return fmt.Errorf("namespace identity conflict in %q", name)
+			}
+			if ns.DeletionTimestamp != nil {
+				return nil
+			}
+			return o.c.Delete(ctx, ns, client.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion})
+		})
+		if err != nil {
 			return fmt.Errorf("helmops: delete namespace %q: %w", name, err)
 		}
 	}

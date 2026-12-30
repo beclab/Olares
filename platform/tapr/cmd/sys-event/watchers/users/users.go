@@ -17,18 +17,20 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 )
 
 type watcher struct {
 	dynamicClient dynamic.Interface
 	ctx           context.Context
-	aprClient     *aprclientset.Clientset
+	aprClient     aprclientset.Interface
 	cacheEvent    map[string]map[string]runtime.Object
 	eventWatchers *watchers.Watchers
 	subscriber    *Subscriber
@@ -63,7 +65,17 @@ func NewWatcher(ctx context.Context, kubeconfig *rest.Config,
 }
 
 func (w *watcher) Start() {
+	w.start(vaultCallback)
+}
+
+func (w *watcher) start(send vaultSender) {
+	vault := vaultCreates{
+		queue: workqueue.NewRateLimitingQueue(workqueue.NewItemExponentialFailureRateLimiter(time.Second, 20*time.Second)),
+		users: make(map[string]types.UID),
+	}
+	go w.runVaultCreates(vault.queue, send)
 	go func() {
+		defer vault.queue.ShutDown()
 		for {
 			if w.ctx.Err() != nil {
 				klog.Info("user watcher canceled, ", w.ctx.Err())
@@ -91,6 +103,7 @@ func (w *watcher) Start() {
 			if !callbackWatcherOK {
 				callbackWatcher, err = w.aprClient.AprV1alpha1().SysEventRegistries("").Watch(w.ctx, metav1.ListOptions{})
 				if err != nil {
+					userWatcher.Stop()
 					klog.Error("watch callback error, ", err)
 					continue
 				}
@@ -107,6 +120,7 @@ func (w *watcher) Start() {
 
 				case event, userWatcherOK = <-userWatcher.ResultChan():
 					if !userWatcherOK {
+						callbackWatcher.Stop()
 						klog.Error("user watcher broken")
 						break eventSelect
 					}
@@ -131,6 +145,7 @@ func (w *watcher) Start() {
 
 					switch event.Type {
 					case watch.Added:
+						vault.user(&user)
 						if watchers.ValidWatchDuration(&user.ObjectMeta) {
 							w.eventWatchers.Enqueue(watchers.EnqueueObj{
 								Obj:       &user,
@@ -144,9 +159,12 @@ func (w *watcher) Start() {
 							continue
 						}
 
-						klog.Info("invoke user create callback succeed, ", user.Name)
+						klog.Info("user create callbacks dispatched, ", user.Name)
 
 					case watch.Deleted:
+						if vault.users[user.Name] == user.UID {
+							delete(vault.users, user.Name)
+						}
 						w.eventWatchers.Enqueue(watchers.EnqueueObj{
 							Obj:       &user,
 							Action:    watchers.DELETE,
@@ -194,6 +212,7 @@ func (w *watcher) Start() {
 
 				case event, callbackWatcherOK = <-callbackWatcher.ResultChan():
 					if !callbackWatcherOK {
+						userWatcher.Stop()
 						klog.Error("callback watcher broken")
 						break eventSelect
 					}
@@ -204,6 +223,10 @@ func (w *watcher) Start() {
 						continue
 					}
 
+					if vaultSubscriber(callback) {
+						vault.registry(event.Type, callback)
+						continue
+					}
 					if w.isDupEvent(&event) {
 						klog.Info("duplicate sys event, ignore")
 						continue
@@ -282,14 +305,14 @@ func (w *watcher) invokeCallbacks(callbacks *aprv1.SysEventRegistryList, trigger
 		}
 	}
 
-	klog.Info("success to send events to all callbacks")
+	klog.Info("event callbacks dispatched")
 	return nil
 }
 
 func (w *watcher) invokeUserCreatedCB(callbacks *aprv1.SysEventRegistryList, user *kubesphere.User) error {
 	return w.invokeCallbacks(callbacks,
 		func(cb *aprv1.SysEventRegistry) bool {
-			return cb.Spec.Type == aprv1.Subscriber && cb.Spec.Event == aprv1.UserCreate
+			return !vaultSubscriber(cb) && cb.Spec.Type == aprv1.Subscriber && cb.Spec.Event == aprv1.UserCreate
 		},
 		func(cb *aprv1.SysEventRegistry) error {
 			klog.Info("start to send event to [", cb.Spec.Type, ", ", cb.Spec.Event, "], ", cb.Spec.Callback)
@@ -332,6 +355,9 @@ func (w *watcher) invokeUserDeletedCB(callbacks *aprv1.SysEventRegistryList, use
 			return cb.Spec.Type == aprv1.Subscriber && cb.Spec.Event == aprv1.UserDelete
 		},
 		func(cb *aprv1.SysEventRegistry) error {
+			if cb.Namespace == vaultNamespace && cb.Name == "infisical-user-delete-cb" {
+				return vaultCallback(w.ctx, cb.Spec.Callback, "delete", user)
+			}
 			klog.Info("start to send event to [", cb.Spec.Type, ", ", cb.Spec.Event, "], ", cb.Spec.Callback)
 
 			postUserInfo := &struct {

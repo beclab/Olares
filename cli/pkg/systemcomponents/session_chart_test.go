@@ -9,8 +9,45 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/engine"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/yaml"
 )
+
+type sessionLookup struct{ dynamic.Interface }
+
+func (l sessionLookup) GetClientFor(version, kind string) (dynamic.NamespaceableResourceInterface, bool, error) {
+	return l.Resource(schema.GroupVersionResource{Version: version, Resource: strings.ToLower(kind) + "s"}), kind != "Namespace", nil
+}
+
+// Model the objects owned by earlier Helm releases without accessing a live cluster.
+func sessionObjects(upgrade bool) sessionLookup {
+	meta := metav1.ObjectMeta{Namespace: "os-framework", Name: "olares-entry-release",
+		Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"},
+		Annotations: map[string]string{
+			"meta.helm.sh/release-name":      "os-framework",
+			"meta.helm.sh/release-namespace": "os-framework",
+			"access.olares.io/installation":  "install",
+		}}
+	objects := []runtime.Object{
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-app-access", UID: "install"}},
+		&corev1.ConfigMap{ObjectMeta: meta, Data: map[string]string{"receiverImage": "test/app-service:local"}},
+	}
+	if upgrade {
+		meta.Name = "authelia-secrets"
+		data := map[string][]byte{}
+		for _, key := range []string{"jwt_secret", "session_secret", "hmac_secret", "encryption_key", "redis_password", "pg_password", "nats_password", "probe_secret"} {
+			data[key] = []byte("fixture")
+		}
+		objects = append(objects, &corev1.Secret{ObjectMeta: meta, Data: data})
+	}
+	return sessionLookup{fake.NewSimpleDynamicClient(scheme.Scheme, objects...)}
+}
 
 // build/package.sh puts these templates in the same os-framework release.
 func TestSessionChart(t *testing.T) {
@@ -56,7 +93,7 @@ func TestSessionChart(t *testing.T) {
 				values["vaultHeadscale"] = false
 				values["vaultDeletionImages"] = map[string]any{"server": "example/vault-server:stale"}
 			}
-			out, err := engine.Render(c, map[string]any{"Values": values, "Release": map[string]any{"Namespace": "os-framework", "IsUpgrade": tc.upgrade}})
+			out, err := engine.RenderWithClientProvider(c, map[string]any{"Values": values, "Release": map[string]any{"Name": "os-framework", "Namespace": "os-framework", "IsUpgrade": tc.upgrade}}, sessionObjects(tc.upgrade))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +238,7 @@ func TestSessionChartUserVaultRevocation(t *testing.T) {
 				values["vaultDeviceRevocation"] = false
 				values["vaultHeadscale"] = false
 			}
-			out, err := engine.Render(c, map[string]any{"Values": values, "Release": map[string]any{"Namespace": "user-space-test", "IsUpgrade": upgrade}})
+			out, err := engine.RenderWithClientProvider(c, map[string]any{"Values": values, "Release": map[string]any{"Namespace": "user-space-test", "IsUpgrade": upgrade}}, sessionObjects(upgrade))
 			if err != nil {
 				t.Fatal(err)
 			}

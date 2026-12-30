@@ -87,12 +87,22 @@ rules:
   - watch
   - list
   - get
-- apiGroups:
-  - "*"
-  resources:
-  - serviceaccounts/token
-  verbs:
-  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: download-token, namespace: {{ .Release.Namespace }}}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [download-cluster-view]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: download-token, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: download-token}
+subjects:
+  - {kind: ServiceAccount, name: download-cluster-view, namespace: {{ .Release.Namespace }}}
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -123,6 +133,10 @@ spec:
       app: download
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: deny
       labels:
         app: download
     spec:
@@ -167,6 +181,8 @@ spec:
         securityContext:
           runAsUser: 1000
           allowPrivilegeEscalation: false
+        ports:
+        - containerPort: 8080
         env:
         - name: DEBUG
           value: "false"
@@ -179,7 +195,7 @@ spec:
         - name: INTEGRATION_PROVIDER_URL
           value: http://integration-provider-svc.os-protected:28080
         - name: ARIA2_RPC_URL
-          value: http://download-svc:6800/jsonrpc
+          value: http://127.0.0.1:6800/jsonrpc
         - name: PG_USERNAME
           value: download_os_framework
         - name: PG_PASSWORD

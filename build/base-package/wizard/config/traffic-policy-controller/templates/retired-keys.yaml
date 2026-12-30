@@ -1,0 +1,37 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: retired-caller-keys.olares.io
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  validations:
+    - message: retired caller key volume
+      expression: >-
+        !has(object.spec.volumes) || !object.spec.volumes.exists(v,
+          (has(v.secret) && has(v.secret.secretName) && v.secret.secretName.startsWith('olares-mesh-in-tls-')) ||
+          (has(v.csi) && has(v.csi.nodePublishSecretRef) && v.csi.nodePublishSecretRef.name.startsWith('olares-mesh-in-tls-')) ||
+          (has(v.projected) && has(v.projected.sources) && v.projected.sources.exists(s, has(s.secret) && has(s.secret.name) && s.secret.name.startsWith('olares-mesh-in-tls-'))))
+    - message: retired caller key image credential
+      expression: >-
+        !has(object.spec.imagePullSecrets) || !object.spec.imagePullSecrets.exists(s, has(s.name) && s.name.startsWith('olares-mesh-in-tls-'))
+{{- range $list := list "containers" "initContainers" "ephemeralContainers" }}
+    - message: retired caller key environment
+      expression: >-
+        !has(object.spec.{{ $list }}) || !object.spec.{{ $list }}.exists(c,
+          (has(c.envFrom) && c.envFrom.exists(e, has(e.secretRef) && has(e.secretRef.name) && e.secretRef.name.startsWith('olares-mesh-in-tls-'))) ||
+          (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && has(e.valueFrom.secretKeyRef.name) && e.valueFrom.secretKeyRef.name.startsWith('olares-mesh-in-tls-'))))
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: retired-caller-keys.olares.io
+spec:
+  policyName: retired-caller-keys.olares.io
+  validationActions: [Deny]

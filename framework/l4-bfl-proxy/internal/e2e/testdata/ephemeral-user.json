@@ -40,7 +40,7 @@
                 "endpoint": {
                   "address": {
                     "socketAddress": {
-                      "address": "authelia-backend.user-system-alice.svc.cluster.local",
+                      "address": "authelia-backend.os-framework.svc.cluster.local",
                       "portValue": 9091
                     }
                   }
@@ -254,10 +254,41 @@
                       "mutations": {
                         "requestMutations": [
                           {
+                            "remove": "remote-session-id"
+                          },
+                          {
                             "remove": "x-bfl-user"
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -275,7 +306,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-alice.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_alice",
                           "timeout": "15s"
                         },
@@ -428,10 +459,41 @@
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
                       "mutations": [
                         {
+                          "remove": "remote-session-id"
+                        },
+                        {
                           "remove": "x-bfl-user"
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -520,10 +582,41 @@
                       "mutations": {
                         "requestMutations": [
                           {
+                            "remove": "remote-session-id"
+                          },
+                          {
                             "remove": "x-bfl-user"
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "remove": "x-olares-client-auth"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -541,7 +634,7 @@
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz",
                       "httpService": {
                         "serverUri": {
-                          "uri": "http://authelia-backend.user-system-alice.svc.cluster.local",
+                          "uri": "http://authelia-backend.os-framework.svc.cluster.local",
                           "cluster": "authelia_backend_alice",
                           "timeout": "15s"
                         },
@@ -694,10 +787,41 @@
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
                       "mutations": [
                         {
+                          "remove": "remote-session-id"
+                        },
+                        {
                           "remove": "x-bfl-user"
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "remove": "x-olares-client-auth"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -1118,6 +1242,7 @@
         }
       ],
       "requestHeadersToRemove": [
+        "remote-session-id",
         "x-caller-appid"
       ],
       "mostSpecificHeaderMutationsWins": true
@@ -1483,6 +1608,7 @@
         }
       ],
       "requestHeadersToRemove": [
+        "remote-session-id",
         "x-caller-appid"
       ],
       "mostSpecificHeaderMutationsWins": true

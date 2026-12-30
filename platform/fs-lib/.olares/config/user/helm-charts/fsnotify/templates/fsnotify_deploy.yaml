@@ -1,7 +1,9 @@
-{{- if eq (.Values.fs_type | default "fs") "jfs" }}  
-
-
-{{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
+{{- if eq (.Values.fs_type | default "fs") "jfs" }}
+{{- $user := required "fsnotify requires a tenant" .Values.bfl.username -}}
+{{- if ne .Release.Namespace (printf "user-space-%s" $user) }}
+{{- fail "fsnotify release namespace does not match tenant" }}
+{{- end }}
+{{- $namespace := printf "user-system-%s" $user -}}
 {{- $jfsnotify_secret := (lookup "v1" "Secret" $namespace "jfsnotify-secrets") -}}
 {{- $redis_password := "" -}}
 {{ if $jfsnotify_secret -}}
@@ -39,6 +41,31 @@ spec:
     namespace: jfsnotify
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jfsnotify-proxy
+  namespace: {{ $namespace }}
+automountServiceAccountToken: false
+
+# Watchers are stored alongside the requesting Pod, not the Redis backend.
+{{- range $ns := list .Release.Namespace $namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-jfsnotify-proxy
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-jfsnotify-proxy
+subjects:
+  - kind: ServiceAccount
+    name: jfsnotify-proxy
+    namespace: {{ $namespace }}
+{{- end }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -59,8 +86,9 @@ spec:
       labels:
         app: jfsnotify-proxy
     spec:
-      serviceAccountName: bytetrade-sys-ops
-      serviceAccount: bytetrade-sys-ops
+      serviceAccountName: jfsnotify-proxy
+      # The proxy uses in-cluster credentials for Pod lookups and FSWatcher CRUD.
+      automountServiceAccountToken: true
       priorityClassName: "system-cluster-critical"
       containers:
       - name: proxy
@@ -92,4 +120,4 @@ spec:
       port: 5079
       targetPort: 5079
 
-{{- end }}  # End of fs type condition
+{{- end }}

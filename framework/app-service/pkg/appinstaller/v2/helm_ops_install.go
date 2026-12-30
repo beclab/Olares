@@ -27,8 +27,8 @@ type HelmOpsV2 struct {
 	*v1.HelmOps
 }
 
-func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, token string, options v1.Opt) (v1.HelmOpsInterface, error) {
-	v1Ops, err := v1.NewHelmOps(ctx, kubeConfig, app, token, options)
+func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, options v1.Opt) (v1.HelmOpsInterface, error) {
+	v1Ops, err := v1.NewHelmOps(ctx, kubeConfig, app, options)
 	if err != nil {
 		klog.Errorf("Failed to create HelmOps: %v", err)
 		return nil, err
@@ -107,7 +107,7 @@ func (h *HelmOpsV2) Install() error {
 		return err
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(v1.Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		clear()
 		return err
@@ -272,6 +272,9 @@ func (h *HelmOpsV2) prepareNamespaces() error {
 				klog.Errorf("Failed to update namespace %s: %v", nsName, err)
 				return err
 			}
+		}
+		if err := h.PrepareReleaseAccess(nsName); err != nil {
+			return err
 		}
 	}
 

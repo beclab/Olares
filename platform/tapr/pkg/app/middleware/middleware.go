@@ -117,12 +117,16 @@ func GetUserInfo(kubeconfig *rest.Config, next func(c *fiber.Ctx) error) func(c 
 			})
 		}
 
-		c.Context().SetUserValueBytes(constants.UsernameCtxKey, userName)
-		c.Context().SetUserValueBytes(constants.UserEmailCtxKey, user.Spec.Email)
-
-		// FIXME:
-		// c.Context().SetUserValueBytes(constants.UserPwdCtxKey, user.Spec.EncryptedPassword)
-		c.Context().SetUserValueBytes(constants.UserPwdCtxKey, infisical.Password)
-		return next(c)
+		return WithVaultUser(c, user, next)
 	}
+}
+
+// WithVaultUser installs only an already authenticated subject. The workspace
+// routes never synthesize or forward an HTTP user header.
+func WithVaultUser(c *fiber.Ctx, user *kubesphere.User, next fiber.Handler) error {
+	c.Locals(infisical.SubjectKey{}, user)
+	c.Context().SetUserValueBytes(constants.UsernameCtxKey, user.Name)
+	c.Context().SetUserValueBytes(constants.UserEmailCtxKey, user.Spec.Email)
+	c.Context().SetUserValueBytes(constants.UserPwdCtxKey, infisical.Password)
+	return next(c)
 }

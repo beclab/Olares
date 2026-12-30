@@ -33,6 +33,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/replay"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/images"
@@ -55,11 +56,13 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
 	//"k8s.io/client-go/dynamic"
+	corev1 "k8s.io/api/core/v1"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -116,6 +119,11 @@ func main() {
 	config := ctrl.GetConfigOrDie()
 
 	mgr, err := ctrl.NewManager(config, ctrl.Options{
+		// Only the gateway TLS listener needs an informer for Secrets.
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Secret{}: {Namespaces: map[string]cache.Config{"os-gateway": {}}},
+		}},
+		Client:                 client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Scheme:                 scheme,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
@@ -166,6 +174,22 @@ func main() {
 	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)
 	rolloutWorker.Start(ictx)
 
+	if _, enabled := os.LookupEnv("TRAFFIC_INSTALLATION_UID"); enabled {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := k8sstore.RemoveLegacyCredentials(cleanup, initEnvClient)
+		cancel()
+		if err != nil {
+			setupLog.Error(err, "Unable to retire lifecycle credentials")
+			os.Exit(1)
+		}
+	}
+	if err = (&controllers.AppDataCleanupReconciler{
+		Client: mgr.GetClient(),
+		Kube:   kubeClient,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "AppDataCleanup")
+		os.Exit(1)
+	}
 	if err = (&controllers.ApplicationReconciler{
 		Client:       mgr.GetClient(),
 		Scheme:       mgr.GetScheme(),
@@ -206,6 +230,12 @@ func main() {
 	appEventQueue := appevent.NewAppEventQueue(ictx, nil)
 	appevent.SetAppEventQueue(appEventQueue)
 	go appEventQueue.Run()
+	if os.Getenv("TRAFFIC_INSTALLATION_UID") != "" {
+		if err := mgr.Add(replay.Server{Connection: appEventQueue.GetNatsConn}); err != nil {
+			setupLog.Error(err, "Cannot register mesh proof listener")
+			os.Exit(1)
+		}
+	}
 
 	defer func() {
 		if nc := appEventQueue.GetNatsConn(); nc != nil {

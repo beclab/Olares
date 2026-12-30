@@ -25,11 +25,44 @@ import (
 	"k8s.io/klog/v2"
 )
 
+// requestOwnerLabel is set by app-service on every request it writes.
+const requestOwnerLabel = "applications.app.bytetrade.io/owner"
+
+// The mesh path looks up exactly the record the installer wrote. Credential
+// selection never falls back to the first application in a tenant.
+func (s *Server) installerInfo(ctx *fiber.Ctx) error {
+	var req MiddlewareReq
+	if ctx.BodyParser(&req) != nil || req.App == "" || req.AppNamespace == "" || req.Middleware == "" || req.Namespace == "" {
+		return fiber.ErrForbidden
+	}
+	m, err := s.MrLister.MiddlewareRequests(req.Namespace).Get(req.App + "-" + string(req.Middleware))
+	if apierrors.IsNotFound(err) {
+		return fiber.ErrNotFound
+	}
+	if err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	owner := m.Labels[requestOwnerLabel]
+	if m.DeletionTimestamp != nil || owner == "" || m.Namespace != req.Namespace ||
+		req.Namespace != "os-platform" && req.Namespace != "user-system-"+owner ||
+		m.Spec.App != req.App || m.Spec.AppNamespace != req.AppNamespace || m.Spec.Middleware != req.Middleware {
+		return fiber.ErrForbidden
+	}
+	if requested := ctx.Get(constants.WsHeaderBflUser); requested != "" && requested != owner {
+		return fiber.ErrForbidden
+	}
+	resp, err := s.getMiddlewareInfo(ctx, &req, m)
+	if err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	return ctx.JSON(fiber.Map{"code": fiber.StatusOK, "data": resp})
+}
+
 func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 	mwReq := &MiddlewareReq{}
 	err := ctx.BodyParser(mwReq)
 	if err != nil {
-		klog.Error("parse request body error, ", err, ", ", string(ctx.Body()))
+		klog.Error("invalid middleware request body")
 		return err
 	}
 
@@ -74,25 +107,27 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 		filterType = aprv1.MiddlewareType(queryType)
 	}
 
-	var infos []*MiddlewareRequestInfo
+	// Control Hub displays the credentials from the full administrator response.
+	// The summary endpoint must never resolve credential references.
+	includePasswords := ctx.Route().Path == "/middleware/v1/requests"
+	if includePasswords {
+		ctx.Set(fiber.HeaderCacheControl, "no-store")
+	}
+	infos := make([]*MiddlewareRequestInfo, 0, len(middlewares))
 	for _, m := range middlewares {
 		// Optional filter by middleware type via query parameter
 		if filterType != "" && m.Spec.Middleware != filterType {
 			continue
 		}
 		var (
-			user, pwd string
-			err       error
-			dbs       []Database
+			user       string
+			credential *aprv1.PasswordVar
+			dbs        []Database
 		)
 		switch m.Spec.Middleware {
 		case aprv1.TypeMongoDB:
 			user = m.Spec.MongoDB.User
-			pwd, err = m.Spec.MongoDB.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware mongo request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.MongoDB.Password
 
 			for _, d := range m.Spec.MongoDB.Databases {
 				dbs = append(dbs, Database{Name: d.Name})
@@ -100,32 +135,20 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 
 		case aprv1.TypePostgreSQL:
 			user = m.Spec.PostgreSQL.User
-			pwd, err = m.Spec.PostgreSQL.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware postgres request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.PostgreSQL.Password
 
 			for _, d := range m.Spec.PostgreSQL.Databases {
 				dbs = append(dbs, Database{Name: d.Name, Distributed: d.IsDistributed()})
 			}
 
 		case aprv1.TypeRedis:
-			pwd, err = m.Spec.Redis.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware redis request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Redis.Password
 
 			dbs = append(dbs, Database{Name: m.Spec.Redis.Namespace})
 
 		case aprv1.TypeZinc:
 			user = m.Spec.Zinc.User
-			pwd, err = m.Spec.Zinc.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware zinc request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Zinc.Password
 
 			for _, idx := range m.Spec.Zinc.Indexes {
 				dbs = append(dbs, Database{Name: zinc.GetIndexName(m.Spec.AppNamespace, idx.Name)})
@@ -133,46 +156,36 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 
 		case aprv1.TypeMinio:
 			user = m.Spec.Minio.User
-			pwd, err = m.Spec.Minio.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware minio request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Minio.Password
 			for _, b := range m.Spec.Minio.Buckets {
 				dbs = append(dbs, Database{Name: minio.GetBucketName(m.Spec.AppNamespace, b.Name)})
 			}
 		case aprv1.TypeRabbitMQ:
 			user = m.Spec.RabbitMQ.User
-			pwd, err = m.Spec.RabbitMQ.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware rabbitmq request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.RabbitMQ.Password
 			for _, b := range m.Spec.RabbitMQ.Vhosts {
 				dbs = append(dbs, Database{Name: rabbitmq.GetVhostName(m.Spec.AppNamespace, b.Name)})
 			}
 		case aprv1.TypeElasticsearch:
 			user = m.Spec.Elasticsearch.User
-			pwd, err = m.Spec.Elasticsearch.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware elasticsearch request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Elasticsearch.Password
 			for _, b := range m.Spec.Elasticsearch.Indexes {
 				dbs = append(dbs, Database{Name: elasticsearch.GetIndexName(m.Spec.AppNamespace, b.Name)})
 			}
 		case aprv1.TypeNats:
 			user = m.Spec.Nats.User
-			klog.Infof("nats: m.Namespace: %s", m.Namespace)
-			pwd, err = m.Spec.Nats.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Errorf("get middleware nats request password error %v", err)
-				return err
-			}
+			credential = &m.Spec.Nats.Password
 			for _, s := range m.Spec.Nats.Subjects {
 				dbs = append(dbs, Database{Name: fmt.Sprintf("%s.%s", m.Spec.AppNamespace, s.Name)})
 			}
 
+		}
+		var pwd string
+		if includePasswords && credential != nil {
+			pwd, err = credential.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
+			if err != nil {
+				return err
+			}
 		}
 		info := &MiddlewareRequestInfo{
 			MetaInfo: MetaInfo{
@@ -725,7 +738,7 @@ func (s *Server) handleScaleMiddleware(ctx *fiber.Ctx) error {
 	scaleReq := ClusterScaleReq{}
 	err := ctx.BodyParser(&scaleReq)
 	if err != nil {
-		klog.Error("parse request body error, ", err, ", ", string(ctx.Body()))
+		klog.Error("invalid middleware request body")
 		return err
 	}
 
@@ -774,7 +787,7 @@ func (s *Server) handleUpdateMiddlewareAdminPassword(ctx *fiber.Ctx) error {
 	changePwdReq := ClusterChangePwdReq{}
 	err := ctx.BodyParser(&changePwdReq)
 	if err != nil {
-		klog.Error("parse request body error, ", err, ", ", string(ctx.Body()))
+		klog.Error("invalid middleware request body")
 		return err
 	}
 

@@ -1,0 +1,141 @@
+package projection
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// Admission reserves system declarations for the installer. Never accept
+// request-derived grants or unowned objects from the same namespace.
+func ownedDeclaration(o *unstructured.Unstructured, kind string, installation types.UID) bool {
+	if installation == "" || !access.Current(o, kind) || o.GetGeneration() <= 0 {
+		return false
+	}
+	// VerifyExecutor pins the enclosing namespace on each reconciliation.
+	// If an earlier release also pinned the object, it must still agree.
+	pin, pinned := o.GetAnnotations()[access.Installation]
+	return (!pinned || pin == string(installation)) && helmOwned(o, "os-framework", "os-framework") &&
+		(kind == "AppCapabilitySet" || kind == "AppAccessPolicy" && value(o, "spec", "system", "targetRef") != "" && value(o, "spec", "requestRef") == "")
+}
+
+// The informer nominates candidates only. Verify live ownership and the
+// same generation before resolving receivers or publishing any grant.
+func sameDeclaration(pin, live *unstructured.Unstructured, installation types.UID) bool {
+	return ownedDeclaration(live, pin.GetKind(), installation) && live.GetName() == pin.GetName() &&
+		live.GetUID() == pin.GetUID() && live.GetGeneration() == pin.GetGeneration() && access.SameSpec(live, pin)
+}
+
+func (i *Installation) enroll(ctx context.Context, r access.Registry, installation types.UID) error {
+	if len(i.Pins) == 0 {
+		return nil
+	}
+	c := access.Catalog{Sets: map[string]*unstructured.Unstructured{}, Policies: map[string]*unstructured.Unstructured{}}
+	for _, pin := range i.Pins {
+		objects, plural := c.Sets, "appcapabilitysets"
+		switch pin.GetKind() {
+		case "AppAccessPolicy":
+			objects, plural = c.Policies, "appaccesspolicies"
+		case "AppCapabilitySet":
+		default:
+			return fmt.Errorf("unexpected declaration kind")
+		}
+		if pin.GetName() == "" || objects[pin.GetName()] != nil {
+			return fmt.Errorf("invalid declaration pin")
+		}
+		o, err := r.Read(ctx, plural, pin.GetName())
+		if err != nil {
+			return err
+		}
+		if sameDeclaration(pin, o, installation) {
+			objects[pin.GetName()] = o
+		}
+	}
+	receivers := map[string]access.Receiver{}
+	for name, set := range c.Sets {
+		target, err := access.Target(set)
+		if err != nil || target.Namespace != i.Namespace {
+			continue
+		}
+		var receiver access.Receiver
+		published := access.Published(set)
+		if published {
+			receiver, err = access.PublishedReceiver(set)
+		} else {
+			receiver, err = r.Receiver(ctx, set, i.UID)
+		}
+		// A missing or replaced receiver keeps its deny-only listener. Never
+		// discard unrelated verified grants in the same namespace.
+		if err != nil || receiver.NamespaceUID != i.UID || !slices.ContainsFunc(i.Listeners, func(l Listener) bool {
+			return l.Namespace == receiver.Namespace && l.Workload == receiver.WorkloadUID && l.Port == receiver.TargetPort && maps.Equal(l.Selector, receiver.Selector)
+		}) {
+			continue
+		}
+		if !published {
+			updated, e := r.PublishSet(ctx, c, set, receiver)
+			if e != nil {
+				continue
+			}
+			c.Sets[name] = updated
+		}
+		receivers[name] = receiver
+		i.probes = append(i.probes, receiverProbes(ctx, r, target, receiver)...)
+	}
+	workloads := map[[6]string]access.ReservedWorkload{}
+	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
+		p := c.Policies[name]
+		target := value(p, "spec", "system", "targetRef")
+		// Keep the policy for status readback even when its target is unavailable.
+		i.Registrations = append(i.Registrations, Registration{Policy: p})
+		set := c.Sets[target]
+		receiver, ok := receivers[target]
+		if !ok {
+			continue
+		}
+		source, err := access.SystemSource(p)
+		if err != nil {
+			continue
+		}
+		g := Registration{Set: set, Policy: p, Target: receiver}
+		if value(p, "spec", "desiredState") == "Active" {
+			var principal access.Instance
+			for ns, uid := range i.Sources {
+				if uid == "" || source.NamespaceType == "Platform" && ns != source.Namespace || source.NamespaceType == "UserSpace" && !strings.HasPrefix(ns, "user-space-") {
+					continue
+				}
+				key := source.Key(ns)
+				w, ok := workloads[key]
+				if !ok {
+					w, err = r.ResolveSource(ctx, ns, uid, source)
+					if err != nil {
+						continue
+					}
+					workloads[key] = w
+				}
+				if w.Instance.WorkloadUID == "" {
+					continue
+				}
+				principal = w.Instance
+				caller := Caller{Instance: w.Instance, Selector: w.Selector}
+				if tenant := i.tenants[ns]; tenant.UID == uid {
+					caller.role = tenant.Role
+				}
+				g.Callers = append(g.Callers, caller)
+			}
+			if source.NamespaceType != "Platform" || len(g.Callers) == 1 {
+				g.Policy, err = r.PublishSystem(ctx, set, p, principal)
+				if err != nil {
+					continue
+				}
+			}
+		}
+		i.Registrations[len(i.Registrations)-1] = g
+	}
+	return nil
+}

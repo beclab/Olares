@@ -1,0 +1,274 @@
+apiVersion: access.olares.io/v1alpha1
+kind: AppCapabilitySet
+metadata:
+  name: device-api
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: device
+    serviceAccount: device
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: device}
+    portName: http
+    port: 80
+    targetPort: 8080
+  capabilities:
+    - name: device-ready
+      method: GET
+      path: '/readyz'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: takeover-read
+      method: GET
+      path: '/v1/meta/takeover'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: takeover-complete
+      method: PUT
+      path: '/v1/meta/takeover'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: users-list
+      method: GET
+      path: '/v1/users'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: sessions-list
+      method: GET
+      path: '/v1/sessions'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: clients-list
+      method: GET
+      path: '/v1/clients'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: session-activity
+      method: POST
+      path: '/v1/sessions/activity'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: user-sessions
+      method: GET
+      path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/sessions$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: user-clients
+      method: GET
+      path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/clients$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+        - {type: Platform, namespace: os-framework, application: vault-server, serviceAccount: bfl-vault}
+    - name: user-keys
+      method: GET
+      path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/key-requests$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+        - {type: Platform, namespace: os-framework, application: vault-server, serviceAccount: bfl-vault}
+    - name: user-policy
+      method: PUT
+      path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/auth-policy$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: session-bind
+      method: PUT
+      path: '^/v1/sessions/[0-9a-f]{32}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: session-patch
+      method: PATCH
+      path: '^/v1/sessions/[0-9a-f]{32}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: session-delete
+      method: DELETE
+      path: '^/v1/sessions/[0-9a-f]{32}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: session-client
+      method: PATCH
+      path: '^/v1/sessions/[0-9a-f]{32}/client$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: client-patch
+      method: PATCH
+      path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/clients/[A-Za-z0-9_-][A-Za-z0-9_.:-]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: client-delete
+      method: DELETE
+      path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/clients/[A-Za-z0-9_-][A-Za-z0-9_.:-]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: client-bind
+      method: PUT
+      path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/clients/[A-Za-z0-9_-][A-Za-z0-9_.:-]*/vault-device$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: vault-import
+      method: POST
+      path: '/v1/import/vault'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: key-create
+      method: POST
+      path: '/v1/key-requests'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: key-cleanup
+      method: POST
+      path: '/v1/key-requests/cleanup'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: key-patch
+      method: PATCH
+      path: '^/v1/key-requests/[A-Za-z0-9_-][A-Za-z0-9_.:-]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: vpn-register
+      method: POST
+      path: '/v1/vpn/registrations'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: removal-prepare
+      method: POST
+      path: '/v1/client-removals/prepare'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: removal-complete
+      method: POST
+      path: '/v1/client-removals/complete'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: my-devices
+      method: GET
+      path: '/v1/me/devices'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: my-push-targets
+      method: GET
+      path: '/v1/me/push-targets'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: auth-device-access
+  namespace: os-app-access
+  annotations:
+    access.olares.io/priority: startup
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: authelia-backend
+      serviceAccount: authelia-backend
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: authelia-backend}
+    targetRef: device-api
+    capabilities:
+      - device-ready
+      - takeover-read
+      - takeover-complete
+      - users-list
+      - sessions-list
+      - clients-list
+      - session-activity
+      - user-sessions
+      - user-clients
+      - user-keys
+      - user-policy
+      - session-bind
+      - session-patch
+      - session-delete
+      - session-client
+      - client-patch
+      - client-delete
+      - client-bind
+      - vault-import
+      - key-create
+      - key-cleanup
+      - key-patch
+      - vpn-register
+      - removal-prepare
+      - removal-complete
+---
+# Vault checks individual device bindings and VPN requests. Deletion-only
+# cleanup does not require the global user inventory.
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: vault-device-access
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: vault-server
+      serviceAccount: bfl-vault
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    targetRef: device-api
+    capabilities: [user-clients]
+---
+# Keep VPN access independent of the existing client-only activation grant.
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: vault-vpn-requests
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: vault-server
+      serviceAccount: bfl-vault
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    targetRef: device-api
+    capabilities: [user-keys]
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: desktop-device-access
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: device-api
+    capabilities:
+      - my-devices
+      - my-push-targets

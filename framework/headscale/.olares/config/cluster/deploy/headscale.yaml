@@ -327,6 +327,36 @@ data:
       ''      close;
     }
 
+    # The desktop broker can reach only this listener. The wrapper still
+    # verifies the user's token and owns node and VPN policy authorization.
+    map "$request_method:$uri" $desktop_headscale_allowed {
+      default 0;
+      "GET:/headscale/node" 1;
+      ~^(PATCH|DELETE):/headscale/node/[0-9]+$ 1;
+      "GET:/headscale/policy/self-mesh" 1;
+      "PUT:/headscale/policy/self-mesh" 1;
+      "GET:/headscale/olares-users" 1;
+      "GET:/headscale/policy/exit-users" 1;
+      ~^(PUT|DELETE):/headscale/policy/exit-users/[^/.][^/]*$ 1;
+      "GET:/headscale/policy/subnet-router/routes" 1;
+      "PUT:/headscale/policy/subnet-router/routes" 1;
+      "GET:/headscale/policy/subnet-router/access" 1;
+      "PUT:/headscale/policy/subnet-router/access" 1;
+      "GET:/headscale/policy/lan-groups" 1;
+      ~^(PUT|DELETE):/headscale/policy/lan-groups/[^/.][^/]*$ 1;
+    }
+    server {
+      listen 8002;
+      client_max_body_size 64k;
+      location / {
+        if ($desktop_headscale_allowed = 0) { return 404; }
+        proxy_pass_request_headers off;
+        proxy_set_header X-Authorization $http_x_authorization;
+        proxy_set_header Content-Type $content_type;
+        proxy_pass http://127.0.0.1:8000;
+      }
+    }
+
     server {
       listen 8443 ssl;
       ssl_certificate /etc/nginx/certs/tls.crt;
@@ -374,6 +404,7 @@ data:
         }
     }
 
+{{ if not .Values.traffic }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -421,18 +452,6 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
-    # Per-user system-server instances authenticate and authorize Settings
-    # provider requests before forwarding them to the management API.
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              bytetrade.io/ns-type: user-internal
-          podSelector:
-            matchLabels:
-              app: systemserver
-      ports:
-        - protocol: TCP
-          port: 8000
     # app-service is the only writer of the application-owned port set.
     - from:
         - namespaceSelector:
@@ -442,6 +461,8 @@ spec:
             matchLabels:
               tier: app-service
       ports:
+        - protocol: TCP
+          port: 8002
         - protocol: TCP
           port: 8001
 
@@ -543,6 +564,7 @@ spec:
           port: 17170
         - protocol: TCP
           port: 17171
+{{ end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1001,6 +1023,9 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [nginx, -g, "daemon off;"]
           ports:
+            - name: desktop-api
+              containerPort: 8002
+              protocol: TCP
             - name: https
               containerPort: 8443
               protocol: TCP
@@ -1142,6 +1167,21 @@ spec:
             path: /var/lib/olares/headscale/bootstrap
             type: DirectoryOrCreate
 
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headscale-desktop
+  namespace: os-network
+spec:
+  type: ClusterIP
+  selector:
+    app: headscale
+  ports:
+    - name: desktop-api
+      port: 8002
+      protocol: TCP
+      targetPort: desktop-api
 ---
 apiVersion: v1
 kind: Service
@@ -1667,6 +1707,7 @@ spec:
         - name: dns-runtime
           emptyDir: {}
 
+{{ if not .Values.traffic }}
 # os-network-np also grants access to user-internal namespaces. An ordered
 # Calico rule protects port 9000 even when that namespace policy is recreated.
 ---
@@ -1713,3 +1754,4 @@ spec:
           names: [headscale-dns-renderer]
       destination:
         ports: [9091]
+{{ end }}

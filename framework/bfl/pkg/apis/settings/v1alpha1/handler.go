@@ -19,11 +19,13 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/userenv"
 	"bytetrade.io/web3os/bfl/pkg/utils"
 	"bytetrade.io/web3os/bfl/pkg/utils/certmanager"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	restful "github.com/emicklei/go-restful/v3"
 	"github.com/go-resty/resty/v2"
 	"github.com/pkg/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
 )
@@ -114,23 +116,15 @@ func (h *Handler) handleBindingUserZone(req *restful.Request, resp *restful.Resp
 		return
 	}
 
-	op, err := operator.NewUserOperator()
-	if err != nil {
-		response.HandleBadRequest(resp, errors.Errorf("binding zone: %v", err))
+	user, _ := req.Attribute(constants.VaultUserAttribute).(*iamV1alpha2.User)
+	if user == nil || user.ResourceVersion == "" || user.Name != constants.Username {
+		response.HandleForbidden(resp, errors.New("binding requires a verified user"))
 		return
 	}
-
-	user, err := op.GetUser(constants.Username)
+	op, err := operator.NewUserOperatorWithContext(req.Request.Context())
 	if err != nil {
-		response.HandleError(resp, errors.Errorf("binding user zone: get user err, %v", err))
+		response.HandleError(resp, errors.Wrap(err, "binding zone"))
 		return
-	}
-
-	if v, ok := user.Annotations[constants.UserTerminusWizardStatus]; ok {
-		if v != string(constants.WaitActivateVault) {
-			response.HandleError(resp, errors.Errorf("user '%s' wizard status err, %s", user.Name, v))
-			return
-		}
 	}
 
 	domain, err := op.GetDomain()
@@ -139,29 +133,18 @@ func (h *Handler) handleBindingUserZone(req *restful.Request, resp *restful.Resp
 		return
 	}
 
-	userPatches := []func(*iamV1alpha2.User){
-		func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserAnnotationTerminusNameKey] = string(constants.NewTerminusName(u.Name, domain))
-		},
+	if user.Annotations == nil {
+		user.Annotations = make(map[string]string)
 	}
-
+	user.Annotations[constants.UserAnnotationTerminusNameKey] = string(constants.NewTerminusName(user.Name, domain))
 	if post.JWSSignature != "" {
-		userPatches = append(userPatches, func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserCertManagerJWSToken] = post.JWSSignature
-		})
+		user.Annotations[constants.UserCertManagerJWSToken] = post.JWSSignature
 	}
-
 	if post.DID != "" {
-		userPatches = append(userPatches, func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserCertManagerDID] = post.DID
-		})
+		user.Annotations[constants.UserCertManagerDID] = post.DID
 	}
-
-	userPatches = append(userPatches, func(u *iamV1alpha2.User) {
-		u.Annotations[constants.UserTerminusWizardStatus] = string(constants.WaitActivateSystem)
-	})
-
-	if err = op.UpdateUser(user, userPatches); err != nil {
+	user.Annotations[constants.UserTerminusWizardStatus] = string(constants.WaitActivateSystem)
+	if err = op.CommitBinding(user); err != nil {
 		response.HandleError(resp, errors.Errorf("binding user zone err:  %v", err))
 		return
 	}
@@ -202,9 +185,7 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 	if userOp.GetUserAnnotation(user, constants.UserTerminusWizardStatus) == string(constants.NetworkActivateFailed) {
 		// all the settings already persisted, just retry without reading payload
 		if e := userOp.UpdateUser(user, []func(*iamV1alpha2.User){
-			func(u *iamV1alpha2.User) {
-				u.Annotations[constants.UserTerminusWizardStatus] = string(constants.NetworkActivating)
-			},
+			wizard.StartNetwork(user, time.Now()),
 		}); e != nil {
 			err = fmt.Errorf("activate system: failed to mark status as activating: %v", e)
 			klog.Error(err)
@@ -222,8 +203,6 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 		response.HandleError(resp, err)
 		return
 	}
-
-	log.Infow("activate system request", payload)
 
 	if err = userOp.UpdateUser(user, []func(*iamV1alpha2.User){
 		func(u *iamV1alpha2.User) {
@@ -267,11 +246,18 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 			response.HandleError(resp, err)
 			return
 		}
-		ownerNamespace := fmt.Sprintf(constants.UserspaceNameFormat, ownerUser.Name)
-		ownerConf, ownerConfErr := GetReverseProxyConfigFromNamespace(ctx, ownerNamespace)
-		if ownerConfErr != nil {
-			err = fmt.Errorf("activate system: failed to get owner's reverse proxy config: %v", ownerConfErr)
-			klog.Error(err)
+		_, shared, err := external_network.Load(ctx)
+		if err != nil {
+			response.HandleError(resp, errors.Wrap(err, "activate system: read network settings"))
+			return
+		}
+		local, err := GetReverseProxyConfig(ctx)
+		if err != nil && !apierrors.IsNotFound(err) {
+			response.HandleError(resp, errors.Wrap(err, "activate system: read tenant settings"))
+			return
+		}
+		ownerConf, err := inheritedNetwork(ownerUser, shared, local)
+		if err != nil {
 			response.HandleError(resp, err)
 			return
 		}
@@ -290,9 +276,7 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 	// all settings persisted, mark the status as activating
 	// to trigger the activation watcher
 	if err = userOp.UpdateUser(user, []func(*iamV1alpha2.User){
-		func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserTerminusWizardStatus] = string(constants.NetworkActivating)
-		},
+		wizard.StartNetwork(user, time.Now()),
 	}); err != nil {
 		err = fmt.Errorf("activate system: failed to mark status as activating: %v", err)
 		klog.Error(err)

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -85,8 +87,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if os.Getenv("TRAFFIC_SHARED_JWKS_UID") != "" {
+		s.ReportHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { routecontrol.ObserveReceiver(c, w, r) })
+	}
 	s.OnStarted = func(ctx context.Context) error {
-		return admission.RegisterOnStart(ctx, wh.Register)
+		if err := admission.RegisterOnStart(ctx, wh.Register); err != nil {
+			return err
+		}
+		return nil
 	}
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- s.Run(ctx) }()

@@ -1,0 +1,162 @@
+apiVersion: access.olares.io/v1alpha1
+kind: AppCapabilitySet
+metadata:
+  name: search3-api
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: search3-mesh
+    serviceAccount: provider-sa
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: system-provider}
+    portName: desktop
+    port: 18080
+    targetPort: 18080
+  capabilities:
+    - name: search3-search
+      method: POST
+      path: '^/search/(nats/)?(init|more|cancel)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-state
+      method: GET
+      path: '^/search/nats/state(/[A-Za-z0-9._-]+)?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-config
+      method: GET
+      path: '/search3/config/options'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-stats
+      method: GET
+      path: '^/task/stats/(merged|detail)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-rebuild
+      method: POST
+      path: '/task/rebuild'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-file
+      method: GET
+      path: '^/file/(mission-include|whether-extract|extract-fail)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-monitor-read
+      method: GET
+      path: '^/monitorsetting/(exclude-pattern|include-directory/[A-Za-z0-9_-]+)(/consistency)?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-monitor-update
+      method: PUT
+      path: '^/monitorsetting/(exclude-pattern/(whole|part)|include-directory/[A-Za-z0-9_-]+/part)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-monitor-replace
+      method: POST
+      path: '^/monitorsetting/include-directory/[A-Za-z0-9_-]+/whole$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-monitor-remove
+      method: DELETE
+      path: '^/monitorsetting/(exclude-pattern|include-directory/[A-Za-z0-9_-]+)/part$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-retrieval
+      method: POST
+      path: '/v1/retrieval/query'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-rag-read
+      method: GET
+      path: '^/rag/(control|config/options|dependencies/status|directories|jobs/failed|knowledge-bases)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-rag-write
+      method: POST
+      path: '^/rag/(directories|rebuild|knowledge-bases|jobs/[1-9][0-9]*/retry)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-rag-update
+      method: PUT
+      path: '^/rag/(policy|task|indexing-policy|ocr-policy)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-rag-remove
+      method: DELETE
+      path: '/rag/directories'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-kb-read
+      method: GET
+      path: '^/rag/knowledge-bases/[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-5][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}(/index-status)?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-kb-write
+      method: POST
+      path: '^/rag/knowledge-bases/[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-5][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}/(query|roots)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-kb-update
+      method: PUT
+      path: '^/rag/knowledge-bases/[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-5][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}(/(query-policy|roots))?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: search3-kb-remove
+      method: DELETE
+      path: '^/rag/knowledge-bases/[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-5][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}(/(query-policy|roots))?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: desktop-search3-access
+  namespace: os-app-access
+  annotations:
+    access.olares.io/rollout: optional
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: search3-api
+    capabilities:
+      - search3-search
+      - search3-state
+      - search3-config
+      - search3-stats
+      - search3-rebuild
+      - search3-file
+      - search3-monitor-read
+      - search3-monitor-update
+      - search3-monitor-replace
+      - search3-monitor-remove
+      - search3-retrieval
+      - search3-rag-read
+      - search3-rag-write
+      - search3-rag-update
+      - search3-rag-remove
+      - search3-kb-read
+      - search3-kb-write
+      - search3-kb-update
+      - search3-kb-remove

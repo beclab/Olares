@@ -1,0 +1,50 @@
+apiVersion: access.olares.io/v1alpha1
+kind: AppCapabilitySet
+metadata:
+  name: vault-session
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: vault-server
+    serviceAccount: bfl-vault
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    portName: vault-revoke
+    port: 3199
+    targetPort: vault-revoke
+  capabilities:
+    - name: device-revoke
+      method: POST
+      path: '/internal/v1/vault-devices/revoke'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: vpn-issue
+      method: POST
+      path: '/internal/v1/vpn/issue'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: vpn-revoke
+      method: POST
+      path: '/internal/v1/vpn/revoke'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: auth-vault-session
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: authelia-backend
+      serviceAccount: authelia-backend
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: authelia-backend}
+    targetRef: vault-session
+    capabilities: [device-revoke, vpn-issue, vpn-revoke]

@@ -18,6 +18,7 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/client/clientset/v1alpha1"
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	"bytetrade.io/web3os/bfl/pkg/utils/certmanager"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful/v3"
@@ -305,13 +306,16 @@ func (h *Handler) handleOlaresInfo(req *restful.Request, resp *restful.Response)
 		return
 	}
 
-	user, err := userOp.GetUser("")
+	user, _ := req.Attribute(constants.VaultUserAttribute).(*iamV1alpha2.User)
+	if user == nil {
+		user, err = userOp.GetUser("")
+	}
 	if err != nil {
 		response.HandleError(resp, errors.Errorf("olares info: get user err: %v", err))
 		return
 	}
 
-	tInfo := OlaresInfo{}
+	tInfo := OlaresInfo{NetworkError: wizard.NetworkFailure(user)}
 	tInfo.OlaresID = userOp.GetTerminusName(user)
 
 	status := userOp.GetTerminusStatus(user)

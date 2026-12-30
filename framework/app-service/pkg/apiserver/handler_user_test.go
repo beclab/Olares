@@ -31,12 +31,14 @@ func TestCreateUserChecksCapacityBeforeDirectoryWrite(t *testing.T) {
 	actor := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{
 		Name: "admin", Annotations: map[string]string{users.UserAnnotationOwnerRole: "admin"},
 	}}
+	store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(actor).Build()
 	h := &Handler{
-		ctrlClient:    fake.NewClientBuilder().WithScheme(scheme).WithObjects(actor).Build(),
+		ctrlClient: store, identityReader: store,
 		userDirectory: directoryDeleteStub{},
 	}
 	raw := httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(`{"name":"alice@olares.cn","owner_role":"normal","password":"test-password"}`))
 	raw.Header.Set("Content-Type", "application/json")
+	raw.Header.Set(constants.BflUserKey, actor.Name)
 	req := restful.NewRequest(raw)
 	req.SetAttribute(constants.UserContextAttribute, actor.Name)
 	recorder := httptest.NewRecorder()
@@ -89,13 +91,14 @@ func TestDeleteUserUsesAutheliaUUID(t *testing.T) {
 		{"stale CR UUID annotation", "00000000-0000-0000-0000-000000000001", "normal", http.StatusOK, 0, http.StatusConflict, "", false},
 		{"directory synchronization pending", "", "", http.StatusNotFound, 0, http.StatusConflict, "", false},
 		{"directory user is owner", "", "owner", http.StatusOK, 0, http.StatusForbidden, "", false},
+		{"admin cannot delete a directory peer", directoryUUID, "admin", http.StatusOK, 0, http.StatusForbidden, "", false},
 		{"UUID conflict on deletion", directoryUUID, "normal", http.StatusOK, http.StatusConflict, http.StatusConflict, "", false},
 		{"retry after deletion", directoryUUID, "", http.StatusNotFound, 0, http.StatusOK, directoryUUID, true},
 		{"retry cannot delete recreated user", directoryUUID, "normal", 0, 0, http.StatusConflict, "00000000-0000-0000-0000-000000000001", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actor := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "admin", Annotations: map[string]string{users.UserAnnotationOwnerRole: "admin"}}}
-			user := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "alice"}}
+			user := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "alice", Annotations: map[string]string{users.UserAnnotationOwnerRole: "normal"}}}
 			user.Status.State = "Created"
 			if tc.deleting {
 				now := metav1.Now()
@@ -103,11 +106,11 @@ func TestDeleteUserUsesAutheliaUUID(t *testing.T) {
 				user.Finalizers = []string{users.UserFinalizer}
 			}
 			if tc.crAnnotation != "" {
-				user.Annotations = map[string]string{users.DirectoryUUIDAnnotation: tc.crAnnotation}
+				user.Annotations[users.DirectoryUUIDAnnotation] = tc.crAnnotation
 			}
 			store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(actor, user).Build()
 			lookups, deletes := 0, 0
-			h := &Handler{ctrlClient: store, userDirectory: directoryDeleteStub{
+			h := &Handler{ctrlClient: store, identityReader: store, userDirectory: directoryDeleteStub{
 				get: func(username string) (users.DirectoryUser, error) {
 					lookups++
 					if username != "alice" {
@@ -132,6 +135,7 @@ func TestDeleteUserUsesAutheliaUUID(t *testing.T) {
 			ws := new(restful.WebService).Path("/app-service/v1")
 			ws.Route(ws.DELETE("/users/{user}").To(func(req *restful.Request, resp *restful.Response) {
 				req.SetAttribute(constants.UserContextAttribute, actor.Name)
+				req.Request.Header.Set(constants.BflUserKey, actor.Name)
 				h.deleteUser(req, resp)
 			}))
 			c := restful.NewContainer().Add(ws)
@@ -159,6 +163,8 @@ func TestUserStatusDistinguishesProjectionFromDeletion(t *testing.T) {
 		users.UserAnnotationZoneKey: "alice.olares.example",
 	}}}
 	user.Status.State = "Created"
+	actor := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "admin", Annotations: map[string]string{users.UserAnnotationOwnerRole: "admin"}}}
+	identities := fake.NewClientBuilder().WithScheme(scheme).WithObjects(actor).Build()
 	initializing := user.DeepCopy()
 	initializing.Status.State = ""
 	for _, tc := range []struct {
@@ -196,7 +202,7 @@ func TestUserStatusDistinguishesProjectionFromDeletion(t *testing.T) {
 				live.WithObjects(tc.live.DeepCopy())
 			}
 			lookups := 0
-			h := &Handler{ctrlClient: cache.Build(), apiReader: live.Build(), userDirectory: directoryDeleteStub{
+			h := &Handler{ctrlClient: cache.Build(), apiReader: live.Build(), identityReader: identities, userDirectory: directoryDeleteStub{
 				getIdentity: func(username string) (users.DirectoryUser, error) {
 					lookups++
 					if username != "alice" || tc.directoryCode == 0 {
@@ -209,7 +215,11 @@ func TestUserStatusDistinguishesProjectionFromDeletion(t *testing.T) {
 				},
 			}}
 			ws := new(restful.WebService).Path("/app-service/v1")
-			ws.Route(ws.GET("/users/{user}/status").To(h.userStatus))
+			ws.Route(ws.GET("/users/{user}/status").To(func(req *restful.Request, resp *restful.Response) {
+				req.SetAttribute(constants.UserContextAttribute, actor.Name)
+				req.Request.Header.Set(constants.BflUserKey, actor.Name)
+				h.userStatus(req, resp)
+			}))
 			resp := httptest.NewRecorder()
 			restful.NewContainer().Add(ws).ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/app-service/v1/users/alice/status", nil))
 			var result struct {
@@ -235,9 +245,14 @@ func TestUserDetailsIncludeDirectoryUUID(t *testing.T) {
 		Name: "alice", UID: "kubernetes-user-uid",
 		Annotations: map[string]string{users.DirectoryUUIDAnnotation: directoryUUID},
 	}}
-	h := &Handler{ctrlClient: fake.NewClientBuilder().WithScheme(scheme).WithObjects(user).Build()}
+	store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(user).Build()
+	h := &Handler{ctrlClient: store, identityReader: store}
 	ws := new(restful.WebService).Path("/users")
-	ws.Route(ws.GET("/{user}").To(h.handleUser))
+	ws.Route(ws.GET("/{user}").To(func(req *restful.Request, resp *restful.Response) {
+		req.SetAttribute(constants.UserContextAttribute, user.Name)
+		req.Request.Header.Set(constants.BflUserKey, user.Name)
+		h.handleUser(req, resp)
+	}))
 	container := restful.NewContainer().Add(ws)
 
 	detail := httptest.NewRecorder()

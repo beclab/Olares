@@ -13,13 +13,14 @@ import (
 	"github.com/beclab/l4-bfl-proxy/internal/ir"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
 	"github.com/telepresenceio/watchable"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/klog/v2"
 )
 
 const (
 	vpnCIDR                  = "100.64.0.0/16"
 	autheliaClusterPrefix    = "authelia_backend"
-	autheliaHostFormat       = "authelia-backend.user-system-%s.svc.cluster.local"
+	autheliaHost             = "authelia-backend.os-framework.svc.cluster.local"
 	autheliaPort             = uint32(9091)
 	autheliaVerifyPathPrefix = "/api/verify/"
 	registryTokenCluster     = "system_registry_token"
@@ -52,10 +53,7 @@ var filesCORSApps = map[string]bool{
 	"settings": true,
 }
 
-// filesAPIPrefixes are the Files API paths each files/settings entrance sends
-// straight to the user's system-server, which authorizes the request (via the
-// X-Provider-Proxy provider ref) and forwards it to files-service. The table
-// is node-free: Files pods forward between nodes themselves.
+// Files and Settings keep the entrance route and its verified authority.
 var filesAPIPrefixes = map[string][]string{
 	"files": {
 		"/api/",
@@ -82,14 +80,15 @@ var filesAPIMethods = map[string]string{
 	"settings": "GET|HEAD",
 }
 
-const (
-	filesSystemServerHostFormat = "system-server.user-system-%s.svc.cluster.local"
-	filesSystemServerPort       = uint32(28080)
-)
-
 type Config struct {
 	SSLServerPort      int
 	SSLProxyServerPort int
+	// AppGatewayMTLS enables L4 client mTLS to the app-gateway channel Service.
+	AppGatewayMTLS bool
+	// AppGatewayHost is the channel Service DNS name used when AppGatewayMTLS is set.
+	AppGatewayHost string
+	// AppGatewayPort is the channel Service port (mTLS listener).
+	AppGatewayPort uint32
 }
 
 type Translator struct {
@@ -155,6 +154,14 @@ func (t *Translator) handleUpdate(key string, resources *message.Resources) {
 func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 	xds := &ir.Xds{}
 	clusterSet := make(map[string]*ir.ClusterIR)
+	// A first-user bootstrap has no Entry HTTPS routes consuming shared SDS.
+	// Keep the normal fail-closed xDS requirements for any serving obligation.
+	if t.cfg != nil && t.cfg.AppGatewayMTLS && (len(resources.UnavailableEntryUsers) != 0 ||
+		slices.ContainsFunc(resources.Users, func(user *message.UserInfo) bool {
+			return !user.IsEphemeral && user.SSL != nil && user.SSL.CertData != ""
+		})) {
+		appendEntryMTLSSDS(xds, resources.EntryMTLS)
+	}
 
 	// HTTP redirect listener (port 81 -> HTTPS)
 	xds.Listeners = append(xds.Listeners, t.buildHTTPRedirectListener())
@@ -184,15 +191,40 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 
 		// Build wizard virtual hosts for any ephemeral users whose zone
 		// matches this owner's zone, to be merged into the owner's HCM.
+		// Edge mode: *.zone already edge-forwards; AGW owns wizard routing.
 		var ephemeralVHosts []*ir.VirtualHostIR
-		for _, ephUser := range ephemeralsByZone[user.SSL.Zone] {
-			if wvh := t.buildEphemeralWizardVHost(ephUser, user.SSL.Zone, clusterSet); wvh != nil {
-				ephemeralVHosts = append(ephemeralVHosts, wvh)
+		if t.cfg == nil || !t.cfg.AppGatewayMTLS {
+			for _, ephUser := range ephemeralsByZone[user.SSL.Zone] {
+				if wvh := t.buildEphemeralWizardVHost(ephUser, user.SSL.Zone, clusterSet); wvh != nil {
+					ephemeralVHosts = append(ephemeralVHosts, wvh)
+				}
 			}
 		}
 
 		zone := user.SSL.Zone
-		vhosts := t.buildUserVirtualHosts(user, zone, false, clusterSet)
+		var vhosts []*ir.VirtualHostIR
+		if t.cfg.AppGatewayMTLS {
+			var activationHosts []string
+			for _, guest := range ephemeralsByZone[zone] {
+				// The guest's projected certificate can change before its User.
+				// Never move the anonymous activation host to another zone.
+				if guest.Zone != zone || user.Zone != zone || len(validation.IsDNS1123Label("wizard-"+guest.Name)) != 0 || guest.Name == "" {
+					continue
+				}
+				host := "wizard-" + guest.Name + "." + zone
+				activationHosts = append(activationHosts, host, toLocalDomain(host))
+			}
+			// Only a live guest's exact activation origins inherit the public
+			// exception from the original ephemeral Wizard virtual host.
+			if user.DenyAll && len(activationHosts) != 0 {
+				owner := *user
+				owner.AllowedDomains = slices.Concat(user.AllowedDomains, activationHosts)
+				user = &owner
+			}
+			vhosts = t.buildEdgeForwardVirtualHosts(user, zone, clusterSet, activationHosts...)
+		} else {
+			vhosts = t.buildUserVirtualHosts(user, zone, false, clusterSet)
+		}
 		vhosts = append(vhosts, ephemeralVHosts...)
 		t.applyDenyAllRestrictions(user, vhosts, ephemeralVHosts)
 
@@ -238,11 +270,13 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 
 		// Authelia cluster per user
 		autheliaClName := fmt.Sprintf("%s_%s", autheliaClusterPrefix, user.Name)
-		clusterSet[autheliaClName] = &ir.ClusterIR{
-			Name:   autheliaClName,
-			Host:   fmt.Sprintf(autheliaHostFormat, user.Name),
-			Port:   autheliaPort,
-			UseDNS: true,
+		if auth := t.clusterForAppGateway(autheliaClName); auth != nil {
+			auth.Port = DefaultAppGatewayAuthPort
+			clusterSet[autheliaClName] = auth
+		} else {
+			clusterSet[autheliaClName] = &ir.ClusterIR{
+				Name: autheliaClName, Host: autheliaHost, Port: autheliaPort, UseDNS: true,
+			}
 		}
 	}
 
@@ -292,7 +326,9 @@ func (t *Translator) applyDenyAllRestrictions(user *message.UserInfo, vhosts []*
 
 	allowedSet := make(map[string]bool, len(user.AllowedDomains))
 	for _, d := range user.AllowedDomains {
-		allowedSet[d] = true
+		if d = strings.ToLower(strings.TrimSpace(d)); !strings.Contains(d, "*") {
+			allowedSet[d] = true
+		}
 	}
 	ephemeralDomainSet := make(map[string]bool)
 	for _, vh := range extraVHosts {
@@ -313,7 +349,7 @@ func (t *Translator) applyDenyAllRestrictions(user *message.UserInfo, vhosts []*
 	for _, vh := range vhosts {
 		isAllowed := false
 		for _, d := range vh.Domains {
-			if allowedSet[d] || ephemeralDomainSet[d] {
+			if allowedSet[strings.ToLower(d)] || ephemeralDomainSet[d] {
 				isAllowed = true
 				break
 			}
@@ -324,6 +360,16 @@ func (t *Translator) applyDenyAllRestrictions(user *message.UserInfo, vhosts []*
 	}
 }
 
+// The Wizard recognizes both the status and the exact body before switching
+// from its temporary origin to the user's permanent Auth endpoint.
+func misdirectedResponse() *ir.DirectResponseIR {
+	return &ir.DirectResponseIR{
+		Status:      421,
+		Body:        "<h1><a href='https://www.olares.com/'>Olares</a></h1>",
+		ContentType: "text/html; charset=utf-8",
+	}
+}
+
 // buildUserFilterChains produces one or more HTTPListenerIR entries for a
 // single user on a given port, using pre-built virtual hosts.
 //
@@ -331,11 +377,7 @@ func (t *Translator) applyDenyAllRestrictions(user *message.UserInfo, vhosts []*
 // exactly zoneDomain + *.zoneDomain. Custom domains get separate chains with
 // their own TLS cert and only the virtual hosts serving that custom domain.
 func (t *Translator) buildUserFilterChains(user *message.UserInfo, vhosts []*ir.VirtualHostIR, port uint32, proxyProtocol bool) []*ir.HTTPListenerIR {
-	defaultResponse := &ir.DirectResponseIR{
-		Status:      421,
-		Body:        "<h1><a href='https://www.olares.com/'>Olares</a></h1>",
-		ContentType: "text/html",
-	}
+	defaultResponse := misdirectedResponse()
 
 	tlsCert := &ir.SecretIR{
 		Name:     fmt.Sprintf("main-tls-%s", user.Name),
@@ -458,6 +500,11 @@ func (t *Translator) buildUserVirtualHosts(user *message.UserInfo, zone string, 
 	var vhosts []*ir.VirtualHostIR
 	namespace := user.Namespace
 
+	if t.cfg != nil && t.cfg.AppGatewayMTLS {
+		// All user HTTP forwards to AGW with the original Host.
+		return t.buildEdgeForwardVirtualHosts(user, zone, clusterSet)
+	}
+
 	// Profile/root server
 	profileCluster := fmt.Sprintf("profile_service_%s", user.Name)
 	profileHost := fmt.Sprintf("profile-service.%s.svc.cluster.local", namespace)
@@ -510,9 +557,16 @@ func (t *Translator) buildUserVirtualHosts(user *message.UserInfo, zone string, 
 	return vhosts
 }
 
-func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.AppInfo, zone string, isEphemeral bool, clusterSet map[string]*ir.ClusterIR) []*ir.VirtualHostIR {
-	var vhosts []*ir.VirtualHostIR
+type entranceHosts struct {
+	entrance   *message.EntranceInfo
+	prefix     string
+	domains    []string
+	thirdParty string
+}
 
+// Both routing modes must agree on which browser origins belong to an entrance.
+func appEntranceHosts(user *message.UserInfo, app *message.AppInfo, zone string, isEphemeral bool) []entranceHosts {
+	var hosts []entranceHosts
 	var appDomainConfigs []appv1alpha1.DefaultThirdLevelDomainConfig
 	if raw, ok := app.Settings["defaultThirdLevelDomainConfig"]; ok && raw != "" {
 		err := json.Unmarshal([]byte(raw), &appDomainConfigs)
@@ -525,8 +579,7 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 	prefixes := appv1alpha1.EffectiveEntrancePrefixes(app.Entrances, app.Appid)
 
 	for index, entrance := range app.Entrances {
-		if entrance.Host == "" {
-			klog.Warningf("buildAppVirtualHosts: app: %s,entrance: %s with empty host, skipping...", app.Name, entrance.Name)
+		if entrance == nil {
 			continue
 		}
 
@@ -536,6 +589,9 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 		addDomain := func(label string) {
 			if isEphemeral {
 				label += "-" + user.Name
+			}
+			if len(validation.IsDNS1123Label(label)) != 0 {
+				return
 			}
 			hostname := label + "." + zone
 			for _, domain := range []string{hostname, toLocalDomain(hostname)} {
@@ -557,6 +613,20 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 			addDomain(defaultPrefix)
 		}
 
+		hosts = append(hosts, entranceHosts{entrance, prefix, domains, customDomainMap[entrance.Name][settingsCustomDomainThirdPartyDomain]})
+	}
+	return hosts
+}
+
+func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.AppInfo, zone string, isEphemeral bool, clusterSet map[string]*ir.ClusterIR) []*ir.VirtualHostIR {
+	var vhosts []*ir.VirtualHostIR
+
+	for _, origin := range appEntranceHosts(user, app, zone, isEphemeral) {
+		entrance, prefix, domains := origin.entrance, origin.prefix, origin.domains
+		if entrance.Host == "" {
+			klog.Warningf("buildAppVirtualHosts: app: %s,entrance: %s with empty host, skipping...", app.Name, entrance.Name)
+			continue
+		}
 		clusterName := fmt.Sprintf("app_%s_%s_%s", user.Name, app.Name, entrance.Name)
 		cluster := &ir.ClusterIR{
 			Name:   clusterName,
@@ -573,6 +643,9 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 		if entrance.Type == appv1alpha1.EntranceTypeDev {
 			cluster.Host = entrance.Host
 			cluster.UseDNS = false
+		} else if agw := t.clusterForAppGateway(clusterName); agw != nil {
+			// North-south HTTP via L4→app-gateway mTLS channel when enabled.
+			cluster = agw
 		}
 		clusterSet[clusterName] = cluster
 
@@ -593,7 +666,7 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 
 		var routes []*ir.HTTPRouteIR
 
-		routes = append(routes, buildFilesAPIRoutes(user, prefix, clusterSet)...)
+		routes = append(routes, buildFilesAPIRoutes(user, prefix, clusterName)...)
 
 		if user.DenyAll &&
 			app.IsSysApp &&
@@ -653,21 +726,12 @@ func buildAppExtAuthConfig(user *message.UserInfo) *ir.ExtAuthConfigIR {
 	}
 }
 
-// buildFilesAPIRoutes returns the Files API routes for a files/settings
-// entrance (nil for any other entrance). They all go to the user's
-// system-server, with X-Provider-Proxy naming the provider "files.<user>"
-// (ref <user>/files), and are emitted before the vhost's default route.
-func buildFilesAPIRoutes(user *message.UserInfo, app string, clusterSet map[string]*ir.ClusterIR) []*ir.HTTPRouteIR {
+// Forward only to the configured entrance. The gateway authenticates the
+// original path and the desktop sends it to the verified Files receiver.
+func buildFilesAPIRoutes(user *message.UserInfo, app, clusterName string) []*ir.HTTPRouteIR {
 	prefixes := filesAPIPrefixes[app]
 	if len(prefixes) == 0 {
 		return nil
-	}
-	clusterName := "files_" + user.Name
-	clusterSet[clusterName] = &ir.ClusterIR{
-		Name:   clusterName,
-		Host:   fmt.Sprintf(filesSystemServerHostFormat, user.Name),
-		Port:   filesSystemServerPort,
-		UseDNS: true,
 	}
 	var methods []ir.HeaderMatchIR
 	if m := filesAPIMethods[app]; m != "" {
@@ -680,7 +744,8 @@ func buildFilesAPIRoutes(user *message.UserInfo, app string, clusterSet map[stri
 			PathPrefix: pfx,
 			Cluster:    clusterName,
 			RequestHeaders: map[string]string{
-				"X-Provider-Proxy": "files." + user.Name,
+				"X-Original-URL":    "%REQ(x-forwarded-proto?:SCHEME)%://%REQ(:AUTHORITY)%%REQ(:PATH)%",
+				"X-Original-Method": "%REQ(:METHOD)%",
 			},
 			HeaderMatches:    methods,
 			ExtAuth:          buildAppExtAuthConfig(user),
@@ -714,6 +779,9 @@ func (t *Translator) buildRegistryVirtualHost(user *message.UserInfo, zone strin
 		// Reuse the desktop policy so Authelia verifies the Olares session.
 		// Session-authenticated registry management is only offered over HTTPS.
 		managementAuth := buildAppExtAuthConfig(user)
+		if t.cfg != nil && t.cfg.AppGatewayMTLS {
+			managementAuth.PathPrefix = "/api/verify/v2/tenants/" + user.Name + "/receivers/" + user.Namespace + "/sys-desktop/"
+		}
 		managementAuth.PolicyHost = "desktop." + zone
 		routes = append(routes,
 			&ir.HTTPRouteIR{Name: "registry_token_management", PathExact: "/api/registry/tokens", Cluster: registryTokenCluster, ExtAuth: managementAuth},
@@ -866,17 +934,43 @@ func (t *Translator) buildStreamListeners(resources *message.Resources, clusterS
 	// or overwrite another user's cluster for that port.
 	portOwnerUser := make(map[string]string)
 
+	type endpoint struct {
+		namespace, service string
+		port               int32
+	}
+	httpEndpoints := make(map[endpoint]struct{})
+	if t.cfg != nil && t.cfg.AppGatewayMTLS {
+		for _, user := range resources.Users {
+			for _, app := range user.Apps {
+				for _, entrance := range app.Entrances {
+					if entrance != nil && entrance.Host != "" && entrance.Port > 0 {
+						httpEndpoints[endpoint{app.Namespace, entrance.Host, entrance.Port}] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+
 	for _, user := range resources.Users {
 		for _, app := range user.Apps {
 			for _, port := range app.Ports {
+				if port == nil {
+					continue
+				}
 				if port.Host == "" || port.ExposePort < 1 || port.ExposePort > 65535 {
 					klog.Warningf("buildStreamListeners: user: %s, app: %s, invalid port (host=%q exposePort=%d), skipping", user.Name, app.Name, port.Host, port.ExposePort)
 					continue
 				}
 
-				proto := strings.ToLower(port.Protocol)
+				proto := strings.ToLower(strings.TrimSpace(port.Protocol))
 				if proto == "" {
 					proto = "tcp"
+				}
+
+				if _, isHTTPEndpoint := httpEndpoints[endpoint{app.Namespace, port.Host, port.Port}]; proto == "tcp" && isHTTPEndpoint {
+					klog.Warningf("buildStreamListeners: skipping TCP exposure %d of HTTP entrance %s/%s:%d; use the app-gateway route",
+						port.ExposePort, app.Namespace, port.Host, port.Port)
+					continue
 				}
 
 				portKey := fmt.Sprintf("%s:%d", proto, port.ExposePort)

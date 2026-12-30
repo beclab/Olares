@@ -1,0 +1,48 @@
+# The live memory sampler uses a WebSocket GET. Do not grant the POST
+# transport, other monitoring namespaces, or pod exec/proxy permissions.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-exporter-sampling}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: kubesphere-monitoring-system}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CONNECT]
+        resources: [pods/portforward]
+  matchConditions:
+    - name: sampler
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-service' &&
+        request.namespace == 'kubesphere-monitoring-system'
+  validations:
+    # The DaemonSet rotates Pod names. The sampler resolves ready targets
+    # from EndpointSlices. No admission dependency on a live metrics service.
+    - expression: "request.name.matches('^node-exporter-[bcdfghjklmnpqrstvwxz2456789]{5}$')"
+      reason: Forbidden
+      message: Live memory sampling requires a node-exporter Pod.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-exporter-sampling}
+spec:
+  policyName: olares-exporter-sampling
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-exporter-sampling, namespace: kubesphere-monitoring-system}
+rules:
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-exporter-sampling, namespace: kubesphere-monitoring-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-exporter-sampling}
+subjects:
+  - {kind: ServiceAccount, name: app-service, namespace: os-framework}

@@ -1,0 +1,137 @@
+package projection
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+func helmOwned(obj meta.Object, name, namespace string) bool {
+	a := obj.GetAnnotations()
+	return a["meta.helm.sh/release-name"] == name && a["meta.helm.sh/release-namespace"] == namespace && obj.GetLabels()["app.kubernetes.io/managed-by"] == "Helm"
+}
+
+func (w Worker) resolve(ctx context.Context, plan *Installation) error {
+	// Both informers are confined to os-app-access. Resolve sets first so a
+	// missing target can never redirect a grant into another namespace.
+	sets := map[string]bool{}
+	for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy"} {
+		var list unstructured.UnstructuredList
+		list.SetAPIVersion(access.Group + "/" + access.Version)
+		list.SetKind(kind + "List")
+		if err := w.declarations.List(ctx, &list, client.InNamespace(access.Namespace),
+			client.MatchingLabels{"app.kubernetes.io/managed-by": "Helm"}); err != nil {
+			return err
+		}
+		for n := range list.Items {
+			o := &list.Items[n]
+			if !ownedDeclaration(o, kind, w.Installation) {
+				continue
+			}
+			if kind == "AppCapabilitySet" {
+				if value(o, "spec", "target", "namespace") != plan.Namespace {
+					continue
+				}
+				sets[o.GetName()] = true
+				if l, ok := w.listener(ctx, plan, o); ok && !slices.ContainsFunc(plan.Listeners, func(x Listener) bool {
+					return x.Workload == l.Workload && x.Port == l.Port
+				}) {
+					plan.Listeners = append(plan.Listeners, l)
+				}
+			} else if !sets[value(o, "spec", "system", "targetRef")] {
+				continue
+			}
+			plan.Pins = append(plan.Pins, o)
+		}
+	}
+	if w.tenants != nil {
+		dynamic, err := w.tenants(ctx)
+		if err != nil {
+			return err
+		}
+		plan.tenants = dynamic
+		for name, tenant := range dynamic {
+			uid := tenant.UID
+			if prior := plan.Sources[name]; prior != "" && prior != uid {
+				return fmt.Errorf("tenant identity changed")
+			}
+			plan.Sources[name] = uid
+		}
+	}
+	return nil
+}
+
+func (w Worker) listener(ctx context.Context, plan *Installation, o *unstructured.Unstructured) (Listener, bool) {
+	if !access.Published(o) {
+		l, err := receiverListener(ctx, w.Registry.Client, plan.Namespace, o)
+		return l, err == nil
+	}
+	receiver, err := access.PublishedReceiver(o)
+	if err != nil || receiver.Namespace != plan.Namespace || receiver.NamespaceUID != plan.UID {
+		return Listener{}, false
+	}
+	return Listener{Namespace: plan.Namespace, Workload: receiver.WorkloadUID, Port: receiver.TargetPort, Selector: receiver.Selector}, true
+}
+
+func receiverListener(ctx context.Context, k kubernetes.Interface, ns string, o *unstructured.Unstructured) (Listener, error) {
+	l := Listener{Namespace: ns}
+	target, err := access.Target(o)
+	if err != nil || target.Workload == nil || target.Namespace != ns {
+		return l, fmt.Errorf("invalid receiver target")
+	}
+	kind, name := target.Workload.Kind, target.Workload.Name
+	var tpl *core.PodTemplateSpec
+	var sel *meta.LabelSelector
+	var obj meta.Object
+	switch kind {
+	case "Deployment":
+		w, e := k.AppsV1().Deployments(ns).Get(ctx, name, meta.GetOptions{})
+		if e != nil {
+			return l, e
+		}
+		obj, sel, tpl = w, w.Spec.Selector, &w.Spec.Template
+	case "DaemonSet":
+		w, e := k.AppsV1().DaemonSets(ns).Get(ctx, name, meta.GetOptions{})
+		if e != nil {
+			return l, e
+		}
+		obj, sel, tpl = w, w.Spec.Selector, &w.Spec.Template
+	case "StatefulSet":
+		w, e := k.AppsV1().StatefulSets(ns).Get(ctx, name, meta.GetOptions{})
+		if e != nil {
+			return l, e
+		}
+		obj, sel, tpl = w, w.Spec.Selector, &w.Spec.Template
+	default:
+		return l, fmt.Errorf("invalid workload")
+	}
+	ref := fmt.Sprintf("%s %s/%s", kind, ns, name)
+	switch {
+	case !helmOwned(obj, "os-framework", "os-framework"):
+		return l, fmt.Errorf("%s: expected Helm owner os-framework/os-framework", ref)
+	case obj.GetUID() == "":
+		return l, fmt.Errorf("%s: missing UID", ref)
+	case obj.GetDeletionTimestamp() != nil:
+		return l, fmt.Errorf("%s: workload is deleting", ref)
+	case sel == nil || len(sel.MatchLabels) == 0 || len(sel.MatchExpressions) > 0:
+		return l, fmt.Errorf("%s: expected a non-empty matchLabels-only selector", ref)
+	}
+	// Numeric deny listeners also cover workloads that omit containerPort.
+	l.Port = target.TargetPort.IntVal
+	if target.TargetPort.Type == intstr.String {
+		l.Port, err = access.ContainerPort(tpl.Spec.Containers, target.TargetPort)
+		if err != nil {
+			return l, fmt.Errorf("%s: %w", ref, err)
+		}
+	}
+	l.Workload, l.Selector = obj.GetUID(), sel.MatchLabels
+	return l, nil
+}

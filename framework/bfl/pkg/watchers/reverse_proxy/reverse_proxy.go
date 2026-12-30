@@ -7,14 +7,9 @@ import (
 	"context"
 	"fmt"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 )
-
-var GVR = schema.GroupVersionResource{
-	Group: "", Version: "v1", Resource: "configmaps",
-}
 
 type Subscriber struct {
 	*watchers.Watchers

@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -67,11 +68,22 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	}
 
 	var platformPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
+	if err = RequireLinkerd(t.PipelineCache); err != nil {
 		return err
 	}
-
-	// TODO: wait for the platform to be ready
+	rollout, err := RequireTrafficRollout(t.PipelineCache)
+	if err != nil {
+		return err
+	}
+	k, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	rollout.Platform(vals)
+	vals["initialInstall"] = emptyDatabaseDir(filepath.Join(storage.OlaresRootDir, "userdata/dbdata/pg_data"))
+	if err = utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
+		return err
+	}
 
 	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
 	if err != nil {
@@ -79,12 +91,24 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	var frameworkPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
+	frameworkPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
+	if err = resumeAuth(ctx, k, actionConfig.Releases, vals); err != nil {
 		return err
 	}
+	return utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false)
+}
 
-	return nil
+// Never authorize credential creation over a retained database on an install retry.
+func emptyDatabaseDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) == 0
 }
 
 type CreateBackupConfigMap struct {

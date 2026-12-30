@@ -54,7 +54,7 @@ metadata:
 data:
   search3.conf: |-
     server {
-        listen 8080;
+        listen 127.0.0.1:8080;
         server_name  search3-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;
@@ -66,6 +66,9 @@ data:
         gzip_types *;
         index index.html;
         location / {
+          proxy_set_header Authorization "";
+          proxy_set_header X-Authorization "";
+          proxy_set_header Cookie "";
           proxy_pass http://search3.{{ .Release.Namespace }}:80;
           proxy_http_version 1.1;
           proxy_set_header Upgrade $http_upgrade;
@@ -73,3 +76,67 @@ data:
         }
     }
 
+    # Only the desktop listener can translate a tenant's authenticated
+    # workload identity into Search3's provider headers.
+    map $http_l5d_client_id $search_tenant {
+        default "";
+        "~^system-frontend[.]user-space-(?<search_owner>[a-z0-9]([-a-z0-9]{0,49}[a-z0-9])?)[.]serviceaccount[.]identity[.]os-mesh[.]cluster[.]local$" $search_owner;
+    }
+    map $uri $search_nonce {
+        default "";
+        ~^/(rag/|v1/retrieval/query$|search3/config/options$) $request_id;
+    }
+    server {
+        listen 18080;
+        access_log off;
+        proxy_http_version 1.1;
+        if ($search_tenant = "") { return 403; }
+        if ($search_tenant != $http_x_bfl_user) { return 403; }
+        if ($request_uri ~ "^[^?]*(%|//|/[.][.]?(/|[?]|$))") { return 400; }
+        location / {
+            proxy_pass_request_headers off;
+            proxy_set_header X-Bfl-User $search_tenant;
+            proxy_set_header Terminus-Nonce $search_nonce;
+            proxy_set_header X-Request-Id $http_x_request_id;
+            proxy_set_header Content-Type $content_type;
+            proxy_pass http://search3.os-framework:80;
+        }
+    }
+
+    # TPC binds this listener to Search3 Pod IPs. Do not forward the
+    # original authority, credentials or a caller-selected upstream URI.
+    server {
+        listen 18081;
+        access_log off;
+        proxy_http_version 1.1;
+        if ($http_l5d_client_id != "") { return 403; }
+        if ($http_x_bfl_user !~ "^[a-z0-9]([-a-z0-9]{0,49}[a-z0-9])?$") { return 403; }
+        proxy_pass_request_headers off;
+        location = /app-store/api/v2/market/search {
+            if ($request_method != GET) { return 405; }
+            proxy_set_header X-Bfl-User $http_x_bfl_user;
+            proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+            proxy_pass http://appstore-service.os-framework:81/app-store/api/v2/market/search;
+        }
+        location = /api/search/sync_search/ {
+            if ($request_method != POST) { return 405; }
+            proxy_set_header X-Bfl-User $http_x_bfl_user;
+            proxy_set_header Content-Type application/json;
+            proxy_set_header l5d-require-id files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+            proxy_pass http://files-service.os-framework:80/api/search/sync_search/;
+        }
+        location / { return 404; }
+    }
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: search3-mesh
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: system-provider
+  ports:
+    - {name: desktop, port: 18080, targetPort: 18080}
+    - {name: sources, port: 18081, targetPort: 18081}

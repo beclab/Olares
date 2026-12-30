@@ -71,16 +71,38 @@ metadata:
   name: tapr-images
   namespace: user-system-{{ .Values.bfl.username }}
 
+{{- $subject := printf "user-system-%s" .Values.bfl.username }}
+{{- $role := printf "%s:images-uploader" $subject }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: {{ $role | quote }}}
+rules:
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    resourceNames: [{{ .Values.bfl.username | quote }}]
+    verbs: [get]
+---
+# A new name lets Helm retire the old binding without changing its immutable roleRef.
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata:
-  name: user-system-{{ .Values.bfl.username }}:tapr-images
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: tapr-images-role
+metadata: {name: {{ $role | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $role | quote }}}
 subjects:
-- kind: ServiceAccount
-  name: tapr-images
-  namespace: user-system-{{ .Values.bfl.username }}
+  - {kind: ServiceAccount, name: tapr-images, namespace: {{ $subject }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $role | quote }}, namespace: os-platform}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [lldap-credentials]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $role | quote }}, namespace: os-platform}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $role | quote }}}
+subjects:
+  - {kind: ServiceAccount, name: tapr-images, namespace: {{ $subject }}}

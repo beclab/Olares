@@ -30,7 +30,7 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/bfl
     provider-service-ref: bfl.{{ .Release.Namespace }}
 rules:
-- nonResourceURLs: 
-  - "/bfl/app_store/v1alpha1/applications/installdev"
-  - "/bfl/backend/v1/myapps"
-  verbs: ["*"]
+  - nonResourceURLs:
+      - /bfl/app_store/v1alpha1/applications/installdev
+      - /bfl/backend/v1/myapps
+    verbs: [post]

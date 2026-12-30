@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"os"
 
 	"bytetrade.io/web3os/tapr/pkg/app/middleware"
 	aprclientset "bytetrade.io/web3os/tapr/pkg/generated/clientset/versioned"
@@ -57,24 +58,44 @@ func (s *Server) ServerRun() {
 	// middleware to allow all clients to communicate using http and allow cors
 	app.Use(cors.New())
 
-	app.Post("/middleware/v1/request/info", middleware.GetUserInfo(s.KubeConfig, s.handleGetMiddlewareRequestInfo))
-	app.Get("/middleware/v1/requests", middleware.GetUserInfo(s.KubeConfig,
-		middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewareRequests)))
-
-	app.Get("/middleware/v1/:middleware/list", middleware.GetUserInfo(s.KubeConfig,
-		middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewares)))
-	app.Get("/middleware/v1/list", middleware.GetUserInfo(s.KubeConfig,
-		middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewaresAll)))
-	app.Post("/middleware/v1/:middleware/scale", middleware.GetUserInfo(s.KubeConfig,
-		middleware.RequireAdmin(s.KubeConfig, s.handleScaleMiddleware)))
-	app.Post("/middleware/v1/:middleware/password", middleware.GetUserInfo(s.KubeConfig,
-		middleware.RequireAdmin(s.KubeConfig, s.handleUpdateMiddlewareAdminPassword)))
-
+	s.registerRoutes(app, os.Getenv("TRAFFIC_MIDDLEWARE") == "true")
 	s.app = app
 	err = app.Listen(":9080")
 	if err != nil {
 		klog.Fatal(err)
 	}
+}
+
+func (s *Server) registerRoutes(app *fiber.App, meshEnabled bool) {
+	adminGuard := func(ctx *fiber.Ctx) error {
+		if meshEnabled {
+			return middleware.DesktopPeer(ctx)
+		}
+		return ctx.Next()
+	}
+	info := middleware.GetUserInfo(s.KubeConfig, s.handleGetMiddlewareRequestInfo)
+	if meshEnabled {
+		app.Post("/middleware/v1/request/info", middleware.Installer, s.installerInfo)
+	} else {
+		app.Post("/middleware/v1/request/info", info)
+	}
+	requests := middleware.GetUserInfo(s.KubeConfig, middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewareRequests))
+
+	app.Get("/middleware/v1/:middleware/list", adminGuard, middleware.GetUserInfo(s.KubeConfig,
+		middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewares)))
+	list := middleware.GetUserInfo(s.KubeConfig, middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewaresAll))
+	if meshEnabled {
+		app.Get("/middleware/v1/list", middleware.DesktopInventory, list)
+		app.Get("/middleware/v1/requests", middleware.DesktopInventory, requests)
+		app.Get("/middleware/v1/requests/summary", middleware.DesktopInventory, requests)
+	} else {
+		app.Get("/middleware/v1/list", list)
+		app.Get("/middleware/v1/requests", requests)
+	}
+	app.Post("/middleware/v1/:middleware/scale", adminGuard, middleware.GetUserInfo(s.KubeConfig,
+		middleware.RequireAdmin(s.KubeConfig, s.handleScaleMiddleware)))
+	app.Post("/middleware/v1/:middleware/password", adminGuard, middleware.GetUserInfo(s.KubeConfig,
+		middleware.RequireAdmin(s.KubeConfig, s.handleUpdateMiddlewareAdminPassword)))
 }
 
 func (s *Server) Shutdown() {

@@ -108,6 +108,14 @@ spec:
     user: notification-server
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: notifications-server
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -126,9 +134,14 @@ spec:
       app: notifications-server
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: all-authenticated
       labels:
         app: notifications-server
     spec:
+      serviceAccountName: notifications-server
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:

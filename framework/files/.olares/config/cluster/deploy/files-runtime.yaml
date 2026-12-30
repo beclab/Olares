@@ -1,0 +1,78 @@
+{{- if (default dict .Values.traffic).verifyUsers }}
+{{- $media := lookup "v1" "ConfigMap" "os-framework" "media-server-config" }}
+{{- if $media }}
+{{- if or $media.metadata.deletionTimestamp $media.immutable }}
+{{- fail "Files media configuration unavailable" }}
+{{- end }}
+{{- else }}
+# Files maintains the contents. Retain them when Helm stops rendering this seed.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: media-server-config
+  namespace: os-framework
+  annotations:
+    helm.sh/resource-policy: keep
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: files-server, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-files-reader}
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list, watch]
+  - apiGroups: ["apps"]
+    resources: [statefulsets]
+    resourceNames: [bfl]
+    verbs: [get, list, watch]
+  - nonResourceURLs:
+      - /olares/integration/native/api/account/list
+      - /olares/integration/native/api/account/retrieve
+    verbs: [post]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-files-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-files-reader}
+subjects:
+  - {kind: ServiceAccount, name: files-server, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-files-runtime, namespace: os-framework}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [media-server-config]
+    verbs: [get, update]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, watch]
+  - apiGroups: [sys.bytetrade.io]
+    resources: [sharesambas]
+    verbs: [list, watch, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-files-runtime, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-files-runtime}
+subjects:
+  - {kind: ServiceAccount, name: files-server, namespace: os-framework}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: files-desktop, namespace: os-framework}
+spec:
+  selector: {app: files, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 8189, targetPort: 8189, appProtocol: http}

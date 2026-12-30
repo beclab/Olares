@@ -9,7 +9,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
-	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
@@ -18,7 +17,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -32,6 +30,8 @@ type directoryUserClient interface {
 // Handler include several fields that used for managing interactions with associated services.
 type Handler struct {
 	apiReader          client.Reader
+	desktopOnly        bool
+	identityReader     client.Reader
 	admissionSample    func(context.Context) context.Context
 	kubeHost           string
 	serviceCtx         context.Context
@@ -112,6 +112,7 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 	}
 	return &Handler{
 		apiReader:          apiReader,
+		identityReader:     apiReader,
 		admissionSample:    apputils.NewAdmissionSampler(b.kubeConfig),
 		kubeHost:           b.ksHost,
 		serviceCtx:         b.ctx,
@@ -141,17 +142,4 @@ func (h *Handler) Run(stopCh <-chan struct{}) error {
 		return fmt.Errorf("failed to wait for application caches to sync")
 	}
 	return nil
-}
-
-func (h *Handler) GetServerServiceAccountToken() string {
-	return h.kubeConfig.BearerToken
-}
-
-func (h *Handler) GetUserServiceAccountToken(ctx context.Context, user string) (string, error) {
-	kubeClient, err := kubernetes.NewForConfig(h.kubeConfig)
-	if err != nil {
-		klog.Errorf("Failed to create kube client: %v", err)
-		return "", err
-	}
-	return utils.GetUserServiceAccountToken(ctx, kubeClient, user)
 }

@@ -6,6 +6,7 @@ metadata:
   annotations:
     kubesphere.io/creator: '{{ .Values.user.name }}'
   labels:
+    bytetrade.io/ns-type: network
     kubesphere.io/workspace: system-workspace
   name: os-network
 
@@ -16,6 +17,7 @@ metadata:
   annotations:
     kubesphere.io/creator: '{{ .Values.user.name }}'
   labels:
+    bytetrade.io/ns-type: system
     kubesphere.io/workspace: system-workspace
     openpolicyagent.org/webhook: ignore
   name: os-platform
@@ -27,6 +29,7 @@ metadata:
   annotations:
     kubesphere.io/creator: '{{ .Values.user.name }}'
   labels:
+    bytetrade.io/ns-type: system
     kubesphere.io/workspace: system-workspace
     openpolicyagent.org/webhook: ignore
   name: os-framework
@@ -38,6 +41,7 @@ metadata:
   annotations:
     kubesphere.io/creator: '{{ .Values.user.name }}'
   labels:
+    bytetrade.io/ns-type: protected
     kubesphere.io/workspace: system-workspace
     openpolicyagent.org/webhook: ignore
   name: os-protected

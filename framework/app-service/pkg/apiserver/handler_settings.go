@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
+	"os"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
@@ -32,6 +33,43 @@ import (
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// Shared discovery does not grant access to another user's UI or credentials.
+func privateSharedEntrance(app *v1alpha1.Application, viewer string) bool {
+	_, managed := os.LookupEnv("TRAFFIC_ENTRY_UID")
+	return managed && appcfg.IsShared(app) && (viewer == "" || app.Spec.Owner != viewer)
+}
+
+func entranceSetting(key string) bool {
+	switch key {
+	case "authLevel", "policy", "customDomain", "defaultThirdLevelDomainConfig", "addedEntrances", "entranceOverrides":
+		return true
+	}
+	return false
+}
+
+func filterEntranceView(app *v1alpha1.Application, viewer string) {
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); !managed || !appcfg.IsShared(app) {
+		return
+	}
+	// Effective settings have already been projected for the request.
+	// Shared user entrances stay visible to every local viewer.
+	app.Spec.UserSettings = nil
+}
+
+func ownedEntranceApp(req *restful.Request, resp *restful.Response) (*v1alpha1.Application, error) {
+	app, err := getAppByName(req, resp)
+	if err != nil {
+		return nil, err
+	}
+	viewer, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if privateSharedEntrance(app, viewer) {
+		err = errors.New("only the installation owner can access this entrance")
+		api.HandleForbidden(resp, req, err)
+		return nil, err
+	}
+	return app, nil
+}
 
 // appLevelSettingKeys lists Spec.Settings keys whose values are scoped
 // to the Application as a whole — shared by every user — rather than
@@ -61,20 +99,15 @@ func isAppLevelSettingKey(k string) bool {
 // the overrides from, so writes and reads stay consistent. A merge-patch on the
 // scoped sub-map keeps other users' entries and other keys untouched.
 func overridePatch(app *v1alpha1.Application, caller string, kv map[string]string) map[string]interface{} {
+	spec := map[string]any{"settings": kv}
 	if v1alpha1.IsShared(app) {
-		return map[string]interface{}{
-			"spec": map[string]interface{}{
-				"userSettings": map[string]interface{}{
-					caller: kv,
-				},
-			},
-		}
+		spec = map[string]any{"userSettings": map[string]any{caller: kv}}
 	}
-	return map[string]interface{}{
-		"spec": map[string]interface{}{
-			"settings": kv,
-		},
+	patch := map[string]any{"spec": spec}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && app.ResourceVersion != "" {
+		patch["metadata"] = map[string]any{"resourceVersion": app.ResourceVersion}
 	}
+	return patch
 }
 
 func (h *Handler) setupApp(req *restful.Request, resp *restful.Response) {
@@ -108,6 +141,10 @@ func (h *Handler) setupApp(req *restful.Request, resp *restful.Response) {
 
 	// TODO: validate settings keys
 	for k, v := range settings {
+		if privateSharedEntrance(app, caller) && entranceSetting(k) {
+			api.HandleForbidden(resp, req, errors.New("only the installation owner can modify entrance settings"))
+			return
+		}
 		var str []byte
 		switch v.(type) {
 		case map[string]interface{}:
@@ -147,19 +184,18 @@ func (h *Handler) setupApp(req *restful.Request, resp *restful.Response) {
 	// both the global Spec.Settings and any per-user overlay just
 	// written. For v1/v2 apps EffectiveSettings is just a copy of
 	// Spec.Settings, so v1/v2 callers see the same shape as before.
-	resp.WriteAsJson(appUpdated.EffectiveSettings(caller))
+	appUpdated.Spec.Settings = appUpdated.EffectiveSettings(caller)
+	filterEntranceView(appUpdated, caller)
+	resp.WriteAsJson(appUpdated.Spec.Settings)
 }
 
 func (h *Handler) setupAppEntranceDomain(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
 		klog.Errorf("Failed to get app name=%s err=%v", req.PathParameter(ParamAppName), err)
 		// if error, response in function. Do nothing
 		return
 	}
-	// Per-user settings handlers do NOT call gateSharedAppWrite: every
-	// authenticated user may set their own customDomain for a v3 shared
-	// app. Global Settings mutations stay admin-only via setupApp.
 	caller := req.Attribute(constants.UserContextAttribute).(string)
 	entranceName := req.PathParameter(ParamEntranceName)
 	// Validate against the caller's effective entrances so user-added entrances
@@ -326,20 +362,7 @@ func (h *Handler) setupAppEntranceDomain(req *restful.Request, resp *restful.Res
 	}
 
 	if ok {
-		// upgrade app set values
-		owner := req.Attribute(constants.UserContextAttribute).(string)
-		if err != nil {
-			api.HandleError(resp, req, err)
-			return
-		}
-
-		token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-		if err != nil {
-			klog.Error("Failed to get user service account token: ", err)
-			api.HandleError(resp, req, err)
-			return
-		}
-
+		// Upgrade the already authorized application.
 		var appCfg *appcfg.ApplicationConfig
 		err = json.Unmarshal([]byte(appMgr.Spec.Config), &appCfg)
 		if err != nil {
@@ -352,11 +375,10 @@ func (h *Handler) setupAppEntranceDomain(req *restful.Request, resp *restful.Res
 			appMgrCopy.Annotations = map[string]string{}
 		}
 		appMgrCopy.Spec.OpType = v1alpha1.UpgradeOp
-		appMgrCopy.Annotations[api.AppTokenKey] = token
 		api.SnapshotPreUpgradeState(appMgrCopy.Annotations, appMgr.Status.State)
 		appMgrCopy.Annotations, _ = stampDurableOperationRequest(appMgrCopy.Annotations, nil)
 
-		err = h.ctrlClient.Patch(req.Request.Context(), appMgrCopy, client.MergeFrom(appMgr))
+		err = h.ctrlClient.Patch(req.Request.Context(), appMgrCopy, client.MergeFromWithOptions(appMgr, client.MergeFromWithOptimisticLock{}))
 		if err != nil {
 			api.HandleError(resp, req, err)
 			return
@@ -631,10 +653,8 @@ func findEntranceDomainConflict(apps []v1alpha1.Application, caller, currentApp,
 }
 
 func (h *Handler) getAppEntrances(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 	caller := req.Attribute(constants.UserContextAttribute).(string)
@@ -642,10 +662,8 @@ func (h *Handler) getAppEntrances(req *restful.Request, resp *restful.Response) 
 }
 
 func (h *Handler) getAppEntrancesSettings(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 	caller := req.Attribute(constants.UserContextAttribute).(string)
@@ -655,12 +673,12 @@ func (h *Handler) getAppEntrancesSettings(req *restful.Request, resp *restful.Re
 func (h *Handler) getAppSettings(req *restful.Request, resp *restful.Response) {
 	app, err := getAppByName(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 	caller := req.Attribute(constants.UserContextAttribute).(string)
-	resp.WriteAsJson(app.EffectiveSettings(caller))
+	app.Spec.Settings = app.EffectiveSettings(caller)
+	filterEntranceView(app, caller)
+	resp.WriteAsJson(app.Spec.Settings)
 }
 
 func getRepoURL() string {
@@ -668,7 +686,7 @@ func getRepoURL() string {
 }
 
 func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
 		klog.Errorf("Failed to get app name=%s err=%v", req.PathParameter(ParamAppName), err)
 		// if error, response in function. Do nothing
@@ -725,6 +743,9 @@ func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response
 		current, err := kclient.AppClient.AppV1alpha1().Applications().Get(req.Request.Context(), app.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
+		}
+		if current.UID != app.UID || privateSharedEntrance(current, caller) {
+			return errors.New("application identity changed")
 		}
 		appCopy := current.DeepCopy()
 
@@ -806,10 +827,8 @@ func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response
 }
 
 func (h *Handler) setupAppEntrancePolicy(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 
@@ -838,6 +857,9 @@ func (h *Handler) setupAppEntrancePolicy(req *restful.Request, resp *restful.Res
 		current, err := client.AppClient.AppV1alpha1().Applications().Get(req.Request.Context(), app.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
+		}
+		if current.UID != app.UID || privateSharedEntrance(current, caller) {
+			return errors.New("application identity changed")
 		}
 		appCopy := current.DeepCopy()
 
@@ -1003,65 +1025,61 @@ func (h *Handler) applicationPermissionList(req *restful.Request, resp *restful.
 	resp.WriteAsJson(ret)
 }
 
-func (h *Handler) getApplicationPermission(req *restful.Request, resp *restful.Response) {
+// Recheck the fetched manager. A shared-looking resource name alone does
+// not prove that a different tenant has shared this application.
+func visibleSettingsApp(am *v1alpha1.ApplicationManager, app, owner string) bool {
+	return owner != "" && app != "" && am.Spec.AppName == app &&
+		(am.Spec.AppOwner == owner || appcfg.IsShared(am))
+}
+
+func (h *Handler) settingsAppConfig(req *restful.Request, resp *restful.Response) (*appcfg.ApplicationConfig, string) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
-	// Use ResolveAppMgrName so shared apps installed under a different admin
-	// are still found by their canonical {app}-shared-{app} name.
-	name, _, err := apputils.ResolveAppMgrName(req.Request.Context(), app, owner)
+	ctx := req.Request.Context()
+	name, _, err := apputils.ResolveAppMgrName(ctx, app, owner)
 	if err != nil {
 		api.HandleError(resp, req, err)
-		return
+		return nil, ""
 	}
 	var am v1alpha1.ApplicationManager
-	err = h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: name}, &am)
-	if err != nil {
+	if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: name}, &am); err != nil {
 		api.HandleError(resp, req, err)
-		return
+		return nil, ""
 	}
-
-	// sys app does not have app config
-	if am.Spec.Config == "" {
-		ret := &applicationPermission{
-			App:         am.Spec.AppName,
-			Owner:       owner,
-			Permissions: []permission{},
+	if !visibleSettingsApp(&am, app, owner) {
+		api.HandleNotFound(resp, req, errors.New("application not found"))
+		return nil, ""
+	}
+	// System apps have no catalog manifest.
+	var cfg appcfg.ApplicationConfig
+	if am.Spec.Config != "" {
+		if err := appcfg.GetAppConfig(&am, &cfg); err != nil {
+			api.HandleError(resp, req, err)
+			return nil, ""
 		}
+	}
+	return &cfg, am.Spec.AppNamespace
+}
 
-		resp.WriteAsJson(ret)
+func (h *Handler) getApplicationPermission(req *restful.Request, resp *restful.Response) {
+	cfg, _ := h.settingsAppConfig(req, resp)
+	if cfg == nil {
 		return
 	}
-
-	var appConfig appcfg.ApplicationConfig
-	err = appcfg.GetAppConfig(&am, &appConfig)
-	if err != nil {
-		klog.Errorf("Failed to get app config err=%v", err)
-		api.HandleError(resp, req, err)
-		return
+	ret := applicationPermission{
+		App:         req.PathParameter(ParamAppName),
+		Owner:       req.Attribute(constants.UserContextAttribute).(string),
+		Permissions: []permission{},
 	}
-
-	var ret *applicationPermission
-	permissions := appinstaller.ParseAppPermission(appConfig.Permission)
-	for _, ap := range permissions {
+	for _, ap := range appinstaller.ParseAppPermission(cfg.Permission) {
 		if perms, ok := ap.([]appcfg.ProviderPermission); ok {
-			permissions := make([]permission, 0)
 			for _, p := range perms {
-				permissions = append(permissions, permission{
+				ret.Permissions = append(ret.Permissions, permission{
 					DataType: p.ProviderName,
 					Group:    p.AppName,
 				})
 			}
-			ret = &applicationPermission{
-				App:         am.Spec.AppName,
-				Owner:       owner,
-				Permissions: permissions,
-			}
-			break
 		}
-	}
-	if ret == nil {
-		api.HandleNotFound(resp, req, errors.New("application permission not found"))
-		return
 	}
 	resp.WriteAsJson(ret)
 }
@@ -1148,39 +1166,11 @@ func (h *Handler) getProviderRegistry(req *restful.Request, resp *restful.Respon
 }
 
 func (h *Handler) getApplicationProviderList(req *restful.Request, resp *restful.Response) {
-	owner := req.Attribute(constants.UserContextAttribute).(string)
-	app := req.PathParameter(ParamAppName)
-
-	// Use ResolveAppMgrName so shared apps installed under a different admin
-	// are still found by their canonical {app}-shared-{app} name.
-	name, _, err := apputils.ResolveAppMgrName(req.Request.Context(), app, owner)
-	if err != nil {
-		api.HandleError(resp, req, err)
+	appConfig, ns := h.settingsAppConfig(req, resp)
+	if appConfig == nil {
 		return
 	}
-	var am v1alpha1.ApplicationManager
-	err = h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: name}, &am)
-	if err != nil {
-		api.HandleError(resp, req, err)
-		return
-	}
-
-	// sys app does not have app config
-	if am.Spec.Config == "" {
-		resp.WriteAsJson([]providerRegistry{})
-		return
-	}
-
-	var appConfig appcfg.ApplicationConfig
-	err = appcfg.GetAppConfig(&am, &appConfig)
-	if err != nil {
-		klog.Errorf("Failed to get app config err=%v", err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
-	ret := make([]providerRegistry, 0)
-	ns := am.Spec.AppNamespace
+	ret := make([]providerRegistry, 0, len(appConfig.Provider))
 	for _, ap := range appConfig.Provider {
 		dataType := ap.Name
 		endpoint := ap.Entrance

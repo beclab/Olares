@@ -22,6 +22,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	v1 "github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,8 +42,8 @@ type HelmOpsV3 struct {
 // NewHelmOps constructs a v3 HelmOps. It delegates to v1.NewHelmOps for the
 // heavy lifting and wraps the result so the dispatcher in
 // pkg/appinstaller/versioned can return a typed v3 value.
-func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, token string, options v1.Opt) (v1.HelmOpsInterface, error) {
-	v1Ops, err := v1.NewHelmOps(ctx, kubeConfig, app, token, options)
+func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, options v1.Opt) (v1.HelmOpsInterface, error) {
+	v1Ops, err := v1.NewHelmOps(ctx, kubeConfig, app, options)
 	if err != nil {
 		klog.Errorf("Failed to create v3 HelmOps: %v", err)
 		return nil, err
@@ -54,6 +55,12 @@ func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.Applic
 // AddApplicationLabelsToDeployment resolves to *HelmOpsV3 (Go embedding does
 // not redispatch to the outer type). All other steps reuse v1 directly.
 func (h *HelmOpsV3) Install() error {
+	if err := routecontrol.PrepareShared(h.Context(), h.KubeConfig(), h.App()); err != nil {
+		return err
+	}
+	if err := h.PrepareReleaseAccess(h.App().Namespace); err != nil {
+		return err
+	}
 	values, err := h.SetValues(true)
 	if err != nil {
 		klog.Errorf("set values err %v", err)
@@ -107,7 +114,7 @@ func (h *HelmOpsV3) Install() error {
 		}
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(v1.Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		h.Uninstall()
 		return err

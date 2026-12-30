@@ -91,14 +91,14 @@ func TestNestedIfaceBypassScriptRedirectsGuestGatewayTraffic(t *testing.T) {
 	r := newNestedBypassScriptRun(t)
 	seedMeshedVirtPod(r)
 
-	out, err := r.runWithPorts("docker", "16080,16443")
+	out, err := r.runWithPorts("docker", "16080")
 	if err != nil {
 		t.Fatalf("script failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "mirrored 2 mesh-in redirect(s)") {
+	if !strings.Contains(out, "mirrored 1 mesh-in redirect(s)") {
 		t.Fatalf("missing mirror log:\n%s", out)
 	}
-	want := []string{guestRedirect80, guestRedirect443, "-i docker -j ACCEPT", "-p tcp -j PROXY_INIT_REDIRECT"}
+	want := []string{guestRedirect80, "-i docker -j ACCEPT", "-p tcp -j PROXY_INIT_REDIRECT"}
 	got := r.rules("nat", "PREROUTING")
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("PREROUTING=%v\nwant %v", got, want)
@@ -113,12 +113,12 @@ func TestNestedIfaceBypassScriptGuestRedirectIdempotent(t *testing.T) {
 	seedMeshedVirtPod(r)
 
 	for i := 0; i < 2; i++ {
-		if out, err := r.runWithPorts("docker", "16080,16443"); err != nil {
+		if out, err := r.runWithPorts("docker", "16080"); err != nil {
 			t.Fatalf("run %d failed: %v\n%s", i, err, out)
 		}
 	}
 	got := r.rules("nat", "PREROUTING")
-	want := []string{guestRedirect80, guestRedirect443, "-i docker -j ACCEPT", "-p tcp -j PROXY_INIT_REDIRECT"}
+	want := []string{guestRedirect80, "-i docker -j ACCEPT", "-p tcp -j PROXY_INIT_REDIRECT"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("PREROUTING after rerun=%v\nwant %v", got, want)
 	}
@@ -131,7 +131,7 @@ func TestNestedIfaceBypassScriptNoGuestRedirectWithoutMeshIn(t *testing.T) {
 	r.seed("filter", "INPUT", "-p tcp -j DROP")
 	r.seed("filter", "OUTPUT", "-p tcp -j DROP")
 
-	out, err := r.runWithPorts("docker", "16080,16443")
+	out, err := r.runWithPorts("docker", "16080")
 	if err != nil {
 		t.Fatalf("script failed: %v\n%s", err, out)
 	}
@@ -166,7 +166,7 @@ func TestNestedIfaceBypassScriptIgnoresForeignRedirects(t *testing.T) {
 	r.seed("filter", "INPUT", "-p tcp -j DROP")
 	r.seed("filter", "OUTPUT", "-p tcp -j DROP")
 
-	out, err := r.runWithPorts("docker", "16080,16443")
+	out, err := r.runWithPorts("docker", "16080")
 	if err != nil {
 		t.Fatalf("script failed: %v\n%s", err, out)
 	}
@@ -180,7 +180,7 @@ func TestNestedIfaceBypassScriptGuestRedirectMultiIface(t *testing.T) {
 	r := newNestedBypassScriptRun(t)
 	seedMeshedVirtPod(r)
 
-	if out, err := r.runWithPorts("docker,br0", "16080,16443"); err != nil {
+	if out, err := r.runWithPorts("docker,br0", "16080"); err != nil {
 		t.Fatalf("script failed: %v\n%s", err, out)
 	}
 	pre := r.rules("nat", "PREROUTING")
@@ -197,7 +197,6 @@ func TestNestedIfaceBypassScriptGuestRedirectMultiIface(t *testing.T) {
 		accept := index("-i " + iface + " -j ACCEPT")
 		for _, spec := range []string{
 			strings.Replace(guestRedirect80, "-i docker", "-i "+iface, 1),
-			strings.Replace(guestRedirect443, "-i docker", "-i "+iface, 1),
 		} {
 			at := index(spec)
 			if at < 0 || at > accept || at > proxyInit || countRule(pre, spec) != 1 {

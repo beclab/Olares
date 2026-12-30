@@ -1,0 +1,56 @@
+apiVersion: access.olares.io/v1alpha1
+kind: AppCapabilitySet
+metadata:
+  name: mesh-write-proof
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: app-service
+    serviceAccount: app-service
+    workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
+    portName: proof
+    port: 6756
+    targetPort: 6756
+  capabilities:
+    - name: consume
+      method: POST
+      path: /consume
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: files, serviceAccount: files-server}
+        - {type: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: files-proof
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: files
+      serviceAccount: files-server
+      workloadRef: {apiVersion: apps/v1, kind: DaemonSet, name: files}
+    targetRef: mesh-write-proof
+    capabilities: [consume]
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: market-deployment-proof
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: market-deployment
+      serviceAccount: market-sa
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
+    targetRef: mesh-write-proof
+    capabilities: [consume]

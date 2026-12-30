@@ -133,6 +133,7 @@ spec:
     - name: token
       port: 8080
       targetPort: token
+{{ if not .Values.traffic }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -155,6 +156,7 @@ spec:
       ports:
         - port: 5000
         - port: 8080
+{{ end }}
 ---
 apiVersion: apps/v1
 kind: Deployment

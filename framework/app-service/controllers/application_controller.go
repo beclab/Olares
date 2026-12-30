@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -343,6 +345,9 @@ func (r *ApplicationReconciler) createApplication(ctx context.Context, req ctrl.
 	if err := gateway.ApplyRouteModeAnnotation(ctx, r.Client, newapp); err != nil {
 		klog.Warningf("apply gateway route-mode for new app %s err=%v", name, err)
 	}
+	if err := r.bindAccessAccount(ctx, deployment, newapp.Annotations); err != nil {
+		return err
+	}
 	app, err := r.AppClientset.AppV1alpha1().Applications().Create(ctx, newapp, metav1.CreateOptions{})
 	if err != nil {
 		ctrl.Log.Error(err, "create application error")
@@ -393,13 +398,52 @@ func (r *ApplicationReconciler) createApplication(ctx context.Context, req ctrl.
 	return err
 }
 
+// Bind only once per controller UID. A ServiceAccount recreated under
+// the same name must not inherit the previous workload's authorization.
+func (r *ApplicationReconciler) bindAccessAccount(ctx context.Context, work client.Object, annotations map[string]string) error {
+	if os.Getenv("TRAFFIC_INSTALLATION_UID") == "" || work.GetUID() == "" {
+		return nil
+	}
+	var template *corev1.PodTemplateSpec
+	switch o := work.(type) {
+	case *appsv1.Deployment:
+		template = &o.Spec.Template
+	case *appsv1.StatefulSet:
+		template = &o.Spec.Template
+	default:
+		return fmt.Errorf("unsupported application controller")
+	}
+	access.RecordDirectPorts(annotations, template)
+	if annotations[access.WorkloadKey] == string(work.GetUID()) {
+		return nil
+	}
+	name := template.Spec.ServiceAccountName
+	delete(annotations, access.AccountKey)
+	delete(annotations, access.AccountNameKey)
+	delete(annotations, access.RequestDigestKey)
+	delete(annotations, access.RequestRevisionKey)
+	if name != "" && name != "default" {
+		var account corev1.ServiceAccount
+		if err := r.Get(ctx, client.ObjectKey{Namespace: work.GetNamespace(), Name: name}, &account); err != nil {
+			return err
+		}
+		if account.UID == "" || account.DeletionTimestamp != nil {
+			return fmt.Errorf("application account unavailable")
+		}
+		annotations[access.AccountKey] = string(account.UID)
+		annotations[access.AccountNameKey] = name
+	}
+	annotations[access.WorkloadKey] = string(work.GetUID())
+	return nil
+}
+
 func (r *ApplicationReconciler) updateApplication(ctx context.Context, req ctrl.Request,
 	deployment client.Object, app *appv1alpha1.Application, name string) error {
 	// Skip full update if triggered by app modification (not deployment change),
 	// but still refresh SharedCallerDecide so settings-only patches (clear deps,
 	// Market toggle) update annotations without waiting for a workload bump.
 	if app.Annotations != nil {
-		if lastVersion := app.Annotations[deploymentResourceVersionAnnotation]; lastVersion == deployment.GetResourceVersion() {
+		if lastVersion := app.Annotations[deploymentResourceVersionAnnotation]; lastVersion == deployment.GetResourceVersion() && (os.Getenv("TRAFFIC_INSTALLATION_UID") == "" || app.Annotations[access.WorkloadKey] == string(deployment.GetUID())) {
 			klog.Infof("skip full updateApplication: deployment %s unchanged; sync SharedCallerDecide only", deployment.GetName())
 			return r.syncSharedCallerDecide(ctx, app)
 		}
@@ -519,6 +563,9 @@ func (r *ApplicationReconciler) updateApplication(ctx context.Context, req ctrl.
 	}
 	klog.Infof("deploymentname: %s, version: %v", deployment.GetName(), deployment.GetResourceVersion())
 	appCopy.Annotations[deploymentResourceVersionAnnotation] = deployment.GetResourceVersion()
+	if err := r.bindAccessAccount(ctx, deployment, appCopy.Annotations); err != nil {
+		return err
+	}
 
 	// Propagate the v3 schema marker and the shared marker from the
 	// deployment so the Application CR carries them for downstream
@@ -683,6 +730,16 @@ func (r *ApplicationReconciler) syncCallerMeshAccess(ctx context.Context, appNS,
 	}
 	if err := mesh.EnsureCallerNamespaceMeshAccess(ctx, r.Client, appNS, nsEnable); err != nil {
 		return err
+	}
+	// A browser entrance needs an authenticated inbound proxy even when
+	// this application does not call a Shared service.
+	if !appDecide && os.Getenv("TRAFFIC_ENTRY_UID") != "" && !strings.HasPrefix(appNS, "user-") && !strings.HasPrefix(appNS, "os-") {
+		var a appv1alpha1.Application
+		err := r.Get(ctx, client.ObjectKey{Name: appv1alpha1.AppResourceName(appName, appNS)}, &a)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		appDecide = err == nil && a.DeletionTimestamp == nil && !a.Spec.IsSysApp && !appcfg.IsShared(&a) && a.Spec.Namespace == appNS && a.Spec.Owner != "" && len(a.Spec.Entrances) > 0
 	}
 	return mesh.EnsureCallerWorkloadLinkerdInject(ctx, r.Client, appNS, appName, appDecide)
 }

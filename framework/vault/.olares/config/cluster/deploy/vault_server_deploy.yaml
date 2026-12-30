@@ -79,6 +79,10 @@ spec:
     metadata:
       labels:
         app: vault-server
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
       serviceAccountName: bfl-vault
       automountServiceAccountToken: false
@@ -199,7 +203,7 @@ spec:
           value: vault_os_framework
         - name: PL_DATA_POSTGRES_PASSWORD
           value: {{ $pg_password | b64dec }}
-      dnsConfig:  
+      dnsConfig:
         options:
           - name: single-request-reopen
       volumes:
@@ -295,3 +299,13 @@ spec:
           pub: allow
           sub: deny
     user: os-vault-server
+---
+# A ReferenceGrant is Service-wide. Expose only the meshed Settings listener.
+apiVersion: v1
+kind: Service
+metadata: {name: settings-vault, namespace: os-framework}
+spec:
+  type: ClusterIP
+  selector: {app: vault-server, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 3010, targetPort: 3010, protocol: TCP, appProtocol: http}

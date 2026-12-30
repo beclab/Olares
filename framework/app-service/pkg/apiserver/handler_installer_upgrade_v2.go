@@ -12,12 +12,10 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/compute"
 	"github.com/beclab/Olares/framework/app-service/pkg/compute/validation"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
-	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	"github.com/emicklei/go-restful/v3"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -45,8 +43,6 @@ import (
 //   - AppPreUpgradeConfigKey — config of the deployed release, kept
 //     across retries from UpgradeFailed
 //
-//   - AppTokenKey         — caller-scoped SA token
-//
 //   - AppMarketSourceKey  — market provenance
 //
 //   - AppPreUpgradeStateKey — steady pre-op intent (Running or
@@ -63,9 +59,6 @@ import (
 //
 //   - No `?type=` distinction. Upgrade is only user-triggered; no
 //     timeout / system origin to disambiguate.
-//
-// Not wired into the router yet — same incremental-cutover story
-// as cancelV2.
 func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
@@ -84,22 +77,13 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	// Auth — the appUpgrade handler doesn't use
-	// loadAuthorizedLifecycleAM because it needs isShared / prevCfg
-	// side-channels. Inline the resolver + admin gate here so we
-	// stay symmetric with legacy.
-	var appMgr appv1alpha1.ApplicationManager
-	appMgrName, isShared, err := apputils.ResolveAppMgrName(req.Request.Context(), app, owner)
-	if err != nil {
-		api.HandleError(resp, req, err)
+	appMgrName, live, ok := h.loadAuthorizedLifecycleAM(req.Request.Context(), req, resp, app, owner)
+	if !ok {
 		return
 	}
-	if err = h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: appMgrName}, &appMgr); err != nil {
-		api.HandleError(resp, req, err)
-		return
-	}
+	appMgr := *live
 	var prevCfg appcfg.ApplicationConfig
-	if err = appcfg.GetAppConfig(&appMgr, &prevCfg); err != nil {
+	if err := appcfg.GetAppConfig(&appMgr, &prevCfg); err != nil {
 		klog.Errorf("Failed to get previous app config err=%v", err)
 		api.HandleError(resp, req, err)
 		return
@@ -109,18 +93,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		deployedCfg = &appcfg.ApplicationConfig{}
 		if err := json.Unmarshal([]byte(previous), deployedCfg); err != nil {
 			api.HandleError(resp, req, err)
-			return
-		}
-	}
-
-	if isShared || appcfg.IsShared(&appMgr) {
-		isAdmin, ierr := kubesphere.IsAdmin(req.Request.Context(), h.kubeConfig, owner)
-		if ierr != nil {
-			api.HandleError(resp, req, ierr)
-			return
-		}
-		if !isAdmin {
-			api.HandleForbidden(resp, req, fmt.Errorf("only admin users can upgrade shared app %q", app))
 			return
 		}
 	}
@@ -139,12 +111,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-	if err != nil {
-		klog.Error("Failed to get user service account token: ", err)
-		api.HandleError(resp, req, err)
-		return
-	}
 	rawAppName := appMgr.Spec.AppName
 	if appMgr.Spec.RawAppName != "" {
 		rawAppName = appMgr.Spec.RawAppName
@@ -164,7 +130,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		RepoURL:      request.RepoURL,
 		MarketSource: marketSource,
 		Version:      request.Version,
-		Token:        token,
 		ChartOwner:   deployedCfg.ChartOwner,
 		ChartURL:     chartURL,
 		ChartDigest:  chartDigest,
@@ -184,7 +149,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		app:        app,
 		rawAppName: rawAppName,
 		owner:      deployedCfg.OwnerName,
-		token:      token,
 
 		downloadedChartPath: downloadedChartPath,
 	}
@@ -272,7 +236,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 	}
 
 	h.deliverUpgradeV2(req.Request.Context(), req, resp, appMgrName, &appMgr, app, upgradeV2Options{
-		Token:        token,
 		RepoURL:      request.RepoURL,
 		Version:      request.Version,
 		MarketSource: marketSource,
@@ -289,7 +252,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 // cannot overwrite a stopped intent with UpgradeFailed.
 type upgradeV2Options struct {
 	EnvDigest    string
-	Token        string
 	RepoURL      string
 	Version      string
 	MarketSource string
@@ -359,7 +321,6 @@ func (h *Handler) deliverUpgradeV2(
 		delete(patched.Annotations, api.AppUpgradeEnvDigestKey)
 	}
 	patched.Annotations[api.AppRepoURLKey] = opts.RepoURL
-	patched.Annotations[api.AppTokenKey] = opts.Token
 	patched.Annotations[api.AppMarketSourceKey] = opts.MarketSource
 	if opts.ChartURL != "" && opts.ChartDigest != "" {
 		patched.Annotations[api.AppChartURLKey] = opts.ChartURL

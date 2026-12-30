@@ -47,7 +47,7 @@ spec:
     spec:
       securityContext:
         fsGroup: 65532
-      serviceAccountName: os-internal
+      serviceAccountName: app-admission
       priorityClassName: system-cluster-critical
       terminationGracePeriodSeconds: 45
       affinity:
@@ -84,7 +84,7 @@ spec:
             mountPath: /etc/certs
       containers:
       - name: app-admission
-        image: beclab/app-admission:1.12.9-e32cac2bc
+        image: beclab/app-admission:1.12.9-mesh-7ea7253f0
         ports:
         - name: webhook
           containerPort: 8433
@@ -101,24 +101,43 @@ spec:
           httpGet:
             path: /readyz
             port: health
+            scheme: HTTPS
           periodSeconds: 2
           failureThreshold: 120
         readinessProbe:
           httpGet:
             path: /readyz
             port: health
+            scheme: HTTPS
           periodSeconds: 2
           failureThreshold: 1
         livenessProbe:
           httpGet:
             path: /healthz
             port: health
+            scheme: HTTPS
           periodSeconds: 10
           failureThreshold: 3
         envFrom:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        {{- if (default dict .Values.traffic).accessMode }}
+        - name: TRAFFIC_SHARED_JWKS_UID
+          value: {{ required "missing shared key UID" .Values.traffic.sharedJWKSUID | quote }}
+        - name: TRAFFIC_SHARED_OBSERVER_IMAGE
+          value: {{ required "missing receiver image" .Values.traffic.receiverImage | quote }}
+        - name: TRAFFIC_GUARD_UID
+          value: {{ required "missing access installation" .Values.traffic.installationUID | quote }}
+        - name: TRAFFIC_ENTRY_UID
+          value: {{ .Values.traffic.installationUID | quote }}
+        - name: TRAFFIC_ENTRY_MTLS
+          value: "true"
+        {{- end }}
+        {{- with (default dict .Values.traffic).accessMode }}
+        - name: TRAFFIC_ACCESS_MODE
+          value: {{ . | quote }}
+        {{- end }}
         - name: SHARED_LIB_PATH
           value: "{{ .Values.sharedlib }}"
         - name: BLUEZ_DBUS_PROXY_IMAGE
@@ -126,9 +145,7 @@ spec:
         - name: BLUETOOTH_AUDIO_PROXY_IMAGE
           value: "beclab/bluetooth-audio-proxy:0.1.2"
         - name: MESH_IN_AGENT_IMAGE
-          value: "beclab/mesh-in-agent:1.30.0-r5"
-        - name: MESH_OUT_AGENT_IMAGE
-          value: "beclab/mesh-out-agent:1.30.0-r4"
+          value: "beclab/mesh-in-agent:1.30.9-r1-check-3ded6a558"
         volumeMounts:
         - name: certs
           mountPath: /etc/certs
@@ -156,3 +173,9 @@ spec:
     port: 8433
     targetPort: webhook
     protocol: TCP
+  {{- if (default dict .Values.traffic).accessMode }}
+  - name: receiver
+    port: 6081
+    targetPort: health
+    protocol: TCP
+  {{- end }}

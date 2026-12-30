@@ -123,6 +123,10 @@ spec:
       app: device
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: deny
       labels:
         app: device
     spec:
@@ -221,6 +225,7 @@ spec:
       port: 80
       targetPort: 8080
 
+{{ if not .Values.traffic }}
 {{- /* user-service shares the olares-app Pod. Match the destination Pod port, not the Service port. */}}
 {{- range $app, $port := dict "device" 8080 "authelia-backend" 9091 }}
 ---
@@ -258,3 +263,4 @@ spec:
         - protocol: TCP
           port: {{ $port }}
 {{- end }}
+{{ end }}

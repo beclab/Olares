@@ -44,7 +44,7 @@ metadata:
 data:
   download.conf: |-
     server {
-        listen 8080;
+        listen 127.0.0.1:8080;
         server_name  download-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;
@@ -56,6 +56,11 @@ data:
         gzip_types *;
         index index.html;
         location / {
+          if ($http_x_bfl_user !~ "^[a-z0-9]([-a-z0-9]{0,49}[a-z0-9])?$") { return 403; }
+          proxy_set_header l5d-require-id download-cluster-view.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+          proxy_set_header Authorization "";
+          proxy_set_header X-Authorization "";
+          proxy_set_header Cookie "";
           proxy_pass http://download-svc.{{ .Release.Namespace }}:8080;
           proxy_http_version 1.1;
           proxy_set_header Upgrade $http_upgrade;

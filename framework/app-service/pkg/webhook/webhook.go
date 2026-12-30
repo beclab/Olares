@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,7 +21,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshoutagent"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/provider"
 	"github.com/beclab/Olares/framework/app-service/pkg/sandbox/sidecar"
@@ -225,7 +225,7 @@ func GetAppConfigForNamespace(ctx context.Context, appClient versioned.Interface
 			if err != nil {
 				return nil, nil, false, false, err
 			}
-			// isShared keeps the legacy heuristic (ws/upload/oes/mesh-out/appkey).
+			// isShared keeps the legacy heuristic (ws/upload/oes/appkey).
 			// isSharedApp is the union source for mesh-in only (v2 heuristic + v3 labels).
 			isShared, isSharedApp = resolveSharedFlags(ns, &a)
 			return &a, &appconfig, isShared, isSharedApp, nil
@@ -279,12 +279,62 @@ func (wh *Webhook) GetAdmissionRequestBody(req *restful.Request, resp *restful.R
 	return admissionRequestBody, true
 }
 
-// CreatePatch create a patch for a pod.
+func injectCaller(pod *corev1.Pod, cfg *appcfg.ApplicationConfig, ips func() string) error {
+	volumes := []corev1.Volume{meshinagent.JWTSecretVolume(), meshinagent.SharedHostsVolume()}
+	proxy := meshinagent.ContainerSpec()
+	spec := &pod.Spec
+	for _, containers := range [][]corev1.Container{spec.Containers, spec.InitContainers} {
+		for _, c := range containers {
+			if c.Name == proxy.Name {
+				continue
+			}
+			for _, mount := range c.VolumeMounts {
+				if mount.Name == meshinagent.JWTSecretVolumeName || mount.Name == constants.MeshInCertsVolumeName {
+					return fmt.Errorf("mesh caller credentials are reserved")
+				}
+			}
+		}
+	}
+	found, native := mesh.Sidecar(spec, proxy.Name)
+	initPresent, _ := mesh.Sidecar(spec, meshinagent.InitContainerName)
+	if found || initPresent {
+		if !native || !initPresent {
+			return fmt.Errorf("conflicting mesh caller containers")
+		}
+		for _, c := range spec.InitContainers {
+			if c.Name == proxy.Name && (c.Image != proxy.Image || !slices.Equal(c.Command, proxy.Command) || !reflect.DeepEqual(c.VolumeMounts, proxy.VolumeMounts)) {
+				return fmt.Errorf("unexpected mesh caller")
+			}
+		}
+	}
+	for _, v := range volumes {
+		count := 0
+		for _, existing := range spec.Volumes {
+			if v.Name == existing.Name {
+				if existing.Secret != nil && v.Secret != nil && existing.Secret.SecretName != v.Secret.SecretName || (existing.Secret == nil) != (v.Secret == nil) {
+					return fmt.Errorf("unexpected credential source")
+				}
+				count++
+			}
+		}
+		if found && count != 1 || !found && count != 0 {
+			return fmt.Errorf("conflicting mesh caller volume %s", v.Name)
+		}
+	}
+	if found {
+		return nil
+	}
+	spec.Volumes = append(spec.Volumes, volumes...)
+	spec.InitContainers = append(spec.InitContainers, meshinagent.InitContainerSpecWithGatewayIPs(ips()), proxy)
+	return nil
+}
+
+// CreatePatch creates the mutation for a Pod.
 func (wh *Webhook) CreatePatch(
 	ctx context.Context,
 	pod *corev1.Pod,
 	req *admissionv1.AdmissionRequest,
-	proxyUUID uuid.UUID, injectPolicy, injectMeshInAgent, injectMeshOutAgent bool,
+	proxyUUID uuid.UUID, injectPolicy, injectMeshInAgent bool,
 	injectSharedPod *bool,
 	appmgr *v1alpha1.ApplicationManager,
 	appConfig *appcfg.ApplicationConfig,
@@ -311,30 +361,10 @@ func (wh *Webhook) CreatePatch(
 		}
 
 		if injectMeshInAgent {
-			// Conf is materialized at sidecar start (base64 → /tmp/mesh-in); do not
-			// mount an emptyDir over /etc/nginx (would hide image modules path).
-			viewer := ""
-			if appConfig != nil {
-				viewer = appConfig.OwnerName
+			if err := injectCaller(pod, appConfig, func() string { return wh.lookupMeshInGatewayIPs(ctx) }); err != nil {
+				return nil, err
 			}
-			pod.Spec.Volumes = append(pod.Spec.Volumes,
-				meshinagent.JWTSecretVolume(),
-				meshinagent.CertsVolumeForViewer(viewer),
-				meshinagent.SharedHostsVolume(),
-			)
-			gatewayIPs := wh.lookupMeshInGatewayIPs(ctx)
-			pod.Spec.InitContainers = append(pod.Spec.InitContainers, meshinagent.InitContainerSpecWithGatewayIPs(gatewayIPs))
-			pod.Spec.Containers = append(pod.Spec.Containers, meshinagent.ContainerSpec())
-			// ARCH S6: mesh-in and linkerd-proxy share the same admission predicate.
-			if mesh.ShouldInjectLinkerdProxy(injectMeshInAgent) {
-				mesh.AnnotatePodForLinkerdInject(pod, true)
-				klog.Infof("mesh-xport: annotate pod=%s/%s linkerd.io/inject=enabled", req.Namespace, pod.Name)
-			}
-		}
-		if injectMeshOutAgent {
-			pod.Spec.Volumes = append(pod.Spec.Volumes, meshoutagent.SATokenVolume(), meshoutagent.ConfVolume())
-			pod.Spec.InitContainers = append(pod.Spec.InitContainers, meshoutagent.InitContainerSpec())
-			pod.Spec.Containers = append(pod.Spec.Containers, meshoutagent.ContainerSpec())
+			mesh.AnnotatePodForLinkerdInject(pod, true)
 		}
 	} // end of inject sidecar
 
@@ -354,16 +384,7 @@ func (wh *Webhook) CreatePatch(
 	}
 
 	if injectSharedPod != nil {
-		if *injectSharedPod {
-			if pod.Labels == nil {
-				pod.Labels = make(map[string]string)
-			}
-			pod.Labels[constants.AppSharedEntrancesLabel] = "true"
-		} else {
-			if pod.Labels != nil {
-				delete(pod.Labels, constants.AppSharedEntrancesLabel)
-			}
-		}
+		SetSharedEntrance(pod, *injectSharedPod)
 	}
 
 	if pod.Annotations == nil {
@@ -522,7 +543,7 @@ func (wh *Webhook) AdmissionError(uid types.UID, err error) *admissionv1.Admissi
 
 // MustInject checks which inject operation should do for a pod.
 func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace string) (
-	injectPolicy, injectMeshInAgent, injectMeshOutAgent bool, injectSharedPod *bool, perms []appcfg.ProviderPermission,
+	injectPolicy, injectMeshInAgent bool, injectSharedPod *bool, perms []appcfg.ProviderPermission,
 	appConfig *appcfg.ApplicationConfig, appMgr *v1alpha1.ApplicationManager, err error) {
 	var isShared bool
 
@@ -585,16 +606,16 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 		injectPolicy = false
 		for _, e := range appConfig.Entrances {
 			var isEntrancePod bool
-			isEntrancePod, err = wh.isAppEntrancePod(ctx, appConfig.AppName, e.Host, pod, namespace)
+			isEntrancePod, _, err = wh.isAppEntrancePod(ctx, appConfig.AppName, e.Host, pod, namespace)
 			klog.Infof("entranceName=%s isEntrancePod=%v", e.Name, isEntrancePod)
 			if err != nil {
-				return false, false, false, nil, perms, nil, nil, err
+				return false, false, nil, perms, nil, nil, err
 			}
 
 			if isEntrancePod {
 				skip, skipErr := wh.shouldSkipInboundEntranceSidecar(ctx, appConfig, namespace, e.Name)
 				if skipErr != nil {
-					return false, false, false, nil, perms, nil, nil, skipErr
+					return false, false, nil, perms, nil, nil, skipErr
 				}
 				if !skip {
 					injectPolicy = true
@@ -604,35 +625,34 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 		}
 	} // end of non-shared namespace's pod
 
+	classified := true
 	for _, e := range appConfig.SharedEntrances {
-		var isEntrancePod bool
-		isEntrancePod, err = wh.isAppEntrancePod(ctx, appConfig.AppName, e.Host, pod, namespace)
+		var isEntrancePod, known bool
+		isEntrancePod, known, err = wh.isAppEntrancePod(ctx, appConfig.AppName, e.Host, pod, namespace)
 		klog.Infof("entranceName=%s isEntrancePod=%v", e.Name, isEntrancePod)
 		if err != nil {
-			return false, false, false, nil, perms, nil, nil, err
+			return false, false, nil, perms, nil, nil, err
 		}
 
+		classified = classified && known
 		if isEntrancePod {
 			injectSharedPod = ptr.To(true)
 			break
 		}
 	}
 
-	// not a shared entrance pod, should not have the shared entrance label
-	if injectSharedPod == nil && pod.Labels != nil {
-		if v, ok := pod.Labels[constants.AppSharedEntrancesLabel]; ok && v == "false" {
-			injectSharedPod = ptr.To(false)
-		}
+	// An unclassified workload must not match the private network policy.
+	if classified && injectSharedPod == nil && (isSharedApp || len(appConfig.SharedEntrances) > 0) {
+		injectSharedPod = ptr.To(false)
 	}
 
 	var declaresSharedCaller bool
 	injectMeshInAgent, declaresSharedCaller, err = wh.shouldInjectMeshInAgent(ctx, appConfig, namespace, isSharedApp)
 	if err != nil {
-		return false, false, false, nil, perms, nil, nil, err
+		return false, false, nil, perms, nil, nil, err
 	}
 	isEntrancePod := isSharedEntranceWorkload(injectSharedPod, pod.GetLabels())
 	injectMeshInAgent = applyOutboundMeshInGate(injectMeshInAgent, isEntrancePod, declaresSharedCaller, pod.GetLabels())
-	injectMeshOutAgent = meshoutagent.ShouldInject(isShared, perms)
 	return
 }
 
@@ -704,23 +724,26 @@ func isSharedEntranceWorkload(injectSharedPod *bool, podLabels map[string]string
 	return strings.EqualFold(strings.TrimSpace(podLabels[constants.AppSharedEntrancesLabel]), "true")
 }
 
-func (wh *Webhook) isAppEntrancePod(ctx context.Context, appname, host string, pod *corev1.Pod, namespace string) (bool, error) {
+func (wh *Webhook) isAppEntrancePod(ctx context.Context, appname, host string, pod *corev1.Pod, namespace string) (bool, bool, error) {
 	service, err := wh.kubeClient.CoreV1().Services(namespace).Get(ctx, host, metav1.GetOptions{})
 	if err != nil {
 		klog.Errorf("Failed to get app service appName=%s host=%s err=%v", appname, host, err)
 		if apierrors.IsNotFound(err) {
-			return false, nil
+			return false, false, nil
 		}
-		return false, err
+		return false, false, err
 	}
 
+	if len(service.Spec.Selector) == 0 {
+		return false, false, nil
+	}
 	selector, err := labels.ValidatedSelectorFromSet(service.Spec.Selector)
 	if err != nil {
 		klog.Errorf("Failed to get service selector appName=%s host=%s err=%v", appname, host, err)
-		return false, err
+		return false, false, err
 	}
 
-	return selector.Matches(labels.Set(pod.GetLabels())), nil
+	return selector.Matches(labels.Set(pod.GetLabels())), true, nil
 }
 
 func isNamespaceInjectable(namespace string) bool {
@@ -1306,4 +1329,12 @@ func (wh *Webhook) caPath() string {
 		return wh.caFile
 	}
 	return defaultCaPath
+}
+
+// SetSharedEntrance records an explicit classification after selector resolution.
+func SetSharedEntrance(pod *corev1.Pod, entrance bool) {
+	if pod.Labels == nil {
+		pod.Labels = make(map[string]string)
+	}
+	pod.Labels[constants.AppSharedEntrancesLabel] = strconv.FormatBool(entrance)
 }

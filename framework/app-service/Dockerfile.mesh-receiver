@@ -1,0 +1,28 @@
+FROM golang:1.26.0 AS builder
+
+WORKDIR /workspace/github.com/beclab/Olares/framework/app-service
+# Copy the Go Modules manifests
+COPY go.mod go.sum ./
+
+ENV GOPRIVATE=github.com/beclab/oac \
+    GONOSUMDB=github.com/beclab/oac \
+    GONOPROXY=github.com/beclab/oac
+
+# Prefer GIT_CONFIG_* over `git config --global` so the PAT never lands in
+# /root/.gitconfig (and thus never in builder image layers / cache).
+RUN --mount=type=secret,id=github_token \
+    TOKEN="$(cat /run/secrets/github_token)" && \
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0="url.https://x-access-token:${TOKEN}@github.com/.insteadof" \
+    GIT_CONFIG_VALUE_0="https://github.com/" \
+    go mod download
+
+COPY cmd/olares-mesh-receiver/ cmd/olares-mesh-receiver/
+COPY pkg/ pkg/
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /olares-mesh-receiver ./cmd/olares-mesh-receiver
+
+FROM envoyproxy/envoy:distroless-v1.38.0
+WORKDIR /
+COPY --from=builder /olares-mesh-receiver /
+USER 65532:65532
+ENTRYPOINT ["/olares-mesh-receiver"]

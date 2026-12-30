@@ -272,6 +272,7 @@ func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod) error 
 	}
 
 	vals["gpu"] = utils.CPUType // unused currently
+	vals["fs_type"] = utils.EnvOrDefault("OLARES_SYSTEM_ROOTFS_TYPE", "fs")
 
 	sysApps, err := userspace.GetAppsFromDirectory(constants.UserChartsPath + "/apps")
 	if err != nil {
@@ -318,7 +319,6 @@ func (c *Creator) installLauncher(ctx context.Context, userspace string) (string
 		if errors.Is(err, driver.ErrReleaseNotFound) {
 			installErr := helm.InstallCharts(ctx, c.helmCfg.ActionCfg, c.helmCfg.Settings, name, constants.UserChartsPath+"/launcher", "", userspace, vals)
 			if installErr != nil && !errors.Is(installErr, driver.ErrReleaseExists) {
-				klog.Errorf("failed to install launcher %v", err)
 				return "", installErr
 			}
 		} else {

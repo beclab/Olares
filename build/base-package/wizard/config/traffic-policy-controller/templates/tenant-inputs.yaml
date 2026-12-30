@@ -1,0 +1,49 @@
+{{- if .Values.accessMode }}
+# RBAC cannot restrict CREATE by resourceNames. Match only the tenant installer,
+# and pin its writes to the Secret's original release on every revision.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-tenant-inputs}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [secrets]
+  matchConditions:
+    - name: tenant-installer
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-service' &&
+        request.namespace.startsWith('user-system-')
+  variables:
+    - name: owner
+      expression: "namespaceObject.metadata.labels['bytetrade.io/ns-owner']"
+    - name: input
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: release
+      expression: "(variables.input.metadata.name == 'jfsnotify-secrets' ? 'fsnotify-' : 'system-apps-') + variables.owner"
+  validations:
+    - expression: >-
+        request.namespace == 'user-system-' + variables.owner &&
+        namespaceObject.metadata.labels['bytetrade.io/ns-type'] == 'user-internal' &&
+        (request.operation == 'DELETE' || namespaceObject.metadata.annotations[?'access.olares.io/owner-uid'].orValue('') != '') &&
+        variables.input.metadata.name in ['zinc-files-secrets', 'files-frontend-nats-secrets', 'user-service-secrets', 'jfsnotify-secrets'] &&
+        variables.input.type == 'Opaque' &&
+        variables.input.metadata.annotations['meta.helm.sh/release-namespace'] == 'user-space-' + variables.owner &&
+        variables.input.metadata.annotations['meta.helm.sh/release-name'] == variables.release &&
+        (oldObject == null ||
+         (oldObject.type == 'Opaque' &&
+          oldObject.metadata.annotations['meta.helm.sh/release-namespace'] == 'user-space-' + variables.owner &&
+          oldObject.metadata.annotations['meta.helm.sh/release-name'] == variables.release))
+      reason: Forbidden
+      message: Only the owning tenant release can manage its named middleware inputs.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-tenant-inputs}
+spec:
+  policyName: olares-tenant-inputs
+  validationActions: [Deny]
+{{- end }}

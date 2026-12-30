@@ -37,13 +37,13 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/secret
     provider-service-ref: infisical-service.os-protected:8080
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - /RetrieveSecret?workspace=settings
   - /CreateSecret?workspace=settings
   - /DeleteSecret?workspace=settings
   - /UpdateSecret?workspace=settings
   - /ListSecret?workspace=settings
-  verbs: ["*"]
+  verbs: [post]
 
 
 ---
@@ -55,10 +55,10 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/secret
     provider-service-ref: infisical-service.os-protected:8080
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - /RetrieveSecret?workspace=dashboard
   - /CreateSecret?workspace=dashboard
   - /DeleteSecret?workspace=dashboard
   - /UpdateSecret?workspace=dashboard
   - /ListSecret?workspace=dashboard
-  verbs: ["*"]
+  verbs: [post]

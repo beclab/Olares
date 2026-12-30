@@ -8,6 +8,7 @@ import (
 
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful/v3"
+	appsv1 "k8s.io/api/apps/v1"
 	aruntime "k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -20,6 +21,7 @@ var (
 
 func init() {
 	utilruntime.Must(iamV1alpha2.AddToScheme(scheme))
+	utilruntime.Must(appsv1.AddToScheme(scheme))
 }
 
 var ModuleVersion = runtime.ModuleVersion{Name: "iam", Version: "v1alpha1"}
