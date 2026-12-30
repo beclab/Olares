@@ -200,7 +200,10 @@ func desiredHeadscaleUpgrade(r *srr.SharedRouteRegistry) *unstructured.Unstructu
 			"kind":  "HTTPRoute",
 			"name":  r.Name,
 		},
-		"httpUpgrade": []any{"websocket", "tailscale-control-protocol"},
+		"httpUpgrade": []any{
+			map[string]any{"type": "websocket"},
+			map[string]any{"type": "tailscale-control-protocol"},
+		},
 	}
 	return o
 }
