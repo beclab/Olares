@@ -99,7 +99,7 @@ spec:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: access-resources
       method: GET
-      path: '^/apis/access[.]olares[.]io/v1alpha2/(namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/)?(appaccesspolicies|appaccessrequests|appcapabilitysets)(/[a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$'
+      path: '^/apis/access[.]olares[.]io/v1alpha1/(namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/)?(appaccesspolicies|appaccessrequests|appcapabilitysets)(/[a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$'
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}

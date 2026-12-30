@@ -20,6 +20,24 @@ spec:
       allowedSources:
         - {type: SystemApp, application: wizard, serviceAccount: bfl-wizard}
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: vpn-nodes
+      method: GET
+      pathType: Exact
+      path: /headscale/node
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: vpn-keys
+      method: GET
+      pathType: Exact
+      path: /headscale/preauthkeys
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: expire-vpn-key
+      method: POST
+      pathType: RegularExpression
+      path: '^/headscale/preauthkey/[1-9][0-9]{0,19}/expire$'
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: preflight
       method: OPTIONS
       pathType: RegularExpression
@@ -37,7 +55,7 @@ spec:
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
     targetRef: vault-rpc
-    capabilities: [rpc]
+    capabilities: [rpc, vpn-nodes, vpn-keys, expire-vpn-key]
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
