@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenTV, AI, video studio, infinite canvas, short drama, motion comic, local models, Olares Router, FFmpeg"
-app_version: "0.0.15"
-doc_version: "1.1"
-doc_updated: "2026-12-24"
+app_version: "0.0.16"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Create AI videos with OpenTV on Olares
@@ -61,6 +61,10 @@ If you choose a cloud model for a node, OpenTV sends that node’s input to the 
 ## Use OpenTV to create videos
 
 ### Generate a short film on the infinite canvas
+
+:::tip Write your own storyboard
+If you already have a storyboard, enter each shot manually on the canvas. You can skip the chat model for this step.
+:::
 
 1. On the **Create** page, select your local chat model at the bottom of the prompt box.
 

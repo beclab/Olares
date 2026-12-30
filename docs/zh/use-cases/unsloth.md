@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Unsloth, Unsloth Studio, 模型微调, QLoRA, LoRA, GGUF, JupyterLab, 本地大模型
-app_version: "0.0.8"
-doc_version: "1.4"
-doc_updated: "2026-12-11"
+app_version: "0.0.10"
+doc_version: "1.5"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -43,7 +43,7 @@ Olares 中的 Unsloth 应用提供两个入口，分别适合不同的使用方�
 
 ## 前提条件
 
-- 一台 x86-64（amd64）架构、配备 NVIDIA GPU 的 Olares 设备。
+- 一台配备 NVIDIA GPU 的 x86-64（amd64）设备，运行 Olares 1.12.7 或更高版本。
 - 能够访问 Hugging Face，用于下载模型和数据集。
 
 ## 安装 Unsloth

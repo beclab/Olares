@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, MTranServer, 沉浸式翻译, 翻译接口"
-app_version: "1.1.16"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.1.17"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,11 @@ doc_updated: "2026-12-22"
 
 MTranServer 在 Olares 设备上使用 CPU 翻译文本。这个共享服务由 Olares 管理员安装，API 入口不会显示在启动台。
 
+安装 MTranServer 需要 Olares 1.12.7 或更高版本。
+
 ## 获取翻译接口地址
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 **MTranServer**，等待安装完成。安装时会自动下载翻译模型，无需 GPU 或 Hugging Face 令牌。
+1. 在应用市场安装 **MTranServer**，等待安装完成。安装时会自动下载翻译模型，无需 GPU 或 Hugging Face 令牌。
 2. 打开**设置** > **应用** > **MTranServer**，在**入口**下选择 **MTranServer API**，复制当前账号的 HTTPS **端点**。共享入口中的 HTTP 地址供运行在 Olares 上的应用使用。
 3. 在 HTTPS 地址末尾加上 `/imme`，完整地址类似 `https://<mtranserver-host>/imme`。
 

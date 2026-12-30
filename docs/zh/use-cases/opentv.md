@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenTV, AI, 视频制作, 无限画布, 短剧, 漫剧, 本地模型, Olares Router, FFmpeg"
-app_version: "0.0.15"
-doc_version: "1.1"
-doc_updated: "2026-12-24"
+app_version: "0.0.16"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # 使用 OpenTV 在 Olares 上制作 AI 视频
@@ -61,6 +61,10 @@ OpenTV 已自动连接 Olares Router。你可以全程使用本地模型，无�
 ## 使用 OpenTV 创作视频
 
 ### 用提示词在画布上制作短片
+
+:::tip 手动编写分镜
+如果已有分镜脚本，可以在画布上逐个填写镜头描述，跳过用对话模型生成分镜的步骤。
+:::
 
 1. 在 **Create** 首页的输入框底部选择本地对话模型。
 

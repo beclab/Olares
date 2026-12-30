@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Qwen3-TTS, multilingual text to speech, local speech generation, voice design, voice cloning, audio narration
 app_version: "1.0.22"
-doc_version: "1.0"
-doc_updated: "2026-12-18"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Create multilingual speech with Qwen3-TTS
@@ -24,14 +24,18 @@ Use it to record an exhibition guide, give different speakers their own voices, 
 
 ## Install the app and prepare the models
 
-1. Open Market and search for "Qwen3-TTS".
+:::info Which app should I install?
+Use **Qwen3-TTS** for voice design and cloning. **Qwen3-TTS 1.7B CustomVoice** supports preset voices only.
+:::
+
+1. Open Market, search for `Qwen3-TTS`, and select **Qwen3-TTS**.
 2. Click **Get**, then **Install**.
 3. If **Choose a hardware accelerator** appears, select the available option that matches your hardware, then click **Confirm**. When only one mode is available, Olares selects it automatically.
 4. If prompted to assign a device, select an available device that meets the displayed resource requirements and confirm. Wait for installation to complete.
 5. Open Qwen3-TTS from Launchpad. While the models download or start, the main area displays **Model status**. Wait for it to switch to **Text to Speech**.
 6. To check readiness, open **Settings**. The **Text to Speech model** status should show **Ready**. Use **Manage model** to open Model Console if preparation has not finished.
 
-The app prepares the models for preset speech, voice design, and cloning together. You do not need to choose a model variant or configure an external API key for these features.
+The app downloads the models automatically. You can use them without an external API key.
 
 ## Generate narration with a preset voice
 

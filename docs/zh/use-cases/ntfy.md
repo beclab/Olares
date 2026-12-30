@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, ntfy, 推送通知, 主题订阅"
-app_version: "1.0.16"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.0.17"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,15 @@ doc_updated: "2026-12-22"
 
 同一台 ntfy 服务器上，订阅同一主题的人都能收到消息。请选择一串足够长的随机字符作为主题名并妥善保管。能访问这台服务器且知道主题名的人可能也能收发消息。
 
+安装 ntfy 需要 Olares 1.12.7 或更高版本。
+
 ## 获取 ntfy 服务器地址
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 **ntfy**。
+:::warning 升级前暂停发布消息
+保持 ntfy 运行，暂停所有向 ntfy 发送消息的程序。确认磁盘有足够空间复制数据库和未过期的附件。升级成功后再恢复消息发布。
+:::
+
+1. 在应用市场安装 **ntfy**。
 2. 打开**设置** > **应用** > **ntfy**，选择应用入口，复制**端点**中的 HTTPS 地址。
 3. 在 Android 手机上开启 [LarePass VPN](../manual/larepass/private-network.md)，并允许 [ntfy 客户端](https://docs.ntfy.sh/subscribe/phone/)发送通知。
 

@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Gitea, Git, 仓库, 访问令牌"
-app_version: "1.0.26"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.31"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,15 @@ doc_updated: "2026-12-23"
 
 Gitea 在 Olares 设备上托管 Git 仓库。站点默认使用公开入口，仓库可以单独设为私有。
 
+安装 Gitea 需要 Olares 1.12.7 或更高版本。
+
 ## 初始化 Gitea
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 Gitea。从启动台打开应用，及时完成初始化。
+:::warning 升级前检查 SSH 设置
+升级前，请备份应用和数据库。Gitea 现在使用内置 SSH 服务，端口仍为 22。如果你自定义过 OpenSSH 配置，请先检查这些设置。
+:::
+
+1. 在应用市场安装 Gitea。从启动台打开应用，及时完成初始化。
 2. 保留 Olares 预填的 PostgreSQL 设置，确认基础地址使用当前访问的 HTTPS 域名。展开管理员账号设置，填写用户名、邮箱和密码，完成安装。
 3. 登录后创建名为 `notes` 的私有仓库，选择使用 README 初始化仓库。
 

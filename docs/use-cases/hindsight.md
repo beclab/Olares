@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Hindsight, Hermes Agent, persistent memory, self-hosted, retain, recall
 app_version: "0.0.17"
-doc_version: "1.1"
-doc_updated: "2026-11-18"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Add persistent memory to your agent with Hindsight
@@ -26,7 +26,7 @@ In this guide, you will learn how to:
 
 ## Prerequisites
 
-- An Olares device running Olares 1.12.7 or later, with sufficient disk space and memory.
+- Olares 1.12.8 or later.
 - Access to [Router](olares-router.md) for local model connections.
 - [Hermes Agent](hermes.md) installed and configured to respond to messages.
 - The following models:
@@ -69,7 +69,9 @@ Hindsight connects to Router with its default settings. You do not need to enter
    https://2b85162e1.laresprime.olares.com
    ```
 
-2. Open Hermes CLI from Launchpad to check the connection from Hermes. Replace the example URL below with the endpoint you copied, then run:
+2. Open **Hermes Agent** from Launchpad. In a chat, expand the right sidebar and click **+** > **Terminal**.
+
+3. In the terminal, replace the example URL with the endpoint you copied and run the health check.
 
    ```bash
    export HINDSIGHT_API_URL="https://your-hindsight-api-host"
@@ -86,11 +88,13 @@ Hindsight connects to Router with its default settings. You do not need to enter
 
 ## Connect Hermes Agent
 
-The Hindsight plugin lets Hermes save information from your conversations and use it in later ones.
+:::warning Automatic memory
+Hermes uses one external memory provider at a time. When you select Hindsight, it replaces the current provider and saves conversations by default. Use a non-sensitive example to test the connection. You can [turn off automatic memory](#turn-off-automatic-memory) after setup.
+:::
 
 A memory bank groups memories under one ID. By default, the plugin uses a bank named `hermes`. Start with this bank, then [create or select other banks](#manage-memory-banks) when you need to separate projects or share memories between agents.
 
-1. In Hermes CLI, install the Hindsight plugin:
+1. In the same terminal, install the Hindsight plugin.
 
    ```bash
    hermes plugins install hindsight
@@ -113,58 +117,39 @@ A memory bank groups memories under one ID. By default, the plugin uses a bank n
    | API key | Press **Enter** to skip. |
    | Starter memory template | Select a template that suits your needs, or select **Blank** to start with an empty memory bank. |
 
-5. Open the Hermes Dashboard from Launchpad and go to **Plugins**. Under **Runtime Provider Plugins**, check that **Memory Provider** is `hindsight` and its status is ready or active.
+5. Check which memory provider is active.
 
-   ![Hindsight selected as the active memory provider in Hermes Plugins](/images/manual/use-cases/hindsight-hermes-provider-active.png#bordered)
+   ```bash
+   hermes memory status
+   ```
+
+   Verify that the output lists `hindsight` and shows `Status: available`.
 
 ## Check that Hermes saves memories
 
-1. Start a new conversation in Hermes CLI or Hermes Dashboard and share a fact. For example:
+1. Run `hermes` in the terminal to start a new chat. Send the following message.
 
    ```text
    I develop and deploy applications on Olares.
    ```
 
-   Hermes automatically uses Hindsight to store the fact.
-
 2. Open Hindsight from Launchpad, select the `hermes` memory bank, and wait for the fact to appear. This confirms that Hermes has saved it through Hindsight.
 
    ![The fact saved automatically by Hermes in the hermes memory bank](/images/manual/use-cases/hindsight-hermes-auto-saved-memory.png#bordered)
+
+3. In the terminal, enter `/exit` and run `hermes` again. Ask "Where do I develop and deploy applications?" Check that the reply mentions Olares.
 
 ## Control how Hermes saves and recalls memories
 
 ### Turn off automatic memory
 
-Hermes can automatically retrieve memories before each turn and save new conversations.
+To save and recall information only on request, edit the Hindsight settings for your Hermes profile.
 
-To read and write memories only when you ask, turn off automatic recall and retention:
-
-1. On the Hermes Dashboard's **Plugins** page, check that the active profile is the one you configured.
-2. In the Hindsight provider settings, turn off **Auto Recall** and **Auto Retain**. Keep **Mode**, **API URL**, and **Bank ID** unchanged.
-3. Click **Save**, refresh the page, and check that both switches remain off.
-
-:::details Edit the configuration file when the switches are missing
-These settings belong to the Hindsight plugin in Hermes Agent.
-
-1. Open Files and go to **Data** > **hermesagent** > **home** > **hindsight**.
-
-2. Open `config.json` and add or update these fields. Keep the other fields, including the connection and bank settings:
-
-   ```json
-   {
-     "auto_retain": false,
-     "auto_recall": false
-   }
-   ```
-
-3. Save the file.
-
-4. Start a new Hermes conversation to load the changes.
-:::
+1. In Files, open **Data** > **hermesagent2** > **agent** > **live** > **hindsight**. Open `config.json` for the default Hermes profile.
+2. Set `auto_retain` and `auto_recall` to `false`. Add either field if missing. Keep the other settings unchanged.
+3. Save the file. In the terminal, enter `/exit` and run `hermes` again to load the changes.
 
 ### Save and recall memories manually
-
-In Hermes CLI or Hermes Dashboard, you can ask Hermes to save information, retrieve it, or draw conclusions from your memories.
 
 1. To save a fact or preference, ask Hermes to use `hindsight_retain`:
 
@@ -186,7 +171,7 @@ In Hermes CLI or Hermes Dashboard, you can ask Hermes to save information, retri
 
 4. Open Hindsight and select the bank configured for Hermes, which is `hermes` by default. Check that your deployment preference appears in the bank.
 
-To let Hermes manage memories automatically, turn **Auto Recall** and **Auto Retain** back on.
+To resume automatic memory, set both fields to `true` and restart the terminal chat.
 
 ## Manage memory banks
 
@@ -203,29 +188,9 @@ Use separate banks for different projects or users. Connect agents to the same b
 
 ### Choose the bank Hermes uses
 
-1. Open Hermes Dashboard and go to **Plugins**. Under **Runtime Provider Plugins**, find the Hindsight settings.
-2. Set **Bank ID** to `hermes-personal` and leave **Bank ID Template** empty to use this fixed bank.
-3. Click **Save**, then refresh the page to check that the bank ID is saved.
-4. Start a new Hermes conversation. [Save a fact](#save-and-recall-memories-manually) and check that it appears in `hermes-personal`.
-
-:::details Change the bank in the configuration file
-You can also change the bank in the Hindsight plugin's configuration file.
-
-1. Open Files and go to **Data** > **hermesagent** > **home** > **hindsight**.
-
-2. Open `config.json` and update these fields. Replace `hermes-personal` with your bank ID and keep the other fields, including the connection settings:
-
-   ```json
-   {
-     "bank_id": "hermes-personal",
-     "bank_id_template": ""
-   }
-   ```
-
-3. Save the file.
-
-4. Start a new Hermes conversation to load the changes. [Save a fact](#save-and-recall-memories-manually) and check that it appears in the selected bank.
-:::
+1. Open the [Hindsight configuration file](#turn-off-automatic-memory).
+2. Set `bank_id` to `"hermes-personal"` and `bank_id_template` to `""` so Hermes uses the same bank across conversations. Keep the other settings unchanged.
+3. Save the file. Enter `/exit` and run `hermes` again. [Save a fact](#save-and-recall-memories-manually) and check that it appears in `hermes-personal`.
 
 ## Change the models Hindsight uses
 
@@ -317,7 +282,7 @@ Hindsight received an empty model API key.
 
 ### Why does the API health check show a login prompt?
 
-Check the Hindsight API entrance's [authentication level](../manual/olares/settings/manage-entrance.md#set-the-authentication-level-and-mode) and confirm it is set to **Internal**. Run the check from Hermes CLI as described in [Get the Hindsight API URL](#get-the-hindsight-api-url). When accessing the entrance from your computer, enable LarePass VPN.
+Check the Hindsight API entrance's [authentication level](../manual/olares/settings/manage-entrance.md#set-the-authentication-level-and-mode) and confirm it is set to **Internal**. Run the check from the Hermes terminal as described in [Get the Hindsight API URL](#get-the-hindsight-api-url). When accessing the entrance from your computer, enable LarePass VPN.
 
 ### Why does Hindsight fail to start with `upstream_circuit_open`?
 

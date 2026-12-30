@@ -5,14 +5,14 @@ head:
   - - meta
     - name: keywords
       content: Olares, Lares, web research, SearXNG, Firecrawl, Tavily, web search, local AI
-app_version: "0.26.60"
-doc_version: "1.0"
-doc_updated: "2026-11-07"
+app_version: "0.28.0"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Research the web with Lares
 
-Lares can use search and page-reading providers configured in Router to work with public web content. Search providers find relevant pages, while scrape providers read a specific page for analysis or summarization.
+In Lares 0.28.0 or later, you can choose how to search the web and how to read pages independently. Use a search provider to find links. To read a URL you already have, Lares can fetch the page directly or use Router.
 
 This guide connects SearXNG as a search provider, checks the connection with a small source-finding task, and then uses the results in a larger research request.
 
@@ -36,9 +36,9 @@ Router labels providers by the capability they supply.
 | Capability | Providers | What Lares can do |
 |:---|:---|:---|
 | `search` | SearXNG, Serper, Tavily | Find pages and return titles, snippets, and links. |
-| `scrape` | Firecrawl, Tavily, Jina Reader | Read a provided URL for analysis, summarization, or saving. |
+| `scrape` | Firecrawl, Crawl4AI, Tavily, Jina Reader | Read a provided URL for analysis, summarization, or saving. |
 
-SearXNG and Firecrawl run as apps on Olares. Install the app from Market, then copy its endpoint from Olares **Settings** > **Applications** > **[App name]** > **Entrances**. Serper, Tavily, and Jina Reader require credentials from their providers.
+SearXNG, Firecrawl, and Crawl4AI run as apps on Olares. Install the app from Market, then copy its endpoint from Olares **Settings** > **Applications** > **[App name]** > **Entrances**. Serper, Tavily, and Jina Reader require credentials from their providers.
 
 ## Connect SearXNG in Router
 
@@ -61,11 +61,18 @@ SearXNG and Firecrawl run as apps on Olares. Install the app from Market, then c
 
 ## Select the search service in Lares
 
-A provider with the `search` capability must be selected in Lares. A scrape-only provider is called when you ask Lares to read a specific URL and does not appear as the default search service.
-
 1. Open Lares and go to **Settings** > **Web Search**.
 2. Click **Refresh**.
 3. Select `localsearxng` from **Default search service**.
+
+## Choose how to read a page
+
+In Lares settings, choose how to fetch webpages. This setting is independent of **Default search service**.
+
+- To read a public URL directly, choose direct access. You can use this option without a Router page reader.
+- To use a service such as Firecrawl, [configure and test the page reader in Router](olares-router.md#test-page-reader), then select Router in Lares.
+
+To check page reading, paste a public URL into a conversation and ask Lares to summarize a specific section. Compare the summary with the original page.
 
 ## Check the connection
 

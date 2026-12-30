@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Open WebUI, 多用户, 共享访问, 本地 LLM
-app_version: "1.0.38"
-doc_version: "1.1"
-doc_updated: "2026-07-30"
+app_version: "1.0.56"
+doc_version: "2.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -17,6 +17,10 @@ doc_updated: "2026-07-30"
 # 在 Open WebUI 中设置多用户访问
 
 在 Open WebUI 中配置多用户账号，以共享本地模型和 AI 资源。此项配置允许多人使用各自独立的账号，访问 Olares 设备上的同一 Open WebUI 实例。
+
+:::warning 共享文件夹中的记忆
+在 Open WebUI 0.14.2 中，共享文件夹的所有成员都能看到其中的记忆。邀请成员前，请先移除包含私人信息的记忆。
+:::
 
 ## 学习目标
 

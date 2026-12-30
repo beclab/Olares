@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Firefly III, 个人记账, 交易记录"
-app_version: "1.0.23"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.25"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,11 @@ doc_updated: "2026-12-23"
 
 Firefly III 按账户和分类管理交易。无需连接银行即可手动记账。
 
+安装 Firefly III 需要 Olares 1.12.7 或更高版本。
+
 ## 设置账号
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 Firefly III。可选的 `SITE_OWNER` 用于设置站点联系邮箱。保留 `USE_SYSTEM_SMTP_SETTINGS` 默认开启状态即可使用 [Olares 邮件设置](../manual/configure-smtp.md)。
+1. 在应用市场安装 Firefly III。可选的 `SITE_OWNER` 用于设置站点联系邮箱。保留 `USE_SYSTEM_SMTP_SETTINGS` 默认开启状态即可使用 [Olares 邮件设置](../manual/configure-smtp.md)。
 2. 从启动台打开 Firefly III，注册登录邮箱和密码。选择常用的记账币种。
 
 ## 添加交易
@@ -33,3 +35,4 @@ Firefly III 按账户和分类管理交易。无需连接银行即可手动记�
 
 - [管理 Firefly III 账户](https://docs.firefly-iii.org/how-to/firefly-iii/finances/accounts/)
 - [记录不同类型的交易](https://docs.firefly-iii.org/how-to/firefly-iii/finances/transactions/)
+- [升级后 Firefly III 无法启动时如何恢复](https://github.com/beclab/apps/blob/main/fireflyiii/RECOVERY.md)

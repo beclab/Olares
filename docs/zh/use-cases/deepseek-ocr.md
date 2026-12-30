@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, DeepSeek-OCR2 WebUI V3, DeepSeek-OCR-2, 文字识别"
-app_version: "1.1.23"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.1.26"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,11 @@ doc_updated: "2026-12-22"
 
 DeepSeek-OCR2 WebUI V3 使用 Olares 设备的 GPU 识别文字。处理整份 PDF 前，可以先用一张图片检查识别效果。
 
+安装 DeepSeek-OCR2 WebUI V3 需要 Olares 1.12.7 或更高版本。
+
 ## 启动共享服务
 
-1. 请管理员在 Olares 1.12.6 或更高版本的应用市场中确认设备满足 GPU 和内存要求，然后安装 **DeepSeek-OCR2 WebUI V3**。
+1. 请管理员在应用市场中确认设备满足 GPU 和内存要求，然后安装 **DeepSeek-OCR2 WebUI V3**。
 2. 从启动台打开这个[共享应用](../manual/olares/market/shared-apps.md)，等待下载页自动切换到识别界面。如果下载失败，请管理员检查 Olares 的 [Hugging Face 访问设置](../manual/hugging-face-access.md)。
 
 ## 核对识别结果

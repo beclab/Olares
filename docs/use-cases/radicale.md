@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Radicale, CalDAV, CardDAV, calendar sync"
-app_version: "1.0.16"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.0.17"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Sync calendars and contacts with Radicale
@@ -18,9 +18,15 @@ Radicale supports CalDAV for calendars and CardDAV for contacts. [DAVx⁵](https
 The default Market installation accepts arbitrary usernames and passwords. The username selects a collection space. A password alone won't protect it. Only use this setup if you trust everyone who can reach the entrance. Keep the entrance off the public internet.
 :::
 
+Radicale requires Olares 1.12.7 or later.
+
 ## Create a collection
 
-1. Install **Radicale** from Market on Olares 1.12.6 or later and open it from Launchpad.
+:::info Check sync after upgrading
+Leave room for a copy of your calendars and address books. After upgrading, check that your clients can still edit and sync collections before deleting any `*.old-owner-backup` directories.
+:::
+
+1. Install **Radicale** from Market and open it from Launchpad.
 2. Choose a username and a password used only for this test. Sign in and create a calendar or address book named `Test`.
 3. In **Settings** > **Applications** > **Radicale**, select the **Radicale** entrance. Copy its HTTPS **Endpoint**.
 
