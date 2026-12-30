@@ -109,10 +109,18 @@ func (r *Rollout) grantWriter(ctx context.Context, k kubernetes.Interface, name 
 	return err
 }
 
+var errUnverifiedController = errors.New("unverified traffic controller")
+
 // Wait for the entire release, including the current generation on upgrades.
 // The readiness probe is backed by TPC's per-namespace reconciliation results.
 func (r *Rollout) waitController(ctx context.Context, k kubernetes.Interface) error {
-	return waitReady(ctx, 3*time.Minute, "traffic controller", func(ctx context.Context) error {
+	r.projection = ""
+	timeout := 90 * time.Second
+	if r.upgrade {
+		// Existing tenants can require several rounds of legacy policy removal.
+		timeout = 3 * time.Minute
+	}
+	return waitReady(ctx, timeout, "traffic controller", func(ctx context.Context) error {
 		d, err := k.AppsV1().Deployments(Namespace).Get(ctx, Name, meta.GetOptions{})
 		if err != nil {
 			return err
@@ -124,7 +132,7 @@ func (r *Rollout) waitController(ctx context.Context, k kubernetes.Interface) er
 
 func (r *Rollout) controllerRevision(d *apps.Deployment) (string, error) {
 	if d.DeletionTimestamp != nil || d.Annotations[installation] != string(r.uid) || !helmOwned(d, Chart, Namespace) || d.Spec.Template.Spec.ServiceAccountName != Name || len(d.Spec.Template.Spec.Containers) != 1 || d.Spec.Template.Spec.Containers[0].Image != r.image {
-		return "", errors.New("unverified traffic controller")
+		return "", errUnverifiedController
 	}
 	var revision string
 	for _, env := range d.Spec.Template.Spec.Containers[0].Env {
@@ -133,7 +141,7 @@ func (r *Rollout) controllerRevision(d *apps.Deployment) (string, error) {
 		}
 	}
 	if revision == "" {
-		return "", errors.New("missing access release revision")
+		return "", fmt.Errorf("%w: missing access release revision", errUnverifiedController)
 	}
 	st := d.Status
 	if d.Generation < 1 || st.ObservedGeneration != d.Generation || st.Replicas != 1 || st.UpdatedReplicas != 1 || st.AvailableReplicas != 1 || st.ReadyReplicas != 1 {
