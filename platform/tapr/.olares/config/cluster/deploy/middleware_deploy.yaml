@@ -78,6 +78,9 @@ spec:
         ports:
         - containerPort: 9080
           protocol: TCP
+        {{- if .Values.trafficMiddleware }}
+        - {name: middleware-in, containerPort: 4143, protocol: TCP}
+        {{- end }}
         resources:
           limits:
             cpu: 500m

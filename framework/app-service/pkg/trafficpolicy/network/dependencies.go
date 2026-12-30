@@ -106,7 +106,7 @@ func BaselineServices(target, source string) []string {
 			services = append(services, "mesh-inbound")
 		}
 	case "os-platform":
-		if source == "os-platform" || source == "os-framework" {
+		if source == "os-platform" || source == "os-framework" || source == "user-space" {
 			services = append(services, "mesh-inbound")
 		}
 	}
@@ -225,7 +225,14 @@ func dependencies(dst Binding, deps []Dependency) ([]net.NetworkPolicy, error) {
 				p.Spec.PodSelector.MatchExpressions = []meta.LabelSelectorRequirement{{Key: "linkerd.io/control-plane-component", Operator: meta.LabelSelectorOpIn, Values: []string{"identity", "destination"}}}
 				rule.Ports = append(rule.Ports, namedPorts("ident-grpc", "dest-grpc", "policy-grpc")...)
 			}
+			// Only tapr-middleware declares this alias for its proxy. Keep
+			// tenant frontends off every other os-platform listener.
+			var middleware net.NetworkPolicyIngressRule
 			for _, name := range names {
+				if key == "mesh-inbound" && dst.Namespace.Name == "os-platform" && role(group[name]) == "user-space" {
+					middleware.From = append(middleware.From, peer(group[name], desktop))
+					continue
+				}
 				rule.From = append(rule.From, peer(group[name], path.from))
 			}
 			if path.target == "os-protected" {
@@ -245,7 +252,13 @@ func dependencies(dst Binding, deps []Dependency) ([]net.NetworkPolicy, error) {
 				p = policy(dst.Namespace, "mesh-inbound", maps.Clone(proxy))
 				p.Spec.PodSelector.MatchExpressions = []meta.LabelSelectorRequirement{{Key: "app", Operator: meta.LabelSelectorOpIn, Values: []string{"integration-api", "infisical"}}}
 			}
-			p.Spec.Ingress = []net.NetworkPolicyIngressRule{rule}
+			if len(rule.From) > 0 {
+				p.Spec.Ingress = []net.NetworkPolicyIngressRule{rule}
+			}
+			if len(middleware.From) > 0 {
+				middleware.Ports = namedPorts("middleware-in")
+				p.Spec.Ingress = append(p.Spec.Ingress, middleware)
+			}
 			out = append(out, p)
 		}
 	}
