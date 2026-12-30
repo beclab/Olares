@@ -93,6 +93,7 @@ export const useCases: UseCase[] = [
   { title: "Create images and videos with Lares", titleZh: "使用 Lares 生成图片和视频", link: "/use-cases/lares-creative-studio", category: "Creative media", description: "Generate images and videos in a Lares conversation", descriptionZh: "在 Lares 对话中生成图片和视频" },
   { title: "MiniMax H3", link: "/use-cases/minimax-h3", category: "Creative media", description: "Create videos with sound from text, frames, and references", descriptionZh: "通过文字、首尾帧和参考素材生成有声视频" },
   { title: "Open Design", link: "/use-cases/open-design", category: "Creative media", description: "Turn prompts into prototypes, pages, and slide decks", descriptionZh: "将提示词转化为原型、页面和幻灯片" },
+  { title: "OpenTV", link: "/use-cases/opentv", category: "Creative media", description: "Create AI short films on an infinite canvas with local models", descriptionZh: "使用本地模型在无限画布上创作 AI 短片" },
   { title: "H3 Image", link: "/use-cases/h3-image", category: "Creative media", description: "Generate and edit product images with H3 Image", descriptionZh: "使用 H3 Image 生成和编辑产品图" },
   { title: "Rembg", link: "/use-cases/rembg", category: "Creative media", description: "Remove a background and save a transparent image", descriptionZh: "去除背景并保存透明图片" },
   { title: "Qwen Image 2.1", link: "/use-cases/qwen-image-2.1", category: "Creative media", description: "Generate and edit images locally with text and references", descriptionZh: "通过文字和参考图，在本地生成与编辑图片" },
