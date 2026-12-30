@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Qwen3-TTS, 多语言文字转语音, 本地语音生成, 声音设计, 音色克隆, 语音旁白
 app_version: "1.0.22"
-doc_version: "1.0"
-doc_updated: "2026-12-18"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -28,7 +28,7 @@ Qwen3-TTS 是阿里云通义千问团队推出的语音生成模型系列，支�
 
 ## 安装应用并准备模型
 
-1. 打开 Market，搜索“Qwen3-TTS”。
+1. 打开应用市场，搜索“Qwen3-TTS”，选择 **Qwen3-TTS**。该应用支持声音设计和克隆。另一个应用 **Qwen3-TTS 1.7B CustomVoice** 仅支持预设音色。
 2. 点击 **Get**，然后点击 **Install**。
 3. 如果出现**选择计算加速方式**对话框，选择与你的硬件匹配的可用选项，然后点击**确认**。只有一种可用模式时，Olares 会自动选择。
 4. 如果提示分配设备，选择满足页面所示资源要求的可用设备并确认。等待安装完成。

@@ -8,8 +8,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, 本地大模型, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, 模型部署
-doc_version: "2.4"
-doc_updated: "2026-12-15"
+doc_version: "2.5"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -223,6 +223,10 @@ gpustack/bge-reranker-v2-m3-GGUF:Q8_0
 
 ### 使用 Ollama 配置模型 {#ollama}
 
+新建的 Ollama 实例共用已下载的模型和标签。删除标签前，请先确认其他实例是否还在使用它。删除后，所有实例都将失去该标签。
+
+如需访问私有模型，请新建实例，并在模型仓库中授权该实例的公钥。每个实例都有自己的密钥。打开文件管理器，进入该实例的数据目录，复制 `ollama/id_ed25519.pub` 的内容。请妥善保管私钥文件 `id_ed25519`，不要上传。
+
 从 Ollama 模型库选择模型及标签。`<model>` 为模型名称，`<tag>` 指定模型版本或量化类型。
 
 | 字段 | 格式与用途 |
@@ -310,6 +314,12 @@ cyankiwi/Qwen3.5-9B-AWQ-4bit
 </details>
 
 ### 使用 vLLM 配置 Hugging Face 模型 {#vllm}
+
+新建的实例支持 NVIDIA 显卡以及 AMD 和 Intel 独立显卡。更新 vLLM 引擎基座不会更改已有实例。新实例共用模型文件，配置各自独立。如需沿用旧实例 Cache 目录中的设置，请在新实例中重新配置。
+
+:::details 在 NVIDIA 版 vLLM 0.35.0 中沿用旧配置
+从 `ENGINE_ARGS` 中移除 `--mamba-cache-mode`、`--disable-cascade-attn` 和 `--log-config-file`。如果自定义了 Python 3.12 二进制扩展，请针对 Python 3.14 重新编译。此版本不再支持 Mamba1 和 DBRX 模型。
+:::
 
 选择 vLLM 支持的 Hugging Face 模型仓库，其中需包含 `.safetensors` 权重。`<repo>` 包含用户或组织名及仓库名。
 
@@ -430,6 +440,8 @@ hy4-flash-sq-64
 
 :::info 确认显卡型号
 Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares One 配备的 RTX 5090 Mobile 符合要求。可前往**设置** > **AI 算力**查看自己的显卡型号，具体请参阅[查看 AI 算力资源](/zh/manual/olares/settings/gpu-resource.md#查看-ai-算力资源)。
+
+应用市场中的 Glimmer 1.5 NVFP4 预构建应用有 Basalt 和 llama.cpp 两个版本，均需要配备 24 GB 显存的 NVIDIA Blackwell 显卡。Basalt 版还要求 NVIDIA R580 或更新的驱动。
 
 自行安装 Olares 的设备还需使用 64 位 Intel 或 AMD 处理器，并安装兼容 CUDA 13 的 NVIDIA 驱动。Basalt 无法仅靠 CPU 运行。
 :::

@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenTV, AI, video studio, infinite canvas, short drama, motion comic, local models, Olares Router, FFmpeg"
-app_version: "0.0.15"
-doc_version: "1.1"
-doc_updated: "2026-12-24"
+app_version: "0.0.16"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Create AI videos with OpenTV on Olares
@@ -29,7 +29,7 @@ In this guide, you will learn how to:
 ## Prerequisites
 
 - An amd64 device running Olares 1.12.7 or later.
-- Olares Router 1.0.0 or later with a chat model that supports tool calls.
+- Olares Router 1.0.0 or later. To generate the storyboard from a prompt as shown here, configure a chat model that supports tool calls. You can also write each shot manually without a text model.
 - For this project, models for image generation, video generation, and text to speech (TTS) available through Router.
 
 The local examples below use [H3 Image](h3-image.md) and [MiniMax H3](minimax-h3.md). Installing these two apps requires Olares 1.12.8 or later, an administrator account, and a supported NVIDIA GPU. Each app requests 22 GiB of GPU memory. Check the linked guides for system memory and storage requirements before installing them.

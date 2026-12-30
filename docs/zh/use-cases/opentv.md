@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenTV, AI, 视频制作, 无限画布, 短剧, 漫剧, 本地模型, Olares Router, FFmpeg"
-app_version: "0.0.15"
-doc_version: "1.1"
-doc_updated: "2026-12-24"
+app_version: "0.0.16"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # 使用 OpenTV 在 Olares 上制作 AI 视频
@@ -29,7 +29,7 @@ OpenTV 已自动连接 Olares Router。你可以全程使用本地模型，无�
 ## 前置条件
 
 - 使用 amd64 架构的设备，运行 Olares 1.12.7 或更高版本。
-- 已安装 Olares Router 1.0.0 或更高版本，并配置了支持工具调用的对话模型。
+- Olares Router 1.0.0 或更高版本。要像本例一样用提示词生成分镜，请配置支持工具调用的对话模型。也可以手动逐个编写镜头，无需调用文本模型。
 - 制作这部短片还需要能通过 Router 调用的图像生成、视频生成和语音合成（TTS）模型。
 
 本例使用 [H3 Image](h3-image.md) 和 [MiniMax H3](minimax-h3.md) 在本地生成图像和视频。安装这两个应用需要 Olares 1.12.8 或更高版本、管理员账号和受支持的 NVIDIA 显卡。每个应用申请 22 GiB 显存。安装前，请查看对应教程中的内存和存储空间要求。

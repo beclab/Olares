@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Lares, 联网研究, SearXNG, Firecrawl, Tavily, 网页搜索, 本地 AI
-app_version: "0.26.60"
-doc_version: "1.0"
-doc_updated: "2026-11-07"
+app_version: "0.28.0"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -16,7 +16,7 @@ doc_updated: "2026-11-07"
 
 # 使用 Lares 开展联网研究
 
-Lares 可以通过 Router 中配置的搜索和网页读取服务使用公开网页内容。搜索服务用于查找相关页面，抓取服务用于读取指定页面，供 Lares 分析或总结。
+从 Lares 0.28.0 开始，你可以分别设置网页搜索和网页读取方式。查找链接时使用搜索服务。如果已有网址，Lares 可以直接读取网页，也可以通过 Router 抓取正文。
 
 本指南将 SearXNG 连接为搜索服务，先通过一个小型来源查找任务检查连接，再使用搜索结果完成范围更大的研究请求。
 
@@ -40,9 +40,9 @@ Router 按提供的能力为服务商添加标签。
 | 能力 | 服务商 | Lares 可以完成的操作 |
 |:---|:---|:---|
 | `search` | SearXNG、Serper、Tavily | 查找页面并返回标题、摘要和链接。 |
-| `scrape` | Firecrawl、Tavily、Jina Reader | 读取指定 URL，用于分析、总结或保存。 |
+| `scrape` | Firecrawl、Crawl4AI、Tavily、Jina Reader | 读取指定 URL，用于分析、总结或保存。 |
 
-SearXNG 和 Firecrawl 以 Olares 应用形式运行。从 Market 安装应用，然后在 Olares **Settings** > **Applications** > **[应用名]** > **Entrances** 中复制端点。Serper、Tavily 和 Jina Reader 需要从服务商处获取凭据。
+SearXNG、Firecrawl 和 Crawl4AI 以 Olares 应用形式运行。从 Market 安装应用，然后在 Olares **Settings** > **Applications** > **[应用名]** > **Entrances** 中复制端点。Serper、Tavily 和 Jina Reader 需要从服务商处获取凭据。
 
 ## 在 Router 中连接 SearXNG
 
@@ -65,11 +65,18 @@ SearXNG 和 Firecrawl 以 Olares 应用形式运行。从 Market 安装应用，
 
 ## 在 Lares 中选择搜索服务
 
-带 `search` 能力的服务需要在 Lares 中选中。只有抓取能力的服务会在你要求 Lares 读取指定 URL 时调用，不会显示为默认搜索服务。
-
 1. 打开 Lares，进入 **Settings** > **Web Search**。
 2. 点击 **Refresh**。
 3. 在 **Default search service** 中选择 `localsearxng`。
+
+## 选择网页读取方式
+
+在 Lares 设置中选择网页读取方式。这项设置与 **Default search service** 相互独立。
+
+- 如果想直接读取公开网址，选择直接读取即可，无需在 Router 中配置网页读取服务。
+- 如果想使用 Firecrawl 等服务，请先[在 Router 中配置并测试网页读取服务](olares-router.md#test-page-reader)，再回到 Lares 选择通过 Router 读取。
+
+在对话中粘贴一个公开网址，请 Lares 总结页面中的某一段，再对照原文检查结果。
 
 ## 检查连接
 

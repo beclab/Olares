@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Lares, Olares Router, local AI agent, AI assistant, MCP, natural language, Olares 1.12.7
-app_version: "0.26.60"
-doc_version: "2.0"
-doc_updated: "2026-11-07"
+app_version: "0.28.0"
+doc_version: "2.1"
+doc_updated: "2026-12-30"
 ---
 
 # Get started with Lares
@@ -27,7 +27,7 @@ In this guide, you will learn how to:
 ## Prerequisites
 
 - Olares 1.12.7 or later.
-- Lares 0.26.60 and Router installed from Market.
+- Lares 0.28.0 and Router installed from Market.
 - A chat model that supports tool calls, installed and available in Router. This guide uses [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4).
 
 ## Understand how Lares connects to Olares
@@ -69,6 +69,12 @@ If you use another model, check that it supports tool calls. A chat-only model c
 :::warning Run one demanding task at a time
 When a local chat model shares a GPU with a media app on Olares One, wait for the current request to finish before starting another model or media-generation task. Concurrent workloads can compete for memory and make a model unresponsive.
 :::
+
+## Generate speech in a conversation
+
+1. In Router, open **Audio** and make sure a text-to-speech model is available. Under **Default models**, check that `default-tts` is **Callable**.
+2. In Lares, enter a request such as “Generate an audio clip that says ‘Welcome to our morning briefing.’”
+3. Play the audio attached to the reply.
 
 ## Add the capability you need
 
