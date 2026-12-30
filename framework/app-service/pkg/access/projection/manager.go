@@ -63,7 +63,7 @@ func Register(mgr ctrl.Manager, mesh dynamic.Interface, r access.RequestReconcil
 	enqueue := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []reconcile.Request {
 		// The installation key set also seeds reconciliation on leader change
 		// when no declarations or tenant workloads have arrived yet.
-		if _, ok := o.(*core.ConfigMap); ok && o.GetName() != "shared-user-auth-jwks" && !strings.HasPrefix(o.GetName(), "network-user-space-") {
+		if _, ok := o.(*core.ConfigMap); ok && o.GetName() != "shared-user-auth-jwks" && !strings.HasPrefix(o.GetName(), "network-user-space-") && !strings.HasPrefix(o.GetName(), "entry-user-space-") {
 			return nil
 		}
 		return keys

@@ -30,30 +30,40 @@ var errRetired = errors.New("workload identity retired")
 
 func gone(err error) bool { return apierrors.IsNotFound(err) || errors.Is(err, errRetired) }
 
-// A name or namespace label alone cannot authorize a takeover. Resolve the
-// current IAM user and, for applications, the exact ApplicationManager.
-func workloadIdentity(ctx context.Context, c client.Reader, ns *core.Namespace, pin types.UID, scope *network.WorkloadScope) (types.UID, error) {
-	owner := ns.Labels[security.NamespaceOwnerLabel]
+// Bind the IAM user to the installation and its current user-space namespace.
+// The initial Helm tenant has an entry receipt but no runtime network record.
+func registeredTenant(ctx context.Context, c client.Reader, owner string, pin types.UID) (*iam.User, types.UID, error) {
 	var u iam.User
 	if err := c.Get(ctx, client.ObjectKey{Name: owner}, &u); err != nil {
-		return "", err
+		return nil, "", err
 	}
 	var receipt core.ConfigMap
 	if err := c.Get(ctx, client.ObjectKey{Namespace: Control, Name: "entry-user-space-" + owner}, &receipt); err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if pin == "" || u.UID == "" || u.DeletionTimestamp != nil || receipt.UID == "" || receipt.DeletionTimestamp != nil ||
 		receipt.Annotations[Installation] != string(pin) || receipt.Annotations[TenantUID] != string(u.UID) {
-		return "", fmt.Errorf("%w: unverified workload tenant", errRetired)
+		return nil, "", fmt.Errorf("%w: unverified workload tenant", errRetired)
 	}
 	var space core.Namespace
 	if err := c.Get(ctx, client.ObjectKey{Name: "user-space-" + owner}, &space); err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if space.UID == "" || space.DeletionTimestamp != nil || space.Labels[security.NamespaceOwnerLabel] != owner ||
 		space.Annotations[Installation] != string(pin) || space.Labels[network.ScopeLabel] != string(space.UID) ||
 		receipt.Annotations["access.olares.io/namespace-uid"] != string(space.UID) {
-		return "", fmt.Errorf("%w: workload tenant namespace changed", errRetired)
+		return nil, "", fmt.Errorf("%w: workload tenant namespace changed", errRetired)
+	}
+	return &u, space.UID, nil
+}
+
+// A name or namespace label alone cannot authorize a takeover. Resolve the
+// current IAM user and, for applications, the exact ApplicationManager.
+func workloadIdentity(ctx context.Context, c client.Reader, ns *core.Namespace, pin types.UID, scope *network.WorkloadScope) (types.UID, error) {
+	owner := ns.Labels[security.NamespaceOwnerLabel]
+	u, _, err := registeredTenant(ctx, c, owner, pin)
+	if err != nil {
+		return "", err
 	}
 	if ns.Name == "user-system-"+owner && ns.Labels[security.NamespaceTypeLabel] == security.Internal {
 		if uid, ok := ns.Annotations[TenantUID]; ok && uid != string(u.UID) {
@@ -70,7 +80,7 @@ func workloadIdentity(ctx context.Context, c client.Reader, ns *core.Namespace, 
 	}
 	var m app.ApplicationManager
 	primary := ns.Name
-	err := c.Get(ctx, client.ObjectKey{Name: app.AppResourceName(name, primary)}, &m)
+	err = c.Get(ctx, client.ObjectKey{Name: app.AppResourceName(name, primary)}, &m)
 	if apierrors.IsNotFound(err) && primary != name+"-"+owner {
 		// A v2 subchart is registered by the main application's manager.
 		primary = name + "-" + owner

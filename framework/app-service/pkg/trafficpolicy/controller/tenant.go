@@ -156,7 +156,26 @@ func (c *Controller) meshTenants(ctx context.Context) (map[string]projection.Ten
 	err := c.runtimeTenants(ctx, func(name, owner string, tenant projection.Tenant) {
 		out[name] = tenant
 	})
-	return out, err
+	if err != nil || c.reader == nil {
+		return out, err
+	}
+	for name, uid := range c.release.namespaces {
+		owner := ownerOf(name)
+		if owner == "" || out[name].UID != "" {
+			continue
+		}
+		user, current, err := registeredTenant(ctx, c.reader, owner, c.Installation)
+		if gone(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if current == uid {
+			out[name] = projection.Tenant{UID: uid, Role: user.Annotations[users.UserAnnotationOwnerRole]}
+		}
+	}
+	return out, nil
 }
 
 func (c *Controller) runtimeTenants(ctx context.Context, visit func(string, string, projection.Tenant)) error {
