@@ -243,6 +243,7 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: authelia, serviceAccount: bfl-login}
+        - {type: Platform, namespace: os-framework, application: vault-server, serviceAccount: bfl-vault}
     - name: auth-frontend-firstfactor
       method: POST
       path: '/api/firstfactor'
@@ -392,6 +393,7 @@ spec:
       workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
     targetRef: auth-api
     capabilities:
+      - auth-frontend-state
       - auth-vault-verify
       - auth-vault-totp-bind
       - vault-device-bind
