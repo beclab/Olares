@@ -106,15 +106,18 @@ func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.C
 	if lookupErr != nil {
 		return lookupErr
 	}
+	protected := apputils.IsProtectedNamespace(namespace)
+	if !protected {
+		if err := h.checkRemoval(ns); err != nil {
+			return err
+		}
+	}
 	if os.Getenv("TRAFFIC_INSTALLATION_UID") != "" && namespace == h.app.Namespace {
 		if err := h.clearProviderAccess(); err != nil {
 			return err
 		}
 	}
-	if !apputils.IsProtectedNamespace(namespace) {
-		if err := h.checkRemoval(ns); err != nil {
-			return err
-		}
+	if !protected {
 		if ns.DeletionTimestamp != nil {
 			return revoke()
 		}

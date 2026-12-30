@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 )
 
@@ -144,7 +145,7 @@ func (h *HelmOps) RegisterProviderAccess() error {
 			return false, err
 		}
 		if changed {
-			if _, err = dc.Resource(access.Applications).Update(ctx, o, metav1.UpdateOptions{}); err != nil {
+			if err = saveProviderRevision(ctx, dc.Resource(access.Applications), o, ids); err != nil {
 				return false, err
 			}
 		}
@@ -266,9 +267,45 @@ func (h *HelmOps) clearProviderAccess() error {
 	if owner != h.app.OwnerName || owner == "" || app.GetUID() == "" || app.GetResourceVersion() == "" {
 		return fmt.Errorf("cannot remove foreign provider registration")
 	}
-	delete(ids, access.RequestRevisionKey)
-	delete(ids, access.RequestDigestKey)
-	app.SetAnnotations(ids)
-	_, err = api.Update(h.ctx, app, metav1.UpdateOptions{})
-	return err
+	remaining := app.GetAnnotations()
+	delete(remaining, access.RequestRevisionKey)
+	delete(remaining, access.RequestDigestKey)
+	app.SetAnnotations(remaining)
+	return saveProviderRevision(h.ctx, api, app, ids)
+}
+
+// Status writers may race the install or withdrawal. Retry only the two
+// registration annotations while the application and its previous intent match.
+func saveProviderRevision(ctx context.Context, api dynamic.ResourceInterface, app *unstructured.Unstructured, previous map[string]string) error {
+	desired := app.GetAnnotations()
+	candidate := app
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if candidate == nil {
+			live, err := api.Get(ctx, app.GetName(), metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if live.GetUID() != app.GetUID() || live.GetDeletionTimestamp() != nil || !reflect.DeepEqual(live.Object["spec"], app.Object["spec"]) {
+				return fmt.Errorf("application changed during provider registration")
+			}
+			ids := live.GetAnnotations()
+			for _, key := range []string{access.WorkloadKey, access.AccountKey, access.AccountNameKey, access.RequestRevisionKey, access.RequestDigestKey} {
+				if ids[key] != previous[key] {
+					return fmt.Errorf("provider identity or revision changed")
+				}
+			}
+			for _, key := range []string{access.RequestRevisionKey, access.RequestDigestKey} {
+				if v, ok := desired[key]; ok {
+					ids[key] = v
+				} else {
+					delete(ids, key)
+				}
+			}
+			live.SetAnnotations(ids)
+			candidate = live
+		}
+		_, err := api.Update(ctx, candidate, metav1.UpdateOptions{})
+		candidate = nil
+		return err
+	})
 }
