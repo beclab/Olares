@@ -141,6 +141,21 @@ func (c *Controller) affected(ctx context.Context, obj client.Object) []reconcil
 	return requests
 }
 
+const networkWorkers = 4
+
+// Every NetworkPolicy mutation revalidates live namespace and executor identities.
+// Give TPC clients room for bootstrap without overriding caller limits.
+func controllerConfig(cfg *rest.Config) *rest.Config {
+	out := rest.CopyConfig(cfg)
+	if out.RateLimiter == nil && out.QPS == 0 {
+		out.QPS = 40
+		if out.Burst == 0 {
+			out.Burst = 80
+		}
+	}
+	return out
+}
+
 // Run uses controller-runtime's cache sync, rate-limited work queue and Lease election.
 func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID) error {
 	if cfg == nil || installation == "" || account == "" {
@@ -161,6 +176,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			scoped[req] = cache.ByObject{Namespaces: map[string]cache.Config{Control: {}}}
 		}
 	}
+	cfg = controllerConfig(cfg)
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		LeaderElection: true, LeaderElectionID: network.Executor, LeaderElectionNamespace: Control,
 		HealthProbeBindAddress: ":8081", Metrics: server.Options{BindAddress: "0"},
@@ -190,7 +206,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			a.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"] != b.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"] ||
 			a.Annotations["projectcalico.org/IPv4Address"] != b.Annotations["projectcalico.org/IPv4Address"]
 	}})).
-		WithOptions(controller.Options{MaxConcurrentReconciles: 4}).Complete(c); err != nil {
+		WithOptions(controller.Options{MaxConcurrentReconciles: networkWorkers}).Complete(c); err != nil {
 		return err
 	}
 	if mode != "" {
@@ -257,7 +273,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		c.stage = func(ctx context.Context, cm *core.ConfigMap) error {
 			return routecontrol.StagePrivate(ctx, live, cm, installation)
 		}
-		if err := projection.Register(mgr, installation, account, mode == "automatic", c.release.namespaces, c.meshTenants); err != nil {
+		if err := projection.Register(mgr, d, installation, account, mode == "automatic", c.release.namespaces, c.meshTenants); err != nil {
 			return err
 		}
 	}

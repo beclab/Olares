@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -32,6 +31,7 @@ var receiverNamespaces = []string{"os-framework", "os-protected"}
 
 type Worker struct {
 	access.RequestReconciler
+	mesh                     dynamic.Interface
 	sources                  map[string]types.UID
 	projection               string
 	tenants                  func(context.Context) (map[string]types.UID, error)
@@ -39,18 +39,18 @@ type Worker struct {
 	swept                    *sync.Map
 }
 
-func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool, sources map[string]types.UID, tenants func(context.Context) (map[string]types.UID, error)) error {
-	// The bootstrap release projects hundreds of routes. Bound each client
-	// separately so writes cannot starve live workload verification.
-	cfg := rest.CopyConfig(mgr.GetConfig())
-	if cfg.RateLimiter == nil && cfg.QPS == 0 {
-		cfg.QPS, cfg.Burst = 40, 80
+func Register(mgr ctrl.Manager, mesh dynamic.Interface, installation, executor types.UID, automatic bool, sources map[string]types.UID, tenants func(context.Context) (map[string]types.UID, error)) error {
+	// Reuse the Mesh client used for takeover. Declarations and status share
+	// a separate budget so bursts of Mesh writes cannot exhaust it.
+	if mesh == nil {
+		return errors.New("missing mesh client")
 	}
-	d, err := dynamic.NewForConfig(cfg)
+	cfg, httpClient := mgr.GetConfig(), mgr.GetHTTPClient()
+	d, err := dynamic.NewForConfigAndClient(cfg, httpClient)
 	if err != nil {
 		return err
 	}
-	k, err := kubernetes.NewForConfig(cfg)
+	k, err := kubernetes.NewForConfigAndClient(cfg, httpClient)
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 	if err := ctrl.NewControllerManagedBy(mgr).Named("access-request").For(req).Complete(r); err != nil {
 		return err
 	}
-	w := Worker{RequestReconciler: r, sources: sources, tenants: tenants, declarations: mgr.GetCache(), candidates: mgr.GetAPIReader(), swept: &sync.Map{}}
+	w := Worker{RequestReconciler: r, mesh: mesh, sources: sources, tenants: tenants, declarations: mgr.GetCache(), candidates: mgr.GetAPIReader(), swept: &sync.Map{}}
 	w.projection = os.Getenv("TRAFFIC_PROJECTION")
 	if len(w.projection) != 64 {
 		return fmt.Errorf("missing traffic release revision")
@@ -114,7 +114,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		}
 		return nil
 	}
-	store := Store{Client: w.Registry.Dynamic, Namespace: name, UID: plan.UID, Installation: w.Installation, Check: check}
+	store := Store{Client: w.mesh, Namespace: name, UID: plan.UID, Installation: w.Installation, Check: check}
 	if err := check(ctx); err != nil {
 		return reconcile.Result{}, err
 	}
