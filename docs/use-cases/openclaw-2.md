@@ -6,14 +6,14 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenClaw, Router, default-chat, SSH sandbox, web terminal"
-app_version: "1.0.3"
-doc_version: "1.0"
-doc_updated: "2026-12-26"
+app_version: "3.0.2"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Set up the new OpenClaw on Olares
 
-OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 1.0.3 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [legacy clawdbot guide](openclaw.md).
+OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 3.0.2 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [legacy clawdbot guide](openclaw.md).
 
 :::tip Why is OpenClaw a separate app?
 As the upstream project has evolved, the way OpenClaw runs, handles configuration, isolates tools and manages plugins has changed significantly. An in-place upgrade could invalidate existing settings, prevent older data from loading or interrupt services you rely on.
@@ -45,7 +45,7 @@ As an administrator, in [Router](olares-router.md), open **LLM** > **Manage prov
 
 The new app is listed as **OpenClaw** (`openclaw`). The original app may appear as **OpenClaw (Legacy)** or **OpenClaw** (`clawdbot`). Check the app IDs if the titles match. Earlier releases called the new app **OpenClaw 2**.
 
-1. In Market, search for **OpenClaw**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 1.0.3.
+1. In Market, search for **OpenClaw**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 3.0.2.
 2. Click **Get**, then **Install**. Wait for OpenClaw to appear in Launchpad.
 3. Open **OpenClaw** and go to **Chat**. Save **OpenClaw CLI (SSH)** for configuration tasks.
 
@@ -91,13 +91,26 @@ Use **OpenClaw CLI (SSH)** for these tasks. You can change one section at a time
 
 ### Connect a messaging account
 
+:::warning Before adding a group
+Direct and group chats with the same agent share a workspace. By default, group members can ask the agent to search your notes with `memory_search` and read them with `memory_get`, including notes in `MEMORY.md`. Even if you disable both tools, `read` and `exec` can still access shared files. Use a separate OpenClaw instance for groups that should not see your personal files.
+:::
+
 1. Create a bot with your messaging provider. For Discord, use the [Discord Developer Portal](https://discord.com/developers/applications) to create an application, configure the bot and invite it to a private test server. Give it only the channel permissions it needs.
 2. Run `openclaw configure --section channels`. Choose your provider and supply the credentials in the terminal. Restrict access to your account or a private channel before enabling it.
 3. Run `openclaw channels status --probe`. Send the bot a message from the allowed account. If the provider requests a pairing approval, verify the sender first. Signing in to Olares does not authorize external chat accounts.
 
-### Enable search and inspect skills
+### Set up web search
 
-- **Web search**. Run `openclaw configure --section web`, choose a provider and follow its credential prompts. Ask for a recent result with a source link. A working chat model alone does not confirm that search is available.
+Starting with Chart 3.0.2, the default SSH sandbox allows `web_search`, `web_fetch`, `memory_search` and `memory_get`. Upgrades preserve custom sandbox tool permissions. If a tool is unavailable, run `openclaw sandbox explain` to check the sandbox policy.
+
+Use `web_search` to find pages and `web_fetch` to read a URL you already have. Search requires a provider. To use SearXNG on Olares, follow these steps.
+
+1. Install SearXNG from Market. In **Settings** > **Applications** > **SearXNG** > **Entrances**, select **SearXNG** and copy the **Endpoint** URL.
+2. In **OpenClaw CLI (SSH)**, run `openclaw configure --section web`. Enable web search, choose **SearXNG Search** and paste the URL into **SearXNG Base URL**. Install the SearXNG plugin if prompted and enable web fetch.
+3. Open a new chat and ask OpenClaw to search for the official Python website and fetch `https://example.com/`. Check that it returns a link to `python.org` and the heading “Example Domain”.
+
+### Check skills and plugins
+
 - **Skills**. Run `openclaw skills list` and `openclaw skills check`. Use `openclaw skills info NAME` with the name from the list to identify missing requirements. Check `openclaw skills install --help` before installing a trusted skill.
 - **Plugins**. Run `openclaw plugins list`. To adjust the enabled plugins, run `openclaw configure --section plugins`. Install dependencies in the environment where the tool runs. The CLI and the SSH sandbox have separate filesystems.
 
@@ -180,7 +193,7 @@ If the card is missing, dismissed or expired, check the migration status first. 
 
 ### Use Olares CLI from a computer
 
-On your computer, [install and sign in to Olares CLI](../developer/cli-install.md). Run `olares-cli profile whoami` to check the account. Extract the [migration tool](/skills/olares-agent-migration.zip) and open an interactive terminal in `olares-agent-migration/scripts`. The download matches Chart 1.0.3. If verification fails, check your installed version and follow its Market instructions to get the matching script. Never skip verification. Use Python 3. On Windows, `python` may replace `python3`.
+On your computer, [install and sign in to Olares CLI](../developer/cli-install.md). Run `olares-cli profile whoami` to check the account. Extract the [migration tool](https://raw.githubusercontent.com/beclab/Olares/4cf5cfb571c0378f4c900b385661e2082224db86/docs/public/skills/olares-agent-migration.zip) and open an interactive terminal in `olares-agent-migration/scripts`. For Chart 3.0.2, check the SHA-256 of `openclaw_transfer.py` against `MIGRATION_SHA256` on the OpenClaw page in Market. If verification fails, check your installed version and follow its Market instructions to get the matching script. Never skip verification. Use Python 3. On Windows, `python` may replace `python3`.
 
 ```bash
 python3 migrate.py openclaw status

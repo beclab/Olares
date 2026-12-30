@@ -6,9 +6,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenClaw, Router, default-chat, SSH 沙盒, 网页终端"
-app_version: "1.0.3"
-doc_version: "1.0"
-doc_updated: "2026-12-26"
+app_version: "3.0.2"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -17,7 +17,7 @@ doc_updated: "2026-12-26"
 
 # OpenClaw（新版）使用指南
 
-用 OpenClaw 准备聚会采购清单时，人数变了，你只要告诉它新增几位客人，就能重新计算采购量。全新安装的 Chart 1.0.3 会自动使用 Router 中的默认聊天模型。通过 Olares 网页首次聊天，可以跳过[旧版教程](openclaw.md)里的初始化向导、复制 Gateway Token 和设备配对步骤。
+用 OpenClaw 准备聚会采购清单时，人数变了，你只要告诉它新增几位客人，就能重新计算采购量。全新安装的 Chart 3.0.2 会自动使用 Router 中的默认聊天模型。通过 Olares 网页首次聊天，可以跳过[旧版教程](openclaw.md)里的初始化向导、复制 Gateway Token 和设备配对步骤。
 
 :::tip 为什么要单独安装新版？
 由于上游项目持续迭代，新版本在运行架构、配置方式、沙盒机制及插件管理等方面发生了较大变化，与旧版本存在一定的兼容性差异。直接升级可能导致部分已有配置失效、历史数据无法正常加载，甚至影响现有服务的运行。
@@ -49,7 +49,7 @@ doc_updated: "2026-12-26"
 
 新版在市场中显示为 **OpenClaw**（`openclaw`），早期名称为 **OpenClaw 2**。旧版可能显示为 **OpenClaw (Legacy)** 或 **OpenClaw**（`clawdbot`）。如果两者同名，请以应用 ID 为准。
 
-1. 在应用市场搜索 **OpenClaw**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.3 为例。
+1. 在应用市场搜索 **OpenClaw**，在详情页查看 **Chart version**。下文以全新安装 Chart 3.0.2 为例。
 2. 点击**获取**，然后点击**安装**。等待启动台出现 OpenClaw。
 3. 打开 **OpenClaw**，进入 **Chat**。需要查看或修改配置时，再打开 **OpenClaw CLI (SSH)**。
 
@@ -95,13 +95,26 @@ openclaw config validate
 
 ### 连接消息渠道
 
+:::warning 将机器人加入群聊前
+同一智能体的私聊和群聊共用工作区。默认情况下，群成员可以让智能体用 `memory_search` 搜索你的笔记，再用 `memory_get` 读取内容，包括 `MEMORY.md` 中的个人记忆。即使禁用这两个工具，智能体仍可能通过 `read` 和 `exec` 读取共享文件。如果不希望群成员看到个人文件，请为群聊使用独立的 OpenClaw 实例。
+:::
+
 1. 在消息平台创建机器人。以 Discord 为例，在 [Discord 开发者门户](https://discord.com/developers/applications)创建应用，配置机器人并邀请它进入私人测试服务器。只授予目标频道所需的权限。
 2. 运行 `openclaw configure --section channels`，选择消息平台，在终端中填写凭据。启用前将访问范围限制在自己的账号或私人频道。
 3. 运行 `openclaw channels status --probe`。用允许的账号发送消息。如果平台要求配对，先核对发送人。登录 Olares 不会自动授权外部聊天账号。
 
-### 启用搜索并检查技能
+### 配置网页搜索
 
-- **网页搜索**。运行 `openclaw configure --section web`，选择搜索服务，按提示填写凭据。让助手查找一条近期信息并附上来源链接。能正常聊天并不代表已启用搜索。
+从 Chart 3.0.2 开始，SSH 沙盒默认允许使用 `web_search`、`web_fetch`、`memory_search` 和 `memory_get`。升级会保留你自定义的沙盒工具权限。如果工具不可用，运行 `openclaw sandbox explain` 查看沙盒权限。
+
+用 `web_search` 搜索网页，用 `web_fetch` 读取指定网址的内容。网页搜索需要先配置搜索服务。以 Olares 上的 SearXNG 为例，按以下步骤操作。
+
+1. 从应用市场安装 SearXNG。前往**设置** > **应用** > **SearXNG** > **入口**，选择 **SearXNG**，复制 **Endpoint** 地址。
+2. 在 **OpenClaw CLI (SSH)** 中运行 `openclaw configure --section web`。启用网页搜索，选择 **SearXNG Search**，将地址粘贴到 **SearXNG Base URL**。如果出现安装提示，按提示安装 SearXNG 插件，然后启用网页抓取。
+3. 新开一个对话，让 OpenClaw 搜索 Python 官网并抓取 `https://example.com/`。检查回复中是否包含 `python.org` 的链接和网页标题“Example Domain”。
+
+### 检查技能和插件
+
 - **技能**。运行 `openclaw skills list` 和 `openclaw skills check`。将 `openclaw skills info NAME` 中的 `NAME` 换成列表中的技能名称，查看缺少哪些依赖。安装可信技能前，先运行 `openclaw skills install --help` 查看用法。
 - **插件**。运行 `openclaw plugins list` 查看列表，用 `openclaw configure --section plugins` 调整启用的插件。CLI 和 SSH 沙盒的文件系统彼此独立，请在工具实际运行的环境里安装依赖。
 
@@ -184,7 +197,7 @@ Lares 负责处理你的选择。迁移工具检查计划，不读取聊天记�
 
 ### 在电脑上通过 Olares CLI 迁移
 
-在电脑上[安装并登录 Olares CLI](../developer/cli-install.md)，运行 `olares-cli profile whoami` 核对账号。下载并解压[迁移工具](/skills/olares-agent-migration.zip)，在 `olares-agent-migration/scripts` 目录打开交互式终端。此下载包对应新版 Chart 1.0.3。如果显示脚本校验失败，请核对已安装版本，并按该版本应用市场页面的说明获取匹配脚本。不要跳过校验。请使用 Python 3。Windows 上可将 `python3` 换成 `python`。
+在电脑上[安装并登录 Olares CLI](../developer/cli-install.md)，运行 `olares-cli profile whoami` 核对账号。下载并解压[迁移工具](https://raw.githubusercontent.com/beclab/Olares/4cf5cfb571c0378f4c900b385661e2082224db86/docs/public/skills/olares-agent-migration.zip)，在 `olares-agent-migration/scripts` 目录打开交互式终端。如果你使用 Chart 3.0.2，请确认 `openclaw_transfer.py` 的 SHA-256 与应用市场 OpenClaw 详情页的 `MIGRATION_SHA256` 一致。如果显示脚本校验失败，请核对已安装版本，并按该版本应用市场页面的说明获取匹配脚本。不要跳过校验。请使用 Python 3。Windows 上可将 `python3` 换成 `python`。
 
 ```bash
 python3 migrate.py openclaw status
