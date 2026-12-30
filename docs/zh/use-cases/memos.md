@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Memos, 笔记, 标签, 可见性"
-app_version: "1.0.21"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.23"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -20,7 +20,11 @@ Memos 按时间排列短笔记并支持搜索。你可以单独设置每条笔�
 
 ## 设置账号
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 Memos。从启动台打开应用，创建用于管理实例的首个账号。
+:::details 升级前的准备
+升级前，请为受影响的文件预留一份副本的空间。如果升级后 Memos 无法启动，请保留应用，按[恢复指南](https://github.com/beclab/apps/blob/main/memos/RECOVERY.md)处理。
+:::
+
+1. 在 Olares 1.12.7 或更高版本的应用市场安装 Memos。从启动台打开应用，创建用于管理实例的首个账号。
 2. 分享站点前先检查注册设置。谁能访问站点还取决于 [Olares 入口策略](../manual/olares/settings/manage-entrance.md)。
 
 ## 写下并查找笔记

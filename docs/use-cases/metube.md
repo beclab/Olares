@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Metube, MeTube, audio, downloads"
-app_version: "1.0.15"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.16"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Save media to Olares Files with MeTube
@@ -16,7 +16,7 @@ MeTube downloads media on your Olares device. Both audio and video go to Home/Do
 
 ## Start a download
 
-1. Install Metube from Market on Olares 1.12.6 or later. Open it from Launchpad.
+1. Install Metube from Market on Olares 1.12.7 or later. Open it from Launchpad.
 2. Paste a link to media you own or have permission to download. Choose the video format or audio-only output and add it to the queue.
 
 ## Locate the file

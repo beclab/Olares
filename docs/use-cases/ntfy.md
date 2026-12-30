@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, ntfy, push notifications, topics"
-app_version: "1.0.16"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.0.17"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Receive notifications from ntfy on Olares
@@ -16,7 +16,11 @@ ntfy delivers messages to everyone subscribed to a topic on the same server. Cho
 
 ## Get the ntfy server address
 
-1. Install **ntfy** from Market on Olares 1.12.6 or later.
+:::details Before you upgrade
+Resume ntfy if paused, then pause all publishers until the upgrade finishes. Leave room for a second copy of the database and unexpired attachments. If the upgrade stops, keep publishers paused while you retry.
+:::
+
+1. Install **ntfy** from Market on Olares 1.12.7 or later.
 2. In **Settings** > **Applications** > **ntfy**, open the entrance and copy the HTTPS **Endpoint**.
 3. On your Android phone, enable [LarePass VPN](../manual/larepass/private-network.md) and allow notifications for the [ntfy app](https://docs.ntfy.sh/subscribe/phone/).
 

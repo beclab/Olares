@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Rallly, poll, invitations, SMTP"
-app_version: "1.0.13"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.19"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Schedule a meeting with Rallly
@@ -17,7 +17,7 @@ Rallly collects availability for proposed meeting times. Participants can open t
 ## Create a poll
 
 1. For sign-in links and notifications, [configure SMTP in Olares](../manual/configure-smtp.md). You can also create a guest poll without mail.
-2. Install Rallly from Market on Olares 1.12.6 or later. Open it from Launchpad and create a poll. Enter a meeting title and select several dates and times.
+2. Install Rallly from Market on Olares 1.12.7 or later. Open it from Launchpad and create a poll. Enter a meeting title and select several dates and times.
 
 ## Share the participant link
 

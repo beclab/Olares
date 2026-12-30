@@ -20,7 +20,7 @@ Before installing Grafana, install Prometheus from Market. Prometheus collects s
 
 ## Install Grafana
 
-After Prometheus is installed, install Grafana from Market.
+Grafana requires Olares 1.12.7 or later. If you are upgrading to Grafana 13, check that your plugins support React 19. If you use the Image Renderer plugin, switch to a separate rendering service before upgrading.
 
 1. Open Market from Launchpad and search for "Grafana".
 2. Click **Get**, then **Install**.

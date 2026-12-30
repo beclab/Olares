@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Mastodon, MinIO, SMTP, instance domain"
-app_version: "1.0.26"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.0.33"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Set up a Mastodon instance on Olares
@@ -16,7 +16,11 @@ Your Mastodon address includes the instance domain. Olares uses the Mastodon web
 
 ## Prepare storage and email
 
-1. On Olares 1.12.6 or later, check that **MinIO** is installed for media storage. Ask your Olares administrator to install it from Market if needed.
+:::details Before you upgrade
+Stop Mastodon before upgrading. Leave room for a second copy of local media and Redis data. After the upgrade, Mastodon writes to the new directories and keeps the originals.
+:::
+
+1. On Olares 1.12.7 or later, check that **MinIO** is installed for media storage. Ask your Olares administrator to install it from Market if needed.
 2. [Configure outgoing mail](/manual/configure-smtp) for your Olares account. Mastodon uses these SMTP settings for confirmation and password reset emails.
 
 ## Sign in as the owner

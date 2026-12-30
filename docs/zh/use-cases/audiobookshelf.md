@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Audiobookshelf, 有声书, 媒体库目录, 外部存储"
-app_version: "1.0.19"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.0.20"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -20,7 +20,11 @@ Audiobookshelf 可以扫描 Home 或外部存储中的有声书。扫描前，�
 
 ## 选择书库目录
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 **Audiobookshelf**。从启动台打开应用，按提示完成管理员初始化。
+:::details 升级前的准备
+升级前，请为设置、元数据和受影响的媒体文件预留一份副本的空间。如果升级后媒体库仍为只读，请检查剩余空间和目录权限，然后重启 Audiobookshelf。
+:::
+
+1. 在 Olares 1.12.7 或更高版本的应用市场安装 **Audiobookshelf**。从启动台打开应用，按提示完成管理员初始化。
 2. 在媒体库设置中添加媒体库，选择书籍类型并命名。
 3. 添加存放各本书的上级目录。文件管理器中的 `Home/Audiobooks` 对应 `/home/Audiobooks`。使用外部硬盘时，请在 `/external` 下找到已挂载的硬盘，再选择书库目录。
 

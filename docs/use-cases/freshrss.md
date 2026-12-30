@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, FreshRSS, RSS reader, API password"
-app_version: "1.0.18"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.0.20"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Subscribe to feeds in FreshRSS
@@ -16,7 +16,11 @@ FreshRSS collects articles in a web reader. On Olares, you set separate password
 
 ## Set up the administrator account
 
-1. Install **FreshRSS** from Market on Olares 1.12.6 or later. Enter an email address and an administrator username.
+:::details Before you upgrade
+Before upgrading, back up the `data` and `extensions` directories and leave room for a copy of each. FreshRSS uses the copies after the upgrade. If you roll back, the older version cannot see changes made to those copies.
+:::
+
+1. Install **FreshRSS** from Market on Olares 1.12.7 or later. Enter an email address and an administrator username.
 2. Set a login password (`ADMIN_PASSWORD`) and a different API password (`ADMIN_API_PASSWORD`). Use at least seven characters for each.
 3. Open FreshRSS from Launchpad and sign in with your administrator username and login password.
 

@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Minecraft, Minecraft Java, 游戏服务器, Forge, Fabric, 模组, 离线模式, 克隆, Overlay gateway, VPN, 游戏
-app_version: "0.1.22"
-doc_version: "2.0"
-doc_updated: "2026-10-10"
+app_version: "0.1.25"
+doc_version: "2.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -29,7 +29,7 @@ Olares 上的 Minecraft 托管 Java 版专用服务器，支持 Vanilla、Forge 
 
 ## 准备工作
 
-- Olares 1.12.6 或更高版本。
+- Olares 1.12.7 或更高版本。
 - 每位玩家的电脑上已安装 Minecraft Java 版。Bedrock、主机和移动版无法直接连接。
 
 :::info 客户端须与服务器匹配

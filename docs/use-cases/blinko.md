@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Blinko, quick notes, AI settings"
-app_version: "1.0.13"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.0.20"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Save your first note in Blinko
@@ -16,7 +16,11 @@ Blinko stores quick thoughts and longer notes on Olares. You can start writing w
 
 ## Create a note
 
-1. Install **Blinko** from Market on Olares 1.12.6 or later. Open it from Launchpad and follow the prompts to create your account or sign in.
+:::details Before you upgrade
+Before upgrading, leave room for a copy of the affected files. If Blinko fails to start after the upgrade, keep it installed and follow the [recovery guide](https://github.com/beclab/apps/blob/main/blinko/RECOVERY.md).
+:::
+
+1. Install **Blinko** from Market on Olares 1.12.7 or later. Open it from Launchpad and follow the prompts to create your account or sign in.
 2. Choose **Blinko** for a quick thought or **Note** for a longer entry you want to keep. Write a few words and save the entry.
 3. Reload the page and search for a phrase you wrote to find the entry again.
 

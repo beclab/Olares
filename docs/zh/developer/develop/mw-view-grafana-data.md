@@ -20,7 +20,7 @@ head:
 
 ## 安装 Grafana
 
-Prometheus 安装完成后，再通过应用市场安装 Grafana。
+安装 Grafana 需要 Olares 1.12.7 或更高版本。如果要升级到 Grafana 13，请先确认插件兼容 React 19。如果使用了 Image Renderer 插件，请在升级前改用独立的渲染服务。
 
 1. 从启动台打开应用市场，搜索“Grafana”。
 2. 点击**获取**，然后点击**安装**。

@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Palworld, game server, self-hosted, Overlay gateway, VPN, Games
-app_version: "1.0.0"
-doc_version: "1.0"
-doc_updated: "2026-08-19"
+app_version: "0.1.15"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Play Palworld with friends on Olares
@@ -24,7 +24,7 @@ In this guide, you will learn how to:
 
 ## Prerequisites
 
-- **Olares OS**: Olares version 1.12.6 or later.
+- **Olares OS**: Olares version 1.12.7 or later.
 - **Hardware and network**: A native Linux host with a wired Ethernet connection for the Olares device. Overlay gateway does not work on Wi-Fi or WSL.
 - **Permissions**: A super admin must toggle on the system-level overlay gateway service. After the service is on, an admin or member can enable overlay gateway for Palworld.
 - **Client requirements**: A legitimate Palworld client that supports manual server entry on each player's computer. For example, Steam on Windows, Mac, or Linux (via Steam Proton) works.

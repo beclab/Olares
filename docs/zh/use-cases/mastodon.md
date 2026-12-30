@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Mastodon, MinIO, SMTP, 实例域名"
-app_version: "1.0.26"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.0.33"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -20,7 +20,11 @@ Mastodon 账号地址包含实例域名。Olares 使用 Mastodon 网页入口的
 
 ## 准备存储和邮件服务
 
-1. 确认 Olares 版本为 1.12.6 或更高版本，且已安装 **MinIO** 用于存储媒体文件。如有需要，请联系 Olares 管理员从应用市场安装。
+:::details 升级前的准备
+升级前，请先停止 Mastodon，并为本地媒体和 Redis 数据预留一份副本的空间。升级后 Mastodon 会保留原目录，后续数据写入新目录。
+:::
+
+1. 确认 Olares 版本为 1.12.7 或更高版本，且已安装 **MinIO** 用于存储媒体文件。如有需要，请联系 Olares 管理员从应用市场安装。
 2. 为当前 Olares 账号[配置 SMTP 发信](/zh/manual/configure-smtp)。Mastodon 使用这些设置发送确认和密码重置邮件。
 
 ## 登录站点所有者账号

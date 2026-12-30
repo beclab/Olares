@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, JDownloader 2, 下载目录, 外部存储"
-app_version: "1.0.13"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.0.14"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -20,7 +20,7 @@ JDownloader 2 默认将文件下载到 `/output`，对应 Olares 文件管理器
 
 ## 确认下载位置
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 **JDownloader 2**，从启动台打开应用。
+1. 在 Olares 1.12.7 或更高版本的应用市场安装 **JDownloader 2**，从启动台打开应用。
 2. 添加一个你有权下载的小文件直链。在链接抓取器中确认保存位置，开始下载。
 3. 下载完成后，在 `Home/Downloads/jdownloader2` 中查找文件。如果应用按下载包名称创建了子文件夹，也请打开查看。
 

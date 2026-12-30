@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Audiobookshelf, audiobooks, library folders, external storage"
-app_version: "1.0.19"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.0.20"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Add an audiobook library to Audiobookshelf
@@ -16,7 +16,11 @@ Audiobookshelf can scan books in Home or on external storage. Group the tracks f
 
 ## Choose a library folder
 
-1. Install **Audiobookshelf** from Market on Olares 1.12.6 or later. Open it from Launchpad and complete the first administrator setup.
+:::details Before you upgrade
+Before upgrading, leave room for a copy of your settings, metadata, and affected media. If a library stays read-only, check free space and folder permissions, then restart Audiobookshelf.
+:::
+
+1. Install **Audiobookshelf** from Market on Olares 1.12.7 or later. Open it from Launchpad and complete the first administrator setup.
 2. In the library settings, add a library, choose the book library type, and give it a name.
 3. Add the parent folder that holds the book folders. For `Home/Audiobooks` in Files, select `/home/Audiobooks`. For an external drive, browse under `/external` and select the folder on the mounted drive.
 

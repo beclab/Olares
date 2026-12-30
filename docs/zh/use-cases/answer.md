@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Answer, Apache Answer, 问答, 标签"
-app_version: "1.0.12"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.13"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -20,7 +20,11 @@ Answer 可以按主题整理问答。团队成员提问前，可以先通过标�
 
 ## 设置站点和管理员信息
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 Answer。联系邮箱用于接收站点咨询，管理员邮箱用于登录。即使使用同一个邮箱，也要分别填写这两项。
+:::details 升级前的准备
+升级 Answer 前，请为应用数据预留一份副本的空间。Answer 会复制需要调整权限的文件，并保留原目录。
+:::
+
+1. 在 Olares 1.12.7 或更高版本的应用市场安装 Answer。联系邮箱用于接收站点咨询，管理员邮箱用于登录。即使使用同一个邮箱，也要分别填写这两项。
 2. 设置管理员名称和至少 8 个字符的密码。从启动台打开 Answer，使用管理员邮箱和密码登录。
 
 ## 发布首个问题

@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Blinko, 闪念, 笔记, AI 设置"
-app_version: "1.0.13"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.0.20"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -20,7 +20,11 @@ Blinko 可以在 Olares 上保存闪念和长笔记。无需安装 Ollama 或接
 
 ## 创建笔记
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 **Blinko**。从启动台打开应用，按提示创建账号或登录。
+:::details 升级前的准备
+升级前，请为受影响的文件预留一份副本的空间。如果升级后 Blinko 无法启动，请保留应用，按[恢复指南](https://github.com/beclab/apps/blob/main/blinko/RECOVERY.md)处理。
+:::
+
+1. 在 Olares 1.12.7 或更高版本的应用市场安装 **Blinko**。从启动台打开应用，按提示创建账号或登录。
 2. 临时想法可以记为闪念，想长期保存的内容可以记为笔记。输入几行文字并保存。
 3. 刷新页面，搜索刚才输入的一段文字，确认能找到这条记录。
 
