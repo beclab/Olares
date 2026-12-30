@@ -15,6 +15,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// Bound ordinary status publication only. Invalidation must cover every stale pin.
+const maxStatusUpdates = 64
+
 var policies = schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}
 
 // Native sidecars and receiver endpoints have already been checked by binding.
@@ -159,7 +162,7 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 		p.Object["status"] = status
 		_, err = r.Dynamic.Resource(policies).Namespace(access.Namespace).UpdateStatus(ctx, p, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 		updated++
-		if err != nil || updated >= 32 {
+		if err != nil || updated >= maxStatusUpdates {
 			return false, err
 		}
 	}

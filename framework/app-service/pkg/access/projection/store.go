@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"golang.org/x/sync/errgroup"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -20,9 +21,10 @@ import (
 const (
 	namespaceKey = access.Group + "/mesh-namespace"
 	ownerLabel   = access.Group + "/mesh-executor"
-	maxWrites    = 32
-	// Bound additions independently of revocation. The client also limits QPS.
-	maxCreates = 128
+	// Per namespace and pass. The shared Mesh client also limits API requests.
+	maxRemovals   = 64
+	maxCreates    = 128
+	createWorkers = 4
 )
 
 var resources = map[string]schema.GroupVersionResource{
@@ -156,7 +158,7 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 				return false, err
 			}
 			removed++
-			if removed >= maxWrites {
+			if removed >= maxRemovals {
 				return false, nil
 			}
 		}
@@ -169,7 +171,7 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 	type layer struct{ dependencies, grants []*unstructured.Unstructured }
 	var listeners []*unstructured.Unstructured
 	var startup, ordinary layer
-	// In reverse key order both authentication kinds precede HTTPRoute.
+	// Keep batch membership deterministic when a layer exceeds the limit.
 	for _, key := range slices.Backward(slices.Sorted(maps.Keys(want))) {
 		o := want[key]
 		if sameMesh(live[key], o) {
@@ -192,28 +194,58 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 		if len(batch) == 0 {
 			continue
 		}
-		for _, o := range batch[:min(len(batch), maxCreates)] {
-			kind := o.GetKind()
-			key := kind + "/" + o.GetName()
-			if curr := live[key]; curr != nil {
-				if kind != "Server" || curr.GetDeletionTimestamp() != nil {
-					return false, errors.New("unstable mesh dependency")
-				}
-				curr.Object["spec"] = o.Object["spec"]
-				_, err = s.api(kind).Update(ctx, curr, meta.UpdateOptions{FieldValidation: meta.FieldValidationStrict})
-			} else {
-				next := o.DeepCopy()
-				s.bind(next)
-				_, err = s.api(kind).Create(ctx, next, meta.CreateOptions{FieldValidation: meta.FieldValidationStrict})
-				if s.takeover && apierrors.IsAlreadyExists(err) {
-					err = s.replaceLegacy(ctx, next)
-				}
-			}
-			if err != nil {
-				return false, err
-			}
+		workers := createWorkers
+		if batch[0].GetKind() == "Server" {
+			workers = 1 // Keep listener changes serial.
 		}
-		return false, nil
+		return false, s.writeLayer(ctx, live, batch[:min(len(batch), maxCreates)], workers)
 	}
 	return true, nil
+}
+
+// A layer contains independent keys. Drain every in-flight request before
+// retrying from fresh inventory, including after cancellation or a partial write.
+func (s Store) writeLayer(ctx context.Context, live meshObjects, batch []*unstructured.Unstructured, workers int) error {
+	group, work := errgroup.WithContext(ctx)
+	group.SetLimit(workers)
+	collisions := make([]*unstructured.Unstructured, len(batch))
+	for i, o := range batch {
+		if work.Err() != nil {
+			break
+		}
+		group.Go(func() error {
+			if err := work.Err(); err != nil {
+				return err
+			}
+			kind := o.GetKind()
+			if curr := live[kind+"/"+o.GetName()]; curr != nil {
+				if kind != "Server" || curr.GetDeletionTimestamp() != nil {
+					return errors.New("unstable mesh dependency")
+				}
+				curr.Object["spec"] = o.Object["spec"]
+				_, err := s.api(kind).Update(work, curr, meta.UpdateOptions{FieldValidation: meta.FieldValidationStrict})
+				return err
+			}
+			next := o.DeepCopy()
+			s.bind(next)
+			_, err := s.api(kind).Create(work, next, meta.CreateOptions{FieldValidation: meta.FieldValidationStrict})
+			if s.takeover && apierrors.IsAlreadyExists(err) {
+				collisions[i] = next
+				return nil
+			}
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	// Serialize legacy replacement with live identity and UID/version checks.
+	for _, next := range collisions {
+		if next != nil {
+			if err := s.replaceLegacy(ctx, next); err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
 }
