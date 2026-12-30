@@ -67,12 +67,14 @@ spec:
       pathType: RegularExpression
       allowedSources:
         - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+        - {type: Platform, namespace: os-framework, application: vault-server, serviceAccount: bfl-vault}
     - name: user-keys
       method: GET
       path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/key-requests$'
       pathType: RegularExpression
       allowedSources:
         - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+        - {type: Platform, namespace: os-framework, application: vault-server, serviceAccount: bfl-vault}
     - name: user-policy
       method: PUT
       path: '^/v1/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?/auth-policy$'
@@ -219,6 +221,43 @@ spec:
       - vpn-register
       - removal-prepare
       - removal-complete
+---
+# Vault checks individual device bindings and VPN requests. Deletion-only
+# cleanup does not require the global user inventory.
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: vault-device-access
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: vault-server
+      serviceAccount: bfl-vault
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    targetRef: device-api
+    capabilities: [user-clients]
+---
+# Keep VPN access independent of the existing client-only activation grant.
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: vault-vpn-requests
+  namespace: os-app-access
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: vault-server
+      serviceAccount: bfl-vault
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    targetRef: device-api
+    capabilities: [user-keys]
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
