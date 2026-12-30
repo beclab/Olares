@@ -306,7 +306,10 @@ func (h *Handler) handleOlaresInfo(req *restful.Request, resp *restful.Response)
 		return
 	}
 
-	user, err := userOp.GetUser("")
+	user, _ := req.Attribute(constants.VaultUserAttribute).(*iamV1alpha2.User)
+	if user == nil {
+		user, err = userOp.GetUser("")
+	}
 	if err != nil {
 		response.HandleError(resp, errors.Errorf("olares info: get user err: %v", err))
 		return

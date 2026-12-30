@@ -14,16 +14,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+const vaultInfoPath = "/bfl/info/v1/olares-info"
 const bindingPath = "/bfl/settings/v1alpha1/binding-zone"
 const vaultPeer = "bfl-vault.os-framework.serviceaccount.identity.os-mesh.cluster.local"
 
-func needsBindingCheck(r *http.Request) bool {
-	return path.Clean(r.URL.Path) == bindingPath || r.Header.Get("L5d-Client-Id") == vaultPeer
+func needsVaultCheck(r *http.Request) bool {
+	if path.Clean(r.URL.Path) == bindingPath {
+		return true
+	}
+	peers := r.Header.Values("L5d-Client-Id")
+	return len(peers) > 1 || len(peers) == 1 && (peers[0] == vaultPeer || strings.Contains(peers[0], ","))
 }
 
 // LLDAP signs username, iat and exp with HS512. It has no tenant UID claim.
 // The protected enrollment and live User must agree before accepting the token.
-func bindingIssued(r *http.Request, owner string, key []byte) (time.Time, bool) {
+func vaultTokenIssued(r *http.Request, owner string, key []byte) (time.Time, bool) {
 	single := func(name string) string {
 		v := r.Header.Values(name)
 		if len(v) != 1 || strings.ContainsAny(v[0], ",\r\n") {
@@ -31,7 +36,10 @@ func bindingIssued(r *http.Request, owner string, key []byte) (time.Time, bool) 
 		}
 		return v[0]
 	}
-	if len(key) == 0 || owner == "" || r.Method != "POST" || r.URL.EscapedPath() != bindingPath || r.URL.RawQuery != "" || r.URL.ForceQuery || single("L5d-Client-Id") != vaultPeer || single(constants.HeaderBflUserKey) != owner {
+	read := r.Method == http.MethodGet && r.URL.EscapedPath() == vaultInfoPath
+	bind := r.Method == http.MethodPost && r.URL.EscapedPath() == bindingPath
+	if (!read && !bind) || r.URL.RawQuery != "" || r.URL.ForceQuery ||
+		len(key) == 0 || owner == "" || single("L5d-Client-Id") != vaultPeer || single(constants.HeaderBflUserKey) != owner {
 		return time.Time{}, false
 	}
 	for k := range r.Header {
@@ -50,23 +58,37 @@ func bindingIssued(r *http.Request, owner string, key []byte) (time.Time, bool) 
 	return claims.IssuedAt.Time, true
 }
 
-func (s *APIServer) authorizeBinding(r *http.Request) bool {
+func (s *APIServer) vaultUser(r *http.Request) *iam.User {
 	owner := constants.Username
-	issued, ok := bindingIssued(r, owner, constants.KubeSphereJwtKey)
+	issued, ok := vaultTokenIssued(r, owner, constants.KubeSphereJwtKey)
 	if !ok || constants.Namespace != "user-space-"+owner {
-		return false
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	var user iam.User
-	if err := s.kubeClient.CtrlClient().Get(ctx, client.ObjectKey{Name: owner}, &user); err != nil || user.UID == "" || user.DeletionTimestamp != nil || user.CreationTimestamp.IsZero() || issued.Before(user.CreationTimestamp.Time) || user.Annotations[constants.UserTerminusWizardStatus] != string(constants.WaitActivateVault) {
-		return false
+	if err := s.kubeClient.CtrlClient().Get(ctx, client.ObjectKey{Name: owner}, &user); err != nil || user.UID == "" || user.DeletionTimestamp != nil || user.CreationTimestamp.IsZero() || issued.Before(user.CreationTimestamp.Time) {
+		return nil
+	}
+	// A fresh User has no wizard-status. Never treat a previously bound
+	// identity as new if its status was lost.
+	if r.Method == http.MethodPost {
+		status, set := user.Annotations[constants.UserTerminusWizardStatus]
+		if (set && status != string(constants.WaitActivateVault)) ||
+			user.Annotations[constants.UserCertManagerDID] != "" || user.Annotations[constants.UserCertManagerJWSToken] != "" {
+			return nil
+		}
 	}
 	k := s.kubeClient.Kubernetes().CoreV1()
 	ns, err := k.Namespaces().Get(ctx, constants.Namespace, meta.GetOptions{})
 	if err != nil || ns.UID == "" || ns.Status.Phase != "Active" || ns.Labels["bytetrade.io/ns-type"] != "user-space" || ns.DeletionTimestamp != nil || ns.Labels["bytetrade.io/ns-owner"] != owner {
-		return false
+		return nil
 	}
 	pin, err := k.ConfigMaps("os-app-access").Get(ctx, "entry-"+ns.Name, meta.GetOptions{})
-	return err == nil && pin.UID != "" && pin.DeletionTimestamp == nil && pin.Annotations["access.olares.io/namespace-uid"] == string(ns.UID) && pin.Annotations["access.olares.io/owner-uid"] == string(user.UID)
+	if err != nil || pin.UID == "" || pin.DeletionTimestamp != nil ||
+		pin.Annotations["access.olares.io/namespace-uid"] != string(ns.UID) ||
+		pin.Annotations["access.olares.io/owner-uid"] != string(user.UID) {
+		return nil
+	}
+	return &user
 }

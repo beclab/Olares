@@ -25,6 +25,7 @@ var (
 	UserAppDataPath = "./appdata/launcher" // user app data pvc
 
 	UserContextAttribute = "UserName"
+	VaultUserAttribute   = "VaultUser"
 
 	KubeSphereNamespace = "kubesphere-system"
 

@@ -115,23 +115,15 @@ func (h *Handler) handleBindingUserZone(req *restful.Request, resp *restful.Resp
 		return
 	}
 
-	op, err := operator.NewUserOperator()
-	if err != nil {
-		response.HandleBadRequest(resp, errors.Errorf("binding zone: %v", err))
+	user, _ := req.Attribute(constants.VaultUserAttribute).(*iamV1alpha2.User)
+	if user == nil || user.ResourceVersion == "" || user.Name != constants.Username {
+		response.HandleForbidden(resp, errors.New("binding requires a verified user"))
 		return
 	}
-
-	user, err := op.GetUser(constants.Username)
+	op, err := operator.NewUserOperatorWithContext(req.Request.Context())
 	if err != nil {
-		response.HandleError(resp, errors.Errorf("binding user zone: get user err, %v", err))
+		response.HandleError(resp, errors.Wrap(err, "binding zone"))
 		return
-	}
-
-	if v, ok := user.Annotations[constants.UserTerminusWizardStatus]; ok {
-		if v != string(constants.WaitActivateVault) {
-			response.HandleError(resp, errors.Errorf("user '%s' wizard status err, %s", user.Name, v))
-			return
-		}
 	}
 
 	domain, err := op.GetDomain()
@@ -140,29 +132,18 @@ func (h *Handler) handleBindingUserZone(req *restful.Request, resp *restful.Resp
 		return
 	}
 
-	userPatches := []func(*iamV1alpha2.User){
-		func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserAnnotationTerminusNameKey] = string(constants.NewTerminusName(u.Name, domain))
-		},
+	if user.Annotations == nil {
+		user.Annotations = make(map[string]string)
 	}
-
+	user.Annotations[constants.UserAnnotationTerminusNameKey] = string(constants.NewTerminusName(user.Name, domain))
 	if post.JWSSignature != "" {
-		userPatches = append(userPatches, func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserCertManagerJWSToken] = post.JWSSignature
-		})
+		user.Annotations[constants.UserCertManagerJWSToken] = post.JWSSignature
 	}
-
 	if post.DID != "" {
-		userPatches = append(userPatches, func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserCertManagerDID] = post.DID
-		})
+		user.Annotations[constants.UserCertManagerDID] = post.DID
 	}
-
-	userPatches = append(userPatches, func(u *iamV1alpha2.User) {
-		u.Annotations[constants.UserTerminusWizardStatus] = string(constants.WaitActivateSystem)
-	})
-
-	if err = op.UpdateUser(user, userPatches); err != nil {
+	user.Annotations[constants.UserTerminusWizardStatus] = string(constants.WaitActivateSystem)
+	if err = op.CommitBinding(user); err != nil {
 		response.HandleError(resp, errors.Errorf("binding user zone err:  %v", err))
 		return
 	}

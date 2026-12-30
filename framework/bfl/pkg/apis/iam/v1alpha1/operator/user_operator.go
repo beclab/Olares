@@ -90,6 +90,14 @@ func (o *UserOperator) GetUser(name string) (*iamV1alpha2.User, error) {
 	return user, nil
 }
 
+// CommitBinding uses the resource version authorized by the request filter.
+// A conflict must recheck enrollment, not reapply the binding to a new User.
+func (o *UserOperator) CommitBinding(user *iamV1alpha2.User) error {
+	user.SetGroupVersionKind(iamV1alpha2.SchemeGroupVersion.WithKind("User"))
+	_, err := o.client.Update(o.ctx, user, metav1.UpdateOptions{})
+	return err
+}
+
 func (o *UserOperator) UpdateUser(user *iamV1alpha2.User, applyPatches []func(*iamV1alpha2.User)) error {
 	// must reload user to retry
 RETRY:

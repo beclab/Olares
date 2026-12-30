@@ -83,12 +83,14 @@ func (s *APIServer) authenticate(req *restful.Request, resp *restful.Response, c
 		}
 	}
 
-	if needsBindingCheck(req.Request) {
-		if !s.authorizeBinding(req.Request) {
+	if needsVaultCheck(req.Request) {
+		user := s.vaultUser(req.Request)
+		if user == nil {
 			resp.WriteHeaderAndEntity(http.StatusForbidden, response.NewHeader(http.StatusForbidden))
 			return
 		}
-		req.SetAttribute(constants.UserContextAttribute, constants.Username)
+		req.SetAttribute(constants.VaultUserAttribute, user)
+		req.SetAttribute(constants.UserContextAttribute, user.Name)
 		chain.ProcessFilter(req, resp)
 		return
 	}
