@@ -6,6 +6,6 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/4ae9f19e
     provider-service-ref: http://prometheus-k8s.kubesphere-monitoring-system:9090
 rules:
-- nonResourceURLs: 
-  - "*"
-  verbs: ["*"]
+  # PromQL reads use GET or form-encoded POST. Do not authorize management APIs.
+  - nonResourceURLs: [/api/v1/query, /api/v1/query_range]
+    verbs: [get, post]

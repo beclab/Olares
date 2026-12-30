@@ -41,17 +41,13 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/headscale
     provider-service-ref: headscale-server-svc.os-network:8000
 rules:
-- nonResourceURLs: 
-  - "/headscale/node"
-  - "/headscale/node/*"
-  - "/headscale/policy/exit-users"
-  - "/headscale/policy/exit-users/*"
-  - "/headscale/policy/subnet-router/routes"
-  - "/headscale/policy/subnet-router/access"
-  - "/headscale/olares-users"
-  - "/headscale/policy/lan-groups"
-  - "/headscale/policy/lan-groups/*"
-  verbs: ["*"]
-- nonResourceURLs:
-  - "/headscale/policy/self-mesh"
-  verbs: ["get", "update"]
+  - nonResourceURLs: [/headscale/node, /headscale/olares-users, /headscale/policy/exit-users, /headscale/policy/lan-groups]
+    verbs: [get]
+  - nonResourceURLs: ["/headscale/node/*"]
+    verbs: [patch, delete]
+  - nonResourceURLs: ["/headscale/policy/exit-users/*", "/headscale/policy/lan-groups/*"]
+    verbs: [put, delete]
+  - nonResourceURLs: [/headscale/policy/subnet-router/routes, /headscale/policy/subnet-router/access]
+    verbs: [get, put]
+  - nonResourceURLs: [/headscale/policy/self-mesh]
+    verbs: [get, update]

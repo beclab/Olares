@@ -7,16 +7,12 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/settings
     provider-service-ref: settings-service.{{ .Release.Namespace }}
 rules:
-- nonResourceURLs: 
-  - "/api/cloud/getNFTAddress"
-  - "/api/account/"
-  - "/api/backup/password"
-  - "/api/account/retrieve"
-  - "/api/account/all"
-  - "/api/cookie/retrieve"
-  - "/api/cookie"
-  - "/api/abilities"
-  verbs: ["*"]
+  - nonResourceURLs: [/api/cloud/getNFTAddress, /api/account/all, /api/abilities]
+    verbs: [get]
+  - nonResourceURLs: [/api/account/, /api/account/retrieve, /api/cookie/retrieve, /api/cookie]
+    verbs: [post]
+  - nonResourceURLs: [/api/backup/password]
+    verbs: [put]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -27,11 +23,10 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/edge-desktop
     provider-service-ref: edge-desktop.{{ .Release.Namespace }}
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/server/intent/send"
   - "/server/ai_message"
-  verbs: ["*"]  
-
+  verbs: [post]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -42,9 +37,9 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/desktop
     provider-service-ref: edge-desktop.{{ .Release.Namespace }}
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/server/intent/send"
-  verbs: ["*"]  
+  verbs: [post]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -55,9 +50,9 @@ metadata:
     provider-registry-ref: {{ .Release.Namespace }}/desktop
     provider-service-ref: edge-desktop.{{ .Release.Namespace }}
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/server/intent/send"
-  verbs: ["*"]
+  verbs: [post]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -66,7 +61,5 @@ metadata:
   annotations:
     provider-registry-ref: {{ .Values.bfl.username }}/dashboard
     provider-service-ref: prometheus-k8s.kubesphere-monitoring-system:9090
-rules:
-  - nonResourceURLs:
-      - "*"
-    verbs: ["*"]
+# The dashboard reads metrics via monitoring. The retired proxy needs no grants.
+rules: []
