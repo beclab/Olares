@@ -12,8 +12,8 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
-	iam "github.com/beclab/api/iam/v1alpha2"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -71,7 +71,7 @@ func applicationPlan(ctx context.Context, c client.Client, ns *core.Namespace, r
 		return bad()
 	}
 	b, user, err := entryOwnerState(ctx, c, a.Spec.Owner)
-	if err != nil || user.Status.State != iam.UserActive {
+	if err != nil || !activeusers.IsActivated(user) {
 		return bad()
 	}
 	plan, err := applicationRoute(ns, &a, &manager, r, b)

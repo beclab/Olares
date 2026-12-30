@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
@@ -565,7 +566,7 @@ func ListViewerTenants(ctx context.Context, c client.Reader) ([]ViewerTenant, er
 			klog.Warningf("gateway: skip viewer missing zone")
 			continue
 		}
-		v := ViewerTenant{UID: u.UID, Name: u.Name, Zone: zone, Ephemeral: guest, Active: u.Status.State == iam.UserActive}
+		v := ViewerTenant{UID: u.UID, Name: u.Name, Zone: zone, Ephemeral: guest, Active: activeusers.IsActivated(&u)}
 		if guest {
 			v.CreatorUID = zoneOwner.UID
 		}
