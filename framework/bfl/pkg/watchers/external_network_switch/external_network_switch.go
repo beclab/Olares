@@ -2,8 +2,8 @@ package external_network_switch
 
 import (
 	"context"
-	"fmt"
 	"errors"
+	"fmt"
 	"time"
 
 	"bytetrade.io/web3os/bfl/pkg/apis/iam/v1alpha1/operator"
@@ -16,15 +16,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 )
-
-var GVR = schema.GroupVersionResource{
-	Group: "", Version: "v1", Resource: "configmaps",
-}
 
 type Subscriber struct {
 	*watchers.Watchers

@@ -11,7 +11,7 @@ import (
 	network_activation "bytetrade.io/web3os/bfl/pkg/watchers/network_activation"
 	"bytetrade.io/web3os/bfl/pkg/watchers/reverse_proxy"
 	"bytetrade.io/web3os/bfl/pkg/watchers/systemenv"
-	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"bytetrade.io/web3os/bfl/internal/log"
 	"bytetrade.io/web3os/bfl/pkg/apiserver"
@@ -79,6 +79,7 @@ func Run() error {
 	// watchers
 	config := ctrl.GetConfigOrDie()
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	_ = signals.SetupSignalHandler(ctx, cancel)
 
 	w := watchers.NewWatchers(ctx, config, 0)
@@ -91,7 +92,11 @@ func Run() error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize reverse proxy subscriber: %v", err)
 	}
-	err = watchers.AddToWatchers[corev1.ConfigMap](w, reverse_proxy.GVR, reverseProxySubscriber.Handler())
+	kube, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return fmt.Errorf("create ConfigMap client: %w", err)
+	}
+	err = w.WatchConfigMap(kube, constants.Namespace, constants.ReverseProxyConfigMapName, reverseProxySubscriber.Handler())
 	if err != nil {
 		return fmt.Errorf("failed to add reverse proxy watcher: %w", err)
 	}
@@ -112,7 +117,7 @@ func Run() error {
 		if u, e2 := uop.GetUser(""); e2 == nil {
 			if uop.GetUserAnnotation(u, constants.UserAnnotationOwnerRole) == constants.RoleOwner {
 				ens := external_network_switch.NewSubscriber(w)
-				if e3 := watchers.AddToWatchers[corev1.ConfigMap](w, external_network_switch.GVR, ens.Handler()); e3 != nil {
+				if e3 := w.WatchConfigMap(kube, constants.OSSystemNamespace, constants.ExternalNetworkSwitchConfigMapName, ens.Handler()); e3 != nil {
 					return fmt.Errorf("failed to add external network switch watcher: %w", e3)
 				}
 			}

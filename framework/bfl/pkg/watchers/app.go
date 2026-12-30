@@ -7,13 +7,17 @@ import (
 	"time"
 
 	"bytetrade.io/web3os/bfl/pkg/constants"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
+	coreinformers "k8s.io/client-go/informers/core/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
@@ -56,6 +60,22 @@ func NewWatchers(ctx context.Context, kubeconfig *rest.Config, resync time.Durat
 		workqueue:       workqueue.NewNamedRateLimitingQueue(workqueue.DefaultControllerRateLimiter(), "Watchers"),
 		informerFactory: dynamicinformer.NewDynamicSharedInformerFactory(client, resync),
 	}
+}
+
+// WatchConfigMap subscribes to one named configuration. Its initial list
+// must not block activation or the other independent informers.
+func (w *Watchers) WatchConfigMap(k kubernetes.Interface, namespace, name string, handler cache.ResourceEventHandler) error {
+	if namespace == "" || name == "" {
+		return fmt.Errorf("missing ConfigMap namespace or name")
+	}
+	informer := coreinformers.NewFilteredConfigMapInformer(k, namespace, 0, nil, func(opts *metav1.ListOptions) {
+		opts.FieldSelector = fields.OneTermEqualSelector("metadata.name", name).String()
+	})
+	if _, err := informer.AddEventHandler(handler); err != nil {
+		return err
+	}
+	go informer.Run(w.ctx.Done())
+	return nil
 }
 
 func (l *Watchers) Run(workers int) error {
