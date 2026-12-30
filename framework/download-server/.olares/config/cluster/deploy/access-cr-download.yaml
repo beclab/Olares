@@ -1,0 +1,264 @@
+apiVersion: access.olares.io/v1alpha1
+kind: AppCapabilitySet
+metadata:
+  name: download-api
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: download-svc
+    serviceAccount: download-cluster-view
+    workloadRef: {apiVersion: apps/v1, kind: DaemonSet, name: download}
+    portName: download-server
+    port: 8080
+    targetPort: 8080
+  capabilities:
+    - name: download-create
+      method: POST
+      path: '/api/download'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-sync
+      method: GET
+      path: '/api/download/sync'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-stream
+      method: GET
+      path: '/api/download/ws'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-control
+      method: PUT
+      path: '^/api/download/(batch/)?(pause|resume|cancel)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-control-node
+      method: PUT
+      path: '^/api/download/(pause|resume|cancel)/[0-9]+/[a-z0-9.-]+$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-remove
+      method: DELETE
+      path: '^/api/download/(batch/remove|remove|history)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-remove-node
+      method: DELETE
+      path: '^/api/download/(remove|file_remove)/[a-z0-9.-]+$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-operation
+      method: GET
+      path: '^/api/download/operations/[A-Za-z0-9_-]+$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-torrent
+      method: GET
+      path: '^/api/download/[0-9]+/torrent(/peers)?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-selection
+      method: PUT
+      path: '^/api/download/[0-9]+/torrent/files$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-seed
+      method: POST
+      path: '^/api/download/[0-9]+/torrent/seed/(stop|resume)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-inspect
+      method: POST
+      path: '/api/download/torrent/inspect'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-url
+      method: GET
+      path: '^/api/url/(inspect|ytdlp-supported|file-exists)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-preferences
+      method: GET
+      path: '/api/user/preferences'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-update-preferences
+      method: PUT
+      path: '/api/user/preferences'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-settings
+      method: GET
+      path: '/api/system/settings'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-update-settings
+      method: PUT
+      path: '/api/system/settings'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-cookies
+      method: GET
+      path: '/api/integration/cookies'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-store-cookies
+      method: PUT
+      path: '/api/integration/cookies'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-delete-cookies
+      method: DELETE
+      path: '^/api/integration/cookies/[a-z0-9-]+/[A-Za-z0-9._-]+$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-retrieve-cookies
+      method: POST
+      path: '/api/integration/cookies/retrieve'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-integration-health
+      method: GET
+      path: '/api/integration/healthz'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-create-node
+      method: POST
+      path: '^/api/download/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: download-read-node
+      method: GET
+      path: '^/api/download/(list|unfinished|info/[0-9]+)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: desktop-download-access
+  namespace: os-app-access
+  annotations:
+    access.olares.io/rollout: optional
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: download-api
+    capabilities:
+      - download-create
+      - download-sync
+      - download-stream
+      - download-control
+      - download-control-node
+      - download-remove
+      - download-remove-node
+      - download-operation
+      - download-torrent
+      - download-selection
+      - download-seed
+      - download-inspect
+      - download-url
+      - download-preferences
+      - download-update-preferences
+      - download-settings
+      - download-update-settings
+      - download-cookies
+      - download-store-cookies
+      - download-delete-cookies
+      - download-retrieve-cookies
+      - download-integration-health
+      - download-create-node
+      - download-read-node
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: provider-download-access
+  namespace: os-app-access
+  annotations:
+    access.olares.io/rollout: optional
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: system-provider
+      serviceAccount: provider-sa
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: system-provider}
+    targetRef: download-api
+    capabilities:
+      - download-create
+      - download-sync
+      - download-stream
+      - download-control
+      - download-control-node
+      - download-remove
+      - download-remove-node
+      - download-operation
+      - download-torrent
+      - download-selection
+      - download-seed
+      - download-inspect
+      - download-url
+      - download-preferences
+      - download-update-preferences
+      - download-settings
+      - download-update-settings
+      - download-cookies
+      - download-store-cookies
+      - download-delete-cookies
+      - download-retrieve-cookies
+      - download-integration-health
+      - download-create-node
+      - download-read-node

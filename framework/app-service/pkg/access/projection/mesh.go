@@ -57,7 +57,7 @@ func (g Grant) tenant() string {
 	if g.Match.Path == tenantMonitoring ||
 		(app == "authelia-backend" && g.Listener.Port == 9091 && g.Match.Path == tenantReset) ||
 		(app == "vault-server" && g.Listener.Port == 3010 && g.Match.Path == tenantDevices) ||
-		(app == "appstore" && g.Listener.Port == 8080) ||
+		((app == "appstore" || app == "download") && g.Listener.Port == 8080) ||
 		(g.Listener.Selector["tier"] == "backup" && g.Listener.Port == 8082) {
 		return owner
 	}
@@ -145,17 +145,24 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 			}
 		}
 	}
-	// A tenant's exact device route takes precedence over the Gateway regex.
-	// Include the Gateway only while its independent grant is active.
+	// A tenant match wins over the same route without a tenant predicate.
+	// Keep the independently authorized platform caller on that match too.
 	for _, g := range grants {
-		if g.Match.Path != tenantDevices || g.tenant() == "" {
+		if g.tenant() == "" {
 			continue
 		}
-		gateway := g
-		gateway.Namespace, gateway.Account = "os-gateway", "app-gateway-proxy"
-		id := gateway.Namespace + "/" + gateway.Account
-		if shared := groups[gateway.routeName()]; shared != nil && shared.identities[id] != nil {
-			groups[g.routeName()].identities[id] = shared.identities[id]
+		shared := g
+		switch {
+		case g.Match.Path == tenantDevices:
+			shared.Namespace, shared.Account = "os-gateway", "app-gateway-proxy"
+		case g.Listener.Selector["app"] == "download" && g.Listener.Port == 8080:
+			shared.Namespace, shared.Account = "os-framework", "provider-sa"
+		default:
+			continue
+		}
+		id := shared.Namespace + "/" + shared.Account
+		if base := groups[shared.routeName()]; base != nil && base.identities[id] != nil {
+			groups[g.routeName()].identities[id] = base.identities[id]
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(groups)) {
