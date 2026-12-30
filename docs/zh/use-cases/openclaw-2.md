@@ -228,7 +228,7 @@ python3 migrate.py openclaw migrate
 
 ### 与沙盒交换文件
 
-只需处理单个文件时，打开**沙盒附件**，点击**上传到沙盒**，选择不含敏感信息且不超过 8 MiB 的 CSV 文件。点击**复制路径**，将路径粘贴到聊天中，让助手汇总文件内容并保存到 `/home/sandbox/workspace/exchange/result.csv`。在面板中输入 `result.csv`，点击**下载文件**。不同对话共用这个交换目录。
+只需处理单个文件时，打开**沙盒附件**，点击**上传到沙盒**，选择不含敏感信息且不超过 8 MiB 的 CSV 文件。点击**复制路径**，将路径粘贴到聊天中，让助手汇总文件内容并保存到 `exchange/result.csv`。在面板中输入 `result.csv`，点击**下载文件**。不同对话共用这个交换目录。
 
 要检查 Homebrew，可让助手在 SSH 沙盒中运行 `brew --version`。网页终端使用独立的运行环境。通过 Homebrew、pip、uv 或 npm 安装依赖时，只选择可信的软件包。
 

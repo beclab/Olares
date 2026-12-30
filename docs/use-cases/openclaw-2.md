@@ -224,7 +224,7 @@ These permissions give the SSH sandbox read and write access to `/home/userdata/
 
 ### Exchange a file with the sandbox
 
-For a single file, open **Attachments** and select **Upload to sandbox**. Choose a non-sensitive CSV file up to 8 MiB. Click **Copy path**, paste it into chat and ask the assistant to summarize the file in `/home/sandbox/workspace/exchange/result.csv`. Enter `result.csv` in the panel and click **Download**. The exchange folder is shared across chats.
+For a single file, open **Attachments** and select **Upload to sandbox**. Choose a non-sensitive CSV file up to 8 MiB. Click **Copy path**, paste it into chat and ask the assistant to summarize the file in `exchange/result.csv`. Enter `result.csv` in the panel and click **Download**. The exchange folder is shared across chats.
 
 To check Homebrew, ask the assistant to run `brew --version` in the SSH sandbox. The web terminal uses a separate environment. Install only trusted dependencies with Homebrew, pip, uv or npm.
 
