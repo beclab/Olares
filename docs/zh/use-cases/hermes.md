@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, 子代理, 技能, Discord, Gateway API, Open WebUI
-app_version: "2.0.0"
+app_version: "3.0.0"
 doc_version: "1.0"
 doc_updated: "2026-12-25"
 ---
