@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -16,6 +17,24 @@ import (
 
 func ReleaseNamespace(name string) bool {
 	return name != "" && name != "default" && !strings.HasPrefix(name, "os-") && !strings.HasPrefix(name, "user-") && !strings.HasPrefix(name, "kube-") && !strings.HasPrefix(name, "kubesphere-") && name != "kubekey-system"
+}
+
+const SharedInstallationAnnotation = "access.olares.io/installation"
+
+// AppEnv can create the namespace before Helm and the ApplicationManager.
+// Both paths must establish the same identity on the initial create.
+func NewReleaseNamespace(name, app, owner, sharedInstallation string) *core.Namespace {
+	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: name, Labels: map[string]string{
+		"name": name, constants.ApplicationNameLabel: app, constants.ApplicationInstallUserLabel: owner,
+	}}}
+	if sharedInstallation != "" {
+		ns.Labels[constants.AppSharedLabel] = constants.AppSharedTrue
+		ns.Labels[security.NamespaceOwnerLabel] = owner
+		ns.Labels[security.NamespaceSharedLabel] = "true"
+		ns.Annotations = map[string]string{SharedInstallationAnnotation: sharedInstallation}
+		SecureSharedNamespace(ns)
+	}
+	return ns
 }
 
 // Helm stores release history in Secrets. Bind that access locally, never

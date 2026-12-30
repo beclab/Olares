@@ -20,6 +20,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -232,8 +233,9 @@ func UpdateAppMgrStatus(name string, status v1alpha1.ApplicationManagerStatus, m
 
 // AppEnvPlan holds the values used to render an install before admission writes them.
 type AppEnvPlan struct {
-	Desired  *sysv1alpha1.AppEnv
-	original *sysv1alpha1.AppEnv
+	Desired   *sysv1alpha1.AppEnv
+	original  *sysv1alpha1.AppEnv
+	namespace *corev1.Namespace
 }
 
 func PlanAppEnv(ctx context.Context, c client.Reader, appConfig *appcfg.ApplicationConfig) (*AppEnvPlan, error) {
@@ -300,7 +302,17 @@ func PlanAppEnv(ctx context.Context, c client.Reader, appConfig *appcfg.Applicat
 	if _, err := ResolveAppEnvReferences(ctx, c, desired); err != nil {
 		return nil, err
 	}
-	return &AppEnvPlan{Desired: desired, original: existing}, nil
+	plan := &AppEnvPlan{Desired: desired, original: existing}
+	if pin := os.Getenv("TRAFFIC_ENTRY_UID"); pin != "" && existing == nil && mesh.ReleaseNamespace(desired.Namespace) {
+		if desired.AppName == "" || desired.AppOwner == "" || desired.Namespace != ResolveInstallNamespace(desired.AppName, desired.AppOwner, appConfig) {
+			return nil, fmt.Errorf("invalid application namespace %s", desired.Namespace)
+		}
+		if !appConfig.IsShared() {
+			pin = ""
+		}
+		plan.namespace = mesh.NewReleaseNamespace(desired.Namespace, desired.AppName, desired.AppOwner, pin)
+	}
+	return plan, nil
 }
 
 // Digest identifies the environment inputs approved for the pending upgrade.
@@ -322,8 +334,22 @@ func (p *AppEnvPlan) Apply(ctx context.Context, c client.Client) error {
 	}
 	if p.original == nil {
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Desired.Namespace}}
-		if err := c.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
-			return err
+		if p.namespace != nil {
+			ns = p.namespace.DeepCopy()
+		}
+		if err := c.Create(ctx, ns); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return err
+			}
+			if p.namespace != nil {
+				var live corev1.Namespace
+				if err := c.Get(ctx, client.ObjectKey{Name: ns.Name}, &live); err != nil {
+					return err
+				}
+				if live.DeletionTimestamp != nil || !MatchesAppNamespace(&live, p.Desired.AppName, p.Desired.AppOwner, false) {
+					return fmt.Errorf("application namespace identity conflict in %s", ns.Name)
+				}
+			}
 		}
 		return c.Create(ctx, p.Desired)
 	}

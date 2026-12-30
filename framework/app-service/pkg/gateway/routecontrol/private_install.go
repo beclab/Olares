@@ -10,9 +10,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
-	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
-	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iam "github.com/beclab/api/iam/v1alpha2"
@@ -85,23 +83,13 @@ func installShared(ctx context.Context, c client.Client, cfg *appcfg.Application
 		tenant.Annotations[ownerPin] != string(base.OwnerUID) {
 		return errPrivateRelease
 	}
-	labels := map[string]string{
-		"name":                                name,
-		constants.ApplicationNameLabel:        cfg.AppName,
-		constants.ApplicationInstallUserLabel: owner,
-		constants.AppSharedLabel:              constants.AppSharedTrue,
-		security.NamespaceOwnerLabel:          owner,
-		security.NamespaceSharedLabel:         "true",
-	}
+	desired := mesh.NewReleaseNamespace(name, cfg.AppName, owner, string(pin))
+	labels := desired.Labels
 	var ns core.Namespace
 	err = c.Get(ctx, client.ObjectKey{Name: name}, &ns)
 	create := apierrors.IsNotFound(err)
 	if err != nil && !create {
 		return err
-	}
-	if create {
-		ns.ObjectMeta = meta.ObjectMeta{Name: name, Labels: maps.Clone(labels), Annotations: map[string]string{sharedInstall: string(pin)}}
-		mesh.SecureSharedNamespace(&ns)
 	}
 	// Resolve the original manager before creating any receiver resources.
 	var manager app.ApplicationManager
@@ -113,8 +101,14 @@ func installShared(ctx context.Context, c client.Client, cfg *appcfg.Application
 		return errPrivateRelease
 	}
 	if create {
+		ns = *desired.DeepCopy()
 		ns.Annotations[managerPin] = string(manager.UID)
 		if err = c.Create(ctx, &ns); err != nil {
+			return err
+		}
+	} else if len(cfg.Envs) > 0 && ns.Annotations[managerPin] == "" {
+		err = bindSharedManager(ctx, c, &ns, labels, pin, manager.UID)
+		if err != nil {
 			return err
 		}
 	}
@@ -135,6 +129,31 @@ func installShared(ctx context.Context, c client.Client, cfg *appcfg.Application
 		return err
 	}
 	return publishSharedEntry(ctx, c, &ns, labels, pin, manager.UID)
+}
+
+// AppEnv created this namespace before the manager existed. Only
+// complete its original identity, never adopt an unmarked namespace.
+func bindSharedManager(ctx context.Context, c client.Client, ns *core.Namespace, labels map[string]string, pin, manager types.UID) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var live core.Namespace
+		if err := c.Get(ctx, client.ObjectKeyFromObject(ns), &live); err != nil {
+			return err
+		}
+		if live.UID != ns.UID || live.Status.Phase != core.NamespaceActive {
+			return errPrivateRelease
+		}
+		if live.Annotations[managerPin] != string(manager) {
+			if !validSharedNamespace(&live, labels, pin, "") || live.Labels[entryNamespaceLabel] == "true" {
+				return errPrivateRelease
+			}
+			live.Annotations[managerPin] = string(manager)
+			if err := c.Update(ctx, &live); err != nil {
+				return err
+			}
+		}
+		*ns = live
+		return nil
+	})
 }
 
 func validSharedNamespace(ns *core.Namespace, labels map[string]string, pin, manager types.UID) bool {

@@ -15,6 +15,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/sharedreceiver"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	reg "k8s.io/api/admissionregistration/v1"
@@ -33,7 +34,7 @@ import (
 
 const privatePort int32 = 18441
 const leaseAnnotation = access.Group + "/receiver-until"
-const sharedInstall = access.Group + "/installation"
+const sharedInstall = mesh.SharedInstallationAnnotation
 
 var errPrivateRelease = errors.New("unverified Shared receiver")
 
