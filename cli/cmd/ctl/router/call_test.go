@@ -26,7 +26,7 @@ func TestEveryCallVerbFallsBackToACategory(t *testing.T) {
 	// at the check below, because "it needs a model" is a claim about Router's
 	// registry rather than a choice made here.
 	requiresAModel := map[string]bool{
-		"speech": true, "responses": true, "music": true, "3d": true}
+		"speech": true, "responses": true, "3d": true}
 
 	for _, verb := range callVerbs(t) {
 		// `call models` sits here because it is answered by the data plane
@@ -69,9 +69,6 @@ func TestEveryCallVerbFallsBackToACategory(t *testing.T) {
 		//
 		// Responses is provider-model-only, and routing/category_test.go
 		// asserts that absence deliberately so it cannot be quietly reversed.
-		// Music and 3D are the newer pair: Router's registry says a category
-		// waits for a second implementation, since with one apiece a default
-		// would name that one thing while reading like a choice.
 		if requiresAModel[verb.Name()] {
 			switch {
 			case flag == nil:

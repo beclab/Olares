@@ -25,7 +25,7 @@ import (
 // The media create routes, and the two routes each of them leaves behind:
 // GET …/{id} and GET …/{id}/content.
 //
-// Three routes create: /v1/images/generations, /v1/videos and /v1/generations.
+// Both unified and provider-specific routes create asynchronous generations.
 // They write the same record and answer with the same shape, so everything past
 // the submission is shared — the wait, the download, the file name. Which route
 // a verb uses, and why, is in call_media_canonical.go.
@@ -352,9 +352,9 @@ func runLegacyMedia(
 	return runMedia(c.Context(), f, kind, opts)
 }
 
-// mediaKind is the little that differs between the two verbs: where to submit,
-// where to look, and what to call the file.
+// mediaKind describes a generation family and its create, poll and content routes.
 type mediaKind struct {
+	mediaType  string // When set, --id must match this generation family.
 	noun       string
 	verb       string
 	submitPath string
@@ -378,19 +378,23 @@ var videoKind = mediaKind{
 	get: epVideo, content: epVideoContent, defaultExt: ".mp4",
 }
 
-// The two families OpenAI has no API for. They create, poll and download
-// exactly like the other two — the record is the same and so is the content
-// proxy — which is why they are two more rows here rather than surfaces of
-// their own.
-//
-// Music has its own prefix and 3D does not, which is not an inconsistency: the
-// music routes exist because a track carries fields the canonical body has no
-// room for and has two text passes that produce no audio at all. A mesh is
-// described entirely in canonical fields, so /v1/generations says everything
-// there is to say about one.
+// The host proxy exposes its unified endpoint under /v1 and forwards it to V2.
+func audioGenerationKind(mediaType, noun, ext, apiKey string) mediaKind {
+	base := "/v2/generations"
+	if resolveDataPlaneAuth(apiKey).Mode == authHost {
+		base = epGenerations
+	}
+	return mediaKind{
+		mediaType: mediaType, noun: noun, verb: mediaType, submitPath: base, defaultExt: ext,
+		get:     func(id string) string { return base + "/" + url.PathEscape(id) },
+		content: func(id string) string { return base + "/" + url.PathEscape(id) + "/content" },
+	}
+}
+
 var (
-	musicKind = mediaKind{
-		noun: "track", verb: "music", submitPath: epMusicGenerations,
+	legacyMusicKind = mediaKind{
+		mediaType: "music",
+		noun:      "track", verb: "music", submitPath: epMusicGenerations,
 		get: epMusicGeneration, content: epMusicGenerationContent, defaultExt: ".mp3",
 	}
 	model3DKind = mediaKind{
@@ -444,6 +448,19 @@ func runCallVideo(ctx context.Context, f *cmdutil.Factory, opts mediaOptions) er
 	return runMedia(ctx, f, videoKind, opts)
 }
 
+// Content exports can take minutes to start, then stream hundreds of MiB.
+// The polling timeout applies only to waitForGeneration.
+func mediaClient(ctx context.Context, f *cmdutil.Factory, apiKey string) (*routerClient, error) {
+	if auth := resolveDataPlaneAuth(apiKey); auth.Mode == authHost {
+		return newRouterClient(&http.Client{}, auth.Base, ""), nil
+	}
+	pc, err := prepareLongRequest(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return dataPlane(pc, apiKey), nil
+}
+
 func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts mediaOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -452,32 +469,13 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 	if err != nil {
 		return err
 	}
-	// Polling can run for minutes, and generated audio/video artifacts are often
-	// tens or hundreds of MiB.  The standard authenticated client has a 30s
-	// whole-request deadline, which can truncate an otherwise healthy content
-	// download.  Keep authentication and refresh handling, but use the streaming
-	// client whose lifetime is governed by the command context and --timeout.
-	var dp *routerClient
-	if auth := resolveDataPlaneAuth(opts.APIKey); auth.Mode == authHost {
-		dp = newRouterClient(&http.Client{}, auth.Base, "")
-	} else {
-		pc, err := prepareLongRequest(ctx, f)
-		if err != nil {
-			return err
-		}
-		dp = dataPlane(pc, opts.APIKey)
+	dp, err := mediaClient(ctx, f, opts.APIKey)
+	if err != nil {
+		return err
 	}
 
 	var gen generationView
-	switch {
-	case opts.ID != "":
-		if err := dp.doJSON(ctx, "GET", kind.get(opts.ID), nil, &gen); err != nil {
-			return callErr(err)
-		}
-		if kind.noun == "speech" && gen.MediaType != "speech" {
-			return fmt.Errorf("generation %s has media type %q. speech --id requires a speech generation", opts.ID, gen.MediaType)
-		}
-	default:
+	if opts.ID == "" {
 		inline, err := submitMedia(ctx, dp, kind, opts, &gen)
 		if err != nil {
 			return err
@@ -499,8 +497,8 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 		}
 	}
 
-	if !gen.done() && opts.Wait {
-		if err := waitForGeneration(ctx, dp, kind, &gen, opts.Timeout, format == FormatTable); err != nil {
+	if !gen.done() {
+		if err := waitForGeneration(ctx, dp, kind, &gen, opts, format == FormatTable); err != nil {
 			return err
 		}
 	}
@@ -511,9 +509,7 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 		if format == FormatJSON {
 			return printJSON(os.Stdout, gen)
 		}
-		_, err := fmt.Printf("%s was canceled, so there is no %s to collect. What ran before the cancel "+
-			"was still billed; `olares-cli router usage list --limit 5` says what it came to.\n",
-			gen.ID, kind.noun)
+		_, err := fmt.Printf("%s was canceled, so there is no %s to collect.\n", gen.ID, kind.noun)
 		return err
 	}
 	if !gen.done() {
@@ -550,7 +546,7 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 		async = async.withHeader("Idempotency-Key", key)
 	}
 	status, err := async.doJSONWithStatus(ctx, "POST", kind.submitPath, opts.Body, gen)
-	if kind.noun == "speech" {
+	if opts.Idempotent {
 		if err == nil && strings.TrimSpace(gen.ID) == "" {
 			err = errors.New("generation response has no ID")
 		}
@@ -558,8 +554,9 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 		switch {
 		case errors.As(err, &uncertain):
 			uncertain.IdempotencyKey = key
-		case err != nil && status/100 == 2:
-			err = &WriteUncertainError{Method: "POST", Path: kind.submitPath, Err: err, IdempotencyKey: key}
+		// Either hop can lose the reply after the job was accepted.
+		case err != nil && status/100 == 2, lostGenerationReceipt(routerErrorOf(err)):
+			return nil, &WriteUncertainError{Method: "POST", Path: kind.submitPath, Err: err, IdempotencyKey: key}
 		}
 	}
 	if err == nil {
@@ -578,6 +575,19 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 		return raw, nil
 	}
 	return nil, callErr(err)
+}
+
+func lostGenerationReceipt(re *RouterError) bool {
+	if re == nil {
+		return false
+	}
+	switch re.Status {
+	case http.StatusBadGateway:
+		return re.Type == "upstream_unreachable" || (re.Type == "upstream_error" && re.Code == "upstream_bad_gateway")
+	case http.StatusGatewayTimeout:
+		return re.Type == "upstream_error" && re.Code == "upstream_timeout"
+	}
+	return false
 }
 
 // imageSyncResponse is the OpenAI Images answer, which Router forwards as it
@@ -626,9 +636,25 @@ func writeInlineImage(raw []byte, kind mediaKind, opts mediaOptions, format Form
 }
 
 func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, gen *generationView,
-	timeout time.Duration, verbose bool) error {
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	opts mediaOptions, verbose bool) error {
+	waitCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
+	// The first lookup and subsequent polls share a deadline. Downloads use ctx.
+	if opts.ID != "" {
+		if err := dp.doJSON(waitCtx, "GET", kind.get(opts.ID), nil, gen); err != nil {
+			if waitCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+				return fmt.Errorf("timed out checking %s --id %s. Retry with the same ID: %w",
+					kind.verb, opts.ID, context.DeadlineExceeded)
+			}
+			return callErr(err)
+		}
+		if kind.mediaType != "" && gen.MediaType != kind.mediaType {
+			return fmt.Errorf("generation %s has media type %q. %s --id requires a %s generation", opts.ID, gen.MediaType, kind.verb, kind.mediaType)
+		}
+		if !opts.Wait || gen.done() {
+			return nil
+		}
+	}
 	last := ""
 	for waitCtx.Err() == nil {
 		if verbose {
@@ -661,16 +687,19 @@ func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, ge
 	}
 	return fmt.Errorf("%s %s is still %s after %s. The provider keeps working on it. "+
 		"Use `olares-cli router call %s --id %s` to collect it: %w",
-		kind.noun, gen.ID, nonEmpty(gen.Status), timeout, kind.verb, gen.ID, context.DeadlineExceeded)
+		kind.noun, gen.ID, nonEmpty(gen.Status), opts.Timeout, kind.verb, gen.ID, context.DeadlineExceeded)
 }
 
 func fetchGenerationContent(ctx context.Context, dp *routerClient, kind mediaKind,
 	gen *generationView, opts mediaOptions) error {
 	path := kind.content(gen.ID)
 	if id := strings.TrimSpace(opts.OutputID); id != "" {
-		q := url.Values{}
-		q.Set("outputId", id)
-		path = withQuery(path, q)
+		param := "outputId"
+		// The host proxy translates even the dedicated music route to V2.
+		if kind.submitPath == epMusicGenerations && resolveDataPlaneAuth(opts.APIKey).Mode != authHost {
+			param = "output_id"
+		}
+		path = withQuery(path, url.Values{param: {id}})
 	}
 	resp, err := dp.do(ctx, "GET", path, nil, "")
 	if err != nil {

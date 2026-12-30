@@ -53,7 +53,7 @@ Leaving `--model` off names the default category for that kind of work: `default
 
 That refusal is the usual meaning of a failure on a fresh install: `chat`, `embedding` and whatever the configured vendor happens to publish have categories behind them, and the rest do not until a model of that kind exists.
 
-Three verbs sit outside that. `router call translate` has no `--model` flag at all, because the translate routes resolve their own default per call. `router call responses`, `router call music` and `router call 3d` are the opposite: `--model` is required, since Router deliberately keeps no `default-responses`, `default-music-generation` or `default-model3d-generation` — the first because that mode is a different endpoint rather than a different model, the other two because one implementation apiece is not a choice worth dressing as one. `router model list --mode responses` names what the first can send, and `--mode music_generation` or `--mode model3d_generation` the other two.
+`router call music` uses `default-music-generation` when no model is given. `router call translate` resolves its own default and takes no model flag. For `router call responses`, `router call speech` and `router call 3d`, choose an explicit model from the corresponding mode.
 
 ## OCR
 

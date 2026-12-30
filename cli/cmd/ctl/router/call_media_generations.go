@@ -16,8 +16,7 @@ import (
 // downloaded from the same content route, and recorded in the same table. What
 // it does not have is a released OpenAI-shaped route, because OpenAI has no 3D
 // API to be shaped like — so /v1/generations is the only way to ask for one,
-// and its fields have no legacy spelling. Music was here too until it grew a
-// surface of its own; `call_music.go` says why.
+// and its fields have no legacy spelling.
 //
 // It requires --model, and the reason is worth stating because it is not an
 // oversight: Router resolves a default category for image and video generation

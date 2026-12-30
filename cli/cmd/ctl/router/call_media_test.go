@@ -1,10 +1,17 @@
 package router
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // One generation as Router answers today, on any of the three routes. Copied
@@ -157,5 +164,118 @@ func TestAFailedGenerationExplainsItself(t *testing.T) {
 		if got := c.gen.reason(); !strings.Contains(got, c.want) {
 			t.Errorf("%s: got %q, want it to carry %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestMusicRequiresMusicID(t *testing.T) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/llm/media-cli/v1/generations/gen_other" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"id":"gen_other","media_type":"speech","status":"completed"}`)
+	})
+	err := runVerb(t, newCallMusicCommand(nil), "--id", "gen_other")
+	if err == nil || !strings.Contains(err.Error(), "requires a music generation") {
+		t.Fatalf("expected a media type error, got %v", err)
+	}
+}
+
+func TestMusicLostReceiptKeepsKey(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		key    string
+		status int
+		body   string
+	}{
+		{"truncated", "original-key", http.StatusAccepted, `{"id":`},
+		{"proxy lost connection", "original-key", http.StatusBadGateway, `{"error":{"type":"upstream_unreachable","message":"socket hang up"}}`},
+		{"upstream disconnected", "", http.StatusBadGateway, `{"error":{"type":"upstream_error","code":"upstream_bad_gateway","message":"upstream provider error"}}`},
+		{"upstream timed out", "", http.StatusGatewayTimeout, `{"error":{"type":"upstream_error","code":"upstream_timeout","message":"upstream provider timed out"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := make(chan string, 1)
+			serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case keys <- r.Header.Get("Idempotency-Key"):
+				default:
+					t.Error("unexpected automatic retry")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			args := []string{"--no-wait", "piano"}
+			if tc.key != "" {
+				args = append(args, "--idempotency-key", tc.key)
+			}
+			err := runVerb(t, newCallMusicCommand(nil), args...)
+			var uncertain *WriteUncertainError
+			if !errors.As(err, &uncertain) || len(keys) != 1 {
+				t.Fatalf("missing recovery key: %v", err)
+			}
+			if key := <-keys; key == "" || (tc.key != "" && key != tc.key) || uncertain.IdempotencyKey != key || !strings.Contains(err.Error(), key) {
+				t.Fatalf("sent key %q, got %v", key, err)
+			}
+		})
+	}
+}
+
+func TestMusicProviderErrorIsNotALostReceipt(t *testing.T) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":{"type":"provider_error","message":"provider failed"}}`)
+	})
+	err := runVerb(t, newCallMusicCommand(nil), "piano")
+	var uncertain *WriteUncertainError
+	if err == nil || errors.As(err, &uncertain) {
+		t.Fatalf("expected a provider error, got %v", err)
+	}
+}
+
+func TestMusicLookupDeadline(t *testing.T) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Second):
+			_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"music","status":"completed"}`)
+		}
+	})
+	for _, args := range [][]string{nil, {"--no-wait"}} {
+		err := runVerb(t, newCallMusicCommand(nil), append(args, "--id", "gen_1", "--timeout", "100ms", "-o", "json")...)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "--id gen_1") {
+			t.Errorf("expected timeout with pickup instructions, got %v", err)
+		}
+	}
+}
+
+func TestMusicDownloadSelectsOutput(t *testing.T) {
+	t.Setenv(dataPlaneKeyEnv, "")
+	t.Setenv(dataPlaneURLEnv, "")
+	for _, tc := range []struct {
+		name, proxy string
+		kind        mediaKind
+		query       string
+	}{
+		{"direct", "", legacyMusicKind, "output_id=second"},
+		{"proxy", "/llm/media-cli", legacyMusicKind, "outputId=second"},
+		{"unified", "", audioGenerationKind("music", "track", ".mp3", ""), "outputId=second"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RawQuery != tc.query {
+					t.Errorf("got %s, want %s", r.URL, tc.query)
+				}
+				_, _ = io.WriteString(w, "audio")
+			}))
+			defer server.Close()
+			base := server.URL + tc.proxy
+			if tc.proxy != "" {
+				t.Setenv(dataPlaneURLEnv, base+"/v1")
+			}
+			dp := newRouterClient(server.Client(), base, "")
+			opts := mediaOptions{OutputID: "second", Out: filepath.Join(t.TempDir(), "song.mp3")}
+			if err := fetchGenerationContent(t.Context(), dp, tc.kind, &generationView{ID: "gen_1"}, opts); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

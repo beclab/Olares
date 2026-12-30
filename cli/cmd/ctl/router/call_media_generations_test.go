@@ -120,24 +120,10 @@ func runVerb(t *testing.T, cmd *cobra.Command, args ...string) error {
 	return cmd.Execute()
 }
 
-// Router has no default category for either family, so a call with no --model
-// has to fail here with a reason. Sent as it stands it would resolve nothing and
-// come back as a model that does not exist, which points the reader at their own
-// spelling instead of at an absence.
-func TestMusicAnd3DRefuseToRunWithoutAModel(t *testing.T) {
-	factory := &cmdutil.Factory{}
-	for name, verb := range map[string]*cobra.Command{
-		"music": newCallMusicCommand(factory), "3d": newCall3DCommand(factory),
-	} {
-		err := runVerb(t, verb, "a lantern")
-		if err == nil {
-			t.Errorf("call %s ran with no model", name)
-			continue
-		}
-		if !strings.Contains(err.Error(), "--model is required") ||
-			!strings.Contains(err.Error(), "model list --mode") {
-			t.Errorf("call %s: %v", name, err)
-		}
+func Test3DRefusesToRunWithoutAModel(t *testing.T) {
+	err := runVerb(t, newCall3DCommand(&cmdutil.Factory{}), "a lantern")
+	if err == nil || !strings.Contains(err.Error(), "--model is required") || !strings.Contains(err.Error(), "model list --mode") {
+		t.Fatalf("call 3d: %v", err)
 	}
 }
 

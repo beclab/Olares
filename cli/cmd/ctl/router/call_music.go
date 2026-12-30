@@ -17,28 +17,6 @@ import (
 	"github.com/beclab/Olares/cli/pkg/cmdutil"
 )
 
-// `router call music …` — a track, and the two things worth doing before
-// spending minutes of compute on one.
-//
-// POST   /v1/music/generations       submit, or repaint an existing recording
-// GET    /v1/music/generations/:id   poll
-// GET    /v1/music/generations/:id/content
-// DELETE /v1/music/generations/:id   stop and settle what ran
-// POST   /v1/music/formats, GET /v1/music/formats/:id
-// POST   /v1/music/drafts,  GET /v1/music/drafts/:id
-//
-// Music used to ride /v1/generations with the other families, and the canonical
-// body it takes has no room for half of what a track is: a title, the words to
-// sing, and whether to sing at all. So these routes take a flat body of their
-// own, and refuse a field they do not know rather than dropping it.
-//
-// The other half is that a music model has a language model in front of the
-// audio one, which rewrites a caption and lyrics into what it will actually
-// sing. That rewrite used to be invisible — the words came back inside a track
-// that took four minutes to make. `music format` runs it on its own, and
-// `music draft` runs it from nothing at all, so both are text-speed answers to
-// questions that were previously only answerable by generating audio.
-
 // musicRequest is the flat body POST /v1/music/generations takes.
 //
 // Flat rather than the canonical nesting, and not by preference: this route
@@ -112,79 +90,107 @@ type musicDraftView struct {
 }
 
 func newCallMusicCommand(f *cmdutil.Factory) *cobra.Command {
-	var (
-		output   string
-		model    string
-		out      string
-		outputID string
-		noWait   bool
-		id       string
-		timeout  time.Duration
-		apiKey   string
-		flags    mediaFlags
-	)
+	var opts mediaOptions
+	var modelFlag string
+	var noWait bool
+	var flags mediaFlags
 	cmd := &cobra.Command{
 		Use:   "music [prompt…]",
 		Short: "generate a track",
 		Long: `Generate music from a description.
 
-The track is written to --out, or to a file named after the generation. Router
-holds the bytes, so the file does not depend on a provider's link staying alive.
+The default route uses the configured music model. For vocals, pass --lyrics
+once and put only the style description after --, or pipe the style on stdin.
+Without lyrics or --instrumental, ACE Music generates an instrumental track.
+Use --title to name the track and --out to choose the destination.
+If no local music model is available, ask an administrator to install or
+upgrade ACE Music V1 Flash to 0.3.10 or later.
 
---lyrics gives the words to sing; --instrumental asks for a track without any;
---title names the piece. A model that cannot honor one of these refuses the
-request rather than ignoring the field, which is the point of naming it.
+Use --no-wait to get an ID, then --id to collect the same track later.
+If submission loses its receipt, retry the identical request with the original
+--idempotency-key. A timeout only stops waiting. Use music cancel <id> to stop.
 
---repaint regenerates part of a recording you already have, given with --audio.
-It is the one operation music has besides generating from nothing.
-
---model is required. Router resolves a default for image and video generation
-and none for music: today FlowStudio is the only thing serving it, and a
-default would name that one workflow while reading like a choice. "olares-cli
-router model list --mode music_generation" lists the names this credential can
-send.
-
---no-wait prints the generation id and stops; "--id <id>" collects it later,
-and "music cancel <id>" stops it. A generation expires, and --no-wait says when.
-
-A music model rewrites your caption and lyrics into what it will actually sing.
-"music format" shows that rewrite without generating anything, and "music draft"
-writes both from a single sentence — two text-speed answers to questions that
-otherwise cost a full generation.
-
-Subcommands:
-  format   what the model would sing, before it sings it
-  draft    a caption and lyrics written from one brief
-  cancel   stop a track that is still running
-
-A prompt whose first word is one of those three needs quoting, or the word is
-read as the subcommand.
+Choose a compatible --model for format, draft or --repaint with --audio.
+Use music alignment <id> to read a supported track's lyric timeline.
 
 Examples:
-  olares-cli router call music "a slow waltz on a rainy afternoon" --model FlowStudio/ace-step
-  olares-cli router call music "an upbeat theme" --model FlowStudio/ace-step --duration 30 --instrumental
-  olares-cli router call music "a ballad" --model FlowStudio/ace-step --title "Rain" --lyrics "$(cat words.txt)"
-  olares-cli router call music "brighter chorus" --model FlowStudio/ace-step --repaint --audio take1.mp3
-  olares-cli router call music --id gen_01H… --model FlowStudio/ace-step
+  olares-cli router call music --duration 30 --instrumental -- "slow piano waltz"
+  olares-cli router call music --title "Rain" --format wav --no-wait --idempotency-key rain-1 -o json --lyrics "$(cat lyrics.txt)" -- "a soft piano ballad"
+  olares-cli router call music --id <generation-id> --out rain.wav
+  olares-cli router call music --model FlowStudio/ace-step --repaint --audio take1.mp3 -- "brighter chorus"
 `,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(c *cobra.Command, args []string) error {
-			return runCallMusic(c, f, musicVerb{
-				model: model, id: id, out: out, outputID: outputID,
-				wait: !noWait, timeout: timeout, apiKey: apiKey, format: output,
-				flags: &flags, args: args,
-			})
+			run := opts
+			run.Wait = !noWait
+			run.Idempotent = true
+			run.ID = strings.TrimSpace(run.ID)
+			if c.Flags().Changed("id") && run.ID == "" {
+				return fmt.Errorf("--id requires a generation ID")
+			}
+			run.IdempotencyKey = strings.TrimSpace(run.IdempotencyKey)
+			if c.Flags().Changed("idempotency-key") && run.IdempotencyKey == "" {
+				return fmt.Errorf("--idempotency-key cannot be empty")
+			}
+			model := callModel(modelFlag, categoryMusic)
+			kind := audioGenerationKind("music", "track", ".mp3", run.APIKey)
+			legacy := flags.repaint || (model != categoryMusic && model != "Olares/ace-music-v1-flash")
+			if legacy {
+				kind = legacyMusicKind
+			}
+			if run.ID != "" {
+				if len(args) > 0 || c.Flags().Changed("idempotency-key") {
+					return fmt.Errorf("--id collects an existing track and takes no prompt or idempotency key")
+				}
+				for _, field := range musicFields {
+					if c.Flags().Changed(field) {
+						return fmt.Errorf("--id cannot be combined with --%s", field)
+					}
+				}
+				return runMedia(c.Context(), f, kind, run)
+			}
+			hint := ""
+			if flags.repaint {
+				hint = "say what to change about the --" + flagAudioIn
+			}
+			vocals := !legacy && flags.lyrics != ""
+			if vocals && containsString(args, flags.lyrics) {
+				return fmt.Errorf("lyrics repeated in the prompt. Pass the words only via --lyrics and the style alone after --")
+			}
+			prompt, err := resolvePrompt(c, &flags, args, hint)
+			if err != nil {
+				if vocals {
+					return fmt.Errorf(`%w. Add a style description after --, e.g. --lyrics "$(cat lyrics.txt)" -- "soft pop"`, err)
+				}
+				return err
+			}
+			body, err := musicBody(c, model, prompt, &flags)
+			if err != nil {
+				return err
+			}
+			if legacy {
+				run.Body = body.legacyMusic()
+			} else {
+				body.Operation = "generate"
+				run.Body = body
+			}
+			err = runMedia(c.Context(), f, kind, run)
+			if re := routerErrorOf(err); !legacy && re != nil && (re.Code == "no_default_model" || re.Code == "model_not_found") {
+				return fmt.Errorf("%w\nFor local music, check that ACE Music V1 Flash 0.3.10 or later is installed and ready.", err)
+			}
+			return err
 		},
 	}
-	cmd.Flags().StringVar(&model, "model", "", modelRequiredHelp("music_generation"))
-	cmd.Flags().StringVar(&out, "out", "", "write the track here instead of a name derived from the generation")
-	cmd.Flags().StringVar(&outputID, "output-id", "", "which of the generation's outputs to write; the first when omitted")
+	cmd.Flags().StringVar(&modelFlag, "model", "", modelFlagHelp(categoryMusic))
+	cmd.Flags().StringVar(&opts.Out, "out", "", "write the track here instead of a name derived from the generation")
+	cmd.Flags().StringVar(&opts.OutputID, "output-id", "", "which of the generation's outputs to write; the first when omitted")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "print the generation id instead of waiting for the track")
-	cmd.Flags().StringVar(&id, "id", "", "collect a generation submitted earlier")
-	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "give up waiting after this long; the work continues")
-	cmd.Flags().StringVar(&apiKey, "api-key", "", dataPlaneKeyFlagUsage)
+	cmd.Flags().StringVar(&opts.ID, "id", "", "collect a generation submitted earlier")
+	cmd.Flags().StringVar(&opts.IdempotencyKey, "idempotency-key", "", "stable key for repeating the same submission")
+	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 15*time.Minute, "stop waiting after this long; the track continues")
+	cmd.Flags().StringVar(&opts.APIKey, "api-key", "", dataPlaneKeyFlagUsage)
 	flags.register(cmd, musicFields...)
-	addOutputFlag(cmd, &output)
+	addOutputFlag(cmd, &opts.OutputIn)
 	cmd.AddCommand(newCallMusicFormatCommand(f))
 	cmd.AddCommand(newCallMusicDraftCommand(f))
 	cmd.AddCommand(newCallMusicAlignmentCommand(f))
@@ -294,111 +300,33 @@ func musicTimecode(seconds float64) string {
 	return fmt.Sprintf("%02d:%04.1f", int(seconds)/60, seconds-float64(int(seconds)/60*60))
 }
 
-type musicVerb struct {
-	model    string
-	id       string
-	out      string
-	outputID string
-	wait     bool
-	timeout  time.Duration
-	apiKey   string
-	format   string
-	flags    *mediaFlags
-	args     []string
+func musicBody(c *cobra.Command, model, prompt string, m *mediaFlags) (canonicalRequest, error) {
+	if m.repaint != c.Flags().Changed(flagAudioIn) {
+		return canonicalRequest{}, fmt.Errorf("--repaint and --audio must be used together")
+	}
+	return m.canonical(c, model, prompt)
 }
 
-func runCallMusic(c *cobra.Command, f *cmdutil.Factory, verb musicVerb) error {
-	model := strings.TrimSpace(verb.model)
-	if model == "" {
-		return fmt.Errorf("--model is required: Router resolves no default for music_generation, so there "+
-			"is nothing to fall back to\n`olares-cli router model list --mode %s` lists the names this "+
-			"credential can send", "music_generation")
+// The flat music route omits the operation for a new track.
+func (r canonicalRequest) legacyMusic() musicRequest {
+	body := musicRequest{
+		Model: r.Model, Prompt: r.Prompt, NegativePrompt: r.NegativePrompt,
+		Seed: r.Seed, ProviderOptions: r.ProviderOptions,
 	}
-	opts := mediaOptions{
-		Out: verb.out, OutputID: verb.outputID, Wait: verb.wait, Timeout: verb.timeout,
-		APIKey: verb.apiKey, OutputIn: verb.format, ID: strings.TrimSpace(verb.id),
-		Idempotent: true,
-	}
-	if opts.ID != "" {
-		if len(verb.args) > 0 {
-			return fmt.Errorf("--id collects a generation that already exists; it takes no prompt")
-		}
-		return runMedia(c.Context(), f, musicKind, opts)
-	}
-	hint := ""
-	if verb.flags.repaint {
-		hint = "say what to change about the --" + flagAudioIn
-	}
-	prompt, err := resolvePrompt(c, verb.flags, verb.args, hint)
-	if err != nil {
-		return err
-	}
-	body, err := musicBody(c, model, prompt, verb.flags)
-	if err != nil {
-		return err
-	}
-	opts.Body = body
-	return runMedia(c.Context(), f, musicKind, opts)
-}
-
-// musicBody spells the request in the keys this route takes.
-//
-// Only flags the caller gave are sent, for the reason the canonical builder has
-// it: the route refuses a field the resolved model has no parameter for, so a
-// flag left alone must be absent rather than present and zero.
-func musicBody(c *cobra.Command, model, prompt string, m *mediaFlags) (*musicRequest, error) {
-	if err := m.check(c); err != nil {
-		return nil, err
-	}
-	given := func(name string) bool { return c.Flags().Changed(name) }
-	body := &musicRequest{Model: model, Prompt: prompt}
-	if m.repaint {
-		if !given(flagAudioIn) {
-			return nil, fmt.Errorf("--%s needs the recording to work from: give it with --%s",
-				flagRepaint, flagAudioIn)
-		}
+	if r.Inputs != nil {
 		body.Operation = "repaint"
-	} else if given(flagAudioIn) {
-		return nil, fmt.Errorf("--%s is the recording a --%s works from; generating a track from nothing "+
-			"takes no input", flagAudioIn, flagRepaint)
+		body.InputAudio = r.Inputs.Audio
 	}
-	if given(flagAudioIn) {
-		audio, err := mediaInput(m.audio, flagAudioIn)
-		if err != nil {
-			return nil, err
-		}
-		body.InputAudio = audio
+	if r.Music != nil {
+		body.Title = r.Music.Title
+		body.Lyrics = r.Music.Lyrics
+		body.Instrumental = r.Music.Instrumental
 	}
-	if given(flagNegative) {
-		body.NegativePrompt = m.negative
+	if r.Output != nil {
+		body.DurationSeconds = r.Output.DurationSeconds
+		body.OutputFormat = r.Output.Format
 	}
-	if given(flagTitle) {
-		body.Title = m.title
-	}
-	if given(flagLyrics) {
-		body.Lyrics = m.lyrics
-	}
-	if given(flagInstrumental) {
-		instrumental := m.instrumental
-		body.Instrumental = &instrumental
-	}
-	if given(flagDuration) {
-		duration := m.duration
-		body.DurationSeconds = &duration
-	}
-	if given(flagSeed) {
-		seed := m.seed
-		body.Seed = &seed
-	}
-	if given(flagFormat) {
-		body.OutputFormat = m.format
-	}
-	options, err := parseProviderOptions(m.providerOptions)
-	if err != nil {
-		return nil, err
-	}
-	body.ProviderOptions = options
-	return body, nil
+	return body
 }
 
 func newCallMusicCancelCommand(f *cmdutil.Factory) *cobra.Command {
@@ -409,22 +337,16 @@ func newCallMusicCancelCommand(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cancel <id>",
 		Short: "stop a track that is still running",
-		Long: `Stop a running generation and settle what it used.
-
-Music is the one family where this is possible: the upstream is told to stop,
-and what it did before that is billed. So cancelling is not a refund — it
-bounds the cost of a take that is clearly going wrong rather than undoing it.
-
-A generation that has already finished, failed or been cancelled is not
-cancellable, and says so rather than pretending. A provider with no way to stop
-mid-run is refused too, which is a property of the provider.
+		Long: `Request cancellation of a track. An in_progress reply means cancellation
+is still pending. Check the same ID for its final status. ACE Music records
+zero cost for canceled tracks. Other providers may have different billing.
 
 Example:
   olares-cli router call music cancel gen_01H…
 `,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			return runCallMusicCancel(c.Context(), f, args[0], apiKey, output)
+			return runCallMusicCancel(c.Context(), f, c.OutOrStdout(), args[0], apiKey, output)
 		},
 	}
 	cmd.Flags().StringVar(&apiKey, "api-key", "", dataPlaneKeyFlagUsage)
@@ -432,7 +354,7 @@ Example:
 	return cmd
 }
 
-func runCallMusicCancel(ctx context.Context, f *cmdutil.Factory, id, apiKey, outputRaw string) error {
+func runCallMusicCancel(ctx context.Context, f *cmdutil.Factory, w io.Writer, id, apiKey, outputRaw string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -440,20 +362,25 @@ func runCallMusicCancel(ctx context.Context, f *cmdutil.Factory, id, apiKey, out
 	if err != nil {
 		return err
 	}
-	pc, err := prepare(ctx, f)
+	dp, err := mediaClient(ctx, f, apiKey)
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	var gen generationView
-	if err := dataPlane(pc, apiKey).doJSON(ctx, http.MethodDelete,
-		epMusicGeneration(strings.TrimSpace(id)), nil, &gen); err != nil {
+	status, err := dp.doJSONWithStatus(ctx, http.MethodDelete, epMusicGeneration(strings.TrimSpace(id)), nil, &gen)
+	if err != nil {
 		return callErr(err)
 	}
 	if format == FormatJSON {
-		return printJSON(os.Stdout, gen)
+		return printJSON(w, gen)
 	}
-	_, err = fmt.Printf("%s is %s. What ran before the cancel was still billed; "+
-		"`olares-cli router usage list --limit 5` says what it came to.\n", gen.ID, nonEmpty(gen.Status))
+	if status == http.StatusAccepted || !gen.done() {
+		_, err = fmt.Fprintf(w, "Cancellation of %s is pending (%s). Check with `olares-cli router call music --id %s --no-wait -o json`.\n", gen.ID, nonEmpty(gen.Status), gen.ID)
+	} else {
+		_, err = fmt.Fprintf(w, "%s is %s.\n", gen.ID, nonEmpty(gen.Status))
+	}
 	return err
 }
 
@@ -475,10 +402,8 @@ func newCallMusicFormatCommand(f *cmdutil.Factory) *cobra.Command {
 		Short: "what the model would sing, before it sings it",
 		Long: `Run a music model's text pass without generating any audio.
 
-A music model does not sing the caption and lyrics you send. It rewrites them
-first — trimming to the duration, fixing the metre, choosing how the words are
-laid over the sections — and until this route existed the only way to see that
-rewrite was to wait for the whole track and listen.
+Some providers rewrite a caption and lyrics to fit a duration or metre.
+Use this command only with a model that supports a format pass.
 
 The answer carries both: DRAFT is what you sent as the model received it, and
 EFFECTIVE is what it would perform. Warnings name what it had to change and
@@ -514,7 +439,7 @@ Examples:
 			})
 		},
 	}
-	cmd.Flags().StringVar(&model, "model", "", modelRequiredHelp("music_generation"))
+	cmd.Flags().StringVar(&model, "model", "", "compatible music model; required for submission")
 	cmd.Flags().StringVar(&lyrics, "lyrics", "", "the words to lay out; required")
 	cmd.Flags().StringVar(&language, "vocal-language", "", "the language to sing in, as a short code; required")
 	cmd.Flags().Float64Var(&duration, "duration", 0, "the length to fit the words to, in seconds (10-600)")
@@ -581,7 +506,7 @@ Examples:
 			})
 		},
 	}
-	cmd.Flags().StringVar(&model, "model", "", modelRequiredHelp("music_generation"))
+	cmd.Flags().StringVar(&model, "model", "", "compatible music model; required for submission")
 	cmd.Flags().StringVar(&language, "vocal-language", "", "the language to write the words in, as a short code")
 	cmd.Flags().BoolVar(&instrumental, "instrumental", false, "write a piece with no words")
 	cmd.Flags().Float64Var(&temp, "temperature", 0, "how freely to write, 0 to 2")
@@ -639,9 +564,7 @@ func runMusicText(c *cobra.Command, f *cmdutil.Factory, verb musicTextVerb) erro
 	} else {
 		model := strings.TrimSpace(verb.model)
 		if model == "" {
-			return fmt.Errorf("--model is required: Router resolves no default for music_generation, so " +
-				"there is nothing to fall back to\n`olares-cli router model list --mode music_generation` " +
-				"lists the names this credential can send")
+			return fmt.Errorf("--model is required for music %s; choose a compatible music_generation model", c.Name())
 		}
 		text, err := readPromptArgs(verb.args, verb.promptHint)
 		if err != nil {

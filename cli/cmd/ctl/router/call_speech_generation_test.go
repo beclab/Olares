@@ -17,7 +17,7 @@ import (
 
 func TestSpeechGenerationUsesHostProxyWithoutProfile(t *testing.T) {
 	var submitted atomic.Int32
-	serveSpeechGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "POST /llm/media-cli/v1/generations":
 			submitted.Add(1)
@@ -56,7 +56,7 @@ func TestSpeechGenerationUsesHostProxyWithoutProfile(t *testing.T) {
 	}
 }
 
-func serveSpeechGeneration(t *testing.T, handler http.HandlerFunc) {
+func serveAudioGeneration(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
@@ -130,7 +130,7 @@ func TestSpeechGenerationRetryReportsOriginalKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			keys := make(chan string, 2)
 			var attempts atomic.Int32
-			serveSpeechGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+			serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != "/llm/media-cli/v1/generations" {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
@@ -180,7 +180,7 @@ func TestSpeechGenerationRetryReportsOriginalKey(t *testing.T) {
 }
 
 func TestSpeechGenerationPreservesSubmissionRejection(t *testing.T) {
-	serveSpeechGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/llm/media-cli/v1/generations" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -210,7 +210,7 @@ func TestSpeechGenerationPollingDeadline(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var polls atomic.Int32
 			pollCanceled := make(chan struct{})
-			serveSpeechGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+			serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "POST /llm/media-cli/v1/generations":
 					w.WriteHeader(http.StatusAccepted)
@@ -246,7 +246,7 @@ func TestSpeechGenerationPollingDeadline(t *testing.T) {
 }
 
 func TestSpeechGenerationRejectsOtherMediaIDs(t *testing.T) {
-	serveSpeechGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/llm/media-cli/v1/generations/gen_image" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
