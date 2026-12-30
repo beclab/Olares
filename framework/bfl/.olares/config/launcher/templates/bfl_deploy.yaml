@@ -565,7 +565,7 @@ spec:
 
       containers:
       - name: api
-        image: beclab/bfl:1.12.9-mesh-617b33a45
+        image: beclab/bfl:1.12.9-mesh-fe4bff1eb
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000
