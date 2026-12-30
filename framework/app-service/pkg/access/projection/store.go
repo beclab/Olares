@@ -98,8 +98,45 @@ func sameMesh(a, b *unstructured.Unstructured) bool {
 	return a != nil && b != nil && a.GetDeletionTimestamp() == nil && a.GetAnnotations()[tenantAnnotation] == b.GetAnnotations()[tenantAnnotation] && reflect.DeepEqual(a.Object["spec"], b.Object["spec"])
 }
 
-// Apply never writes NetworkPolicies. Each layer must be read back in a later
-// pass. Revoke the allow rule before changing any of its dependencies.
+// The compiler emits sorted, unique ServiceAccount references. Only a strict
+// superset on the same tenant may retain a live grant. Unknown fields, name
+// changes and removals all take the revoke-first path.
+func addsIdentities(old, next *unstructured.Unstructured) bool {
+	if old == nil || next == nil || old.GetDeletionTimestamp() != nil ||
+		old.GetAnnotations()[tenantAnnotation] != next.GetAnnotations()[tenantAnnotation] {
+		return false
+	}
+	before, _ := old.Object["spec"].(object)
+	after, _ := next.Object["spec"].(object)
+	refs, _ := before["identityRefs"].([]any)
+	want, _ := after["identityRefs"].([]any)
+	if len(before) != 1 || len(after) != 1 || len(refs) == 0 || len(refs) >= len(want) {
+		return false
+	}
+	for _, ref := range want {
+		if reflect.DeepEqual(refs[0], ref) {
+			refs = refs[1:]
+			if len(refs) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func unchangedListener(route *unstructured.Unstructured, live, want meshObjects) bool {
+	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	if len(parents) != 1 {
+		return false
+	}
+	parent, _ := parents[0].(object)
+	name, _ := parent["name"].(string)
+	key := "Server/" + name
+	return parent["kind"] == "Server" && parent["group"] == policyGroup && sameMesh(live[key], want[key])
+}
+
+// Apply never writes NetworkPolicies. Read back each layer before granting
+// access. Revoke first unless adding callers to an unchanged route and server.
 func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (bool, error) {
 	if s.Namespace == "" || s.UID == "" || s.Installation == "" || s.Check == nil {
 		return false, errors.New("missing mesh enrollment")
@@ -129,6 +166,7 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 	}
 	// Servers survive loss of every caller. A retired listener requires a
 	// separate workload retirement, never a transient grant reconciliation.
+	growth := map[string]bool{}
 	liveKeys := slices.Sorted(maps.Keys(live))
 	for _, kind := range []string{"AuthorizationPolicy", "HTTPRoute", "MeshTLSAuthentication", "NetworkAuthentication"} {
 		removed := 0
@@ -137,7 +175,7 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 			if o.GetKind() != kind {
 				continue
 			}
-			stable := sameMesh(o, want[key])
+			stable := sameMesh(o, want[key]) || growth[key]
 			if kind == "AuthorizationPolicy" {
 				// Kubelet and mTLS grants may target the same exact HTTPRoute.
 				route := "HTTPRoute/" + value(o, "spec", "targetRef", "name")
@@ -145,7 +183,11 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 				if want["NetworkAuthentication/"+o.GetName()] != nil {
 					auth = "NetworkAuthentication/" + o.GetName()
 				}
-				stable = stable && sameMesh(live[route], want[route]) && sameMesh(live[auth], want[auth])
+				stable = stable && sameMesh(live[route], want[route])
+				if stable && auth == "MeshTLSAuthentication/"+o.GetName() && route == "HTTPRoute/"+o.GetName() && addsIdentities(live[auth], want[auth]) {
+					growth[auth] = unchangedListener(want[route], live, want)
+				}
+				stable = stable && (growth[auth] || sameMesh(live[auth], want[auth]))
 			}
 			if stable {
 				continue
@@ -219,7 +261,8 @@ func (s Store) writeLayer(ctx context.Context, live meshObjects, batch []*unstru
 			}
 			kind := o.GetKind()
 			if curr := live[kind+"/"+o.GetName()]; curr != nil {
-				if kind != "Server" || curr.GetDeletionTimestamp() != nil {
+				canUpdate := kind == "Server" || kind == "MeshTLSAuthentication" && addsIdentities(curr, o)
+				if !canUpdate || curr.GetDeletionTimestamp() != nil {
 					return errors.New("unstable mesh dependency")
 				}
 				curr.Object["spec"] = o.Object["spec"]
