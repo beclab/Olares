@@ -130,7 +130,7 @@ func (l *Watchers) processNextWorkItem() bool {
 		var ok bool
 		if eobj, ok = obj.(EnqueueObj); !ok {
 			l.workqueue.Forget(obj)
-			utilruntime.HandleError(fmt.Errorf("expected string in workqueue but got %#v", obj))
+			utilruntime.HandleError(fmt.Errorf("unexpected work item of type %T", obj))
 			return nil
 		}
 
@@ -143,12 +143,12 @@ func (l *Watchers) processNextWorkItem() bool {
 			}
 			// Put the item back on the workqueue to handle any transient errors.
 			l.workqueue.AddAfter(eobj, applicationQueueDelay)
-			return fmt.Errorf("error syncing '%v': %s, requeuing", eobj, err.Error())
+			return fmt.Errorf("error syncing %T, requeuing: %w", eobj.Obj, err)
 		}
 		// Finally, if no error occurs we Forget this item so it does not
 		// get queued again until another change happens.
 		l.workqueue.Forget(obj)
-		klog.Infof("Successfully synced '%v'", eobj)
+		klog.V(4).Infof("Successfully synced %T", eobj.Obj)
 		return nil
 	}(obj)
 

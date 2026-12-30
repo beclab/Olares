@@ -25,6 +25,7 @@ import (
 	restful "github.com/emicklei/go-restful/v3"
 	"github.com/go-resty/resty/v2"
 	"github.com/pkg/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
 )
@@ -203,8 +204,6 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	log.Infow("activate system request", payload)
-
 	if err = userOp.UpdateUser(user, []func(*iamV1alpha2.User){
 		func(u *iamV1alpha2.User) {
 			if payload.Language != "" {
@@ -247,11 +246,18 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 			response.HandleError(resp, err)
 			return
 		}
-		ownerNamespace := fmt.Sprintf(constants.UserspaceNameFormat, ownerUser.Name)
-		ownerConf, ownerConfErr := GetReverseProxyConfigFromNamespace(ctx, ownerNamespace)
-		if ownerConfErr != nil {
-			err = fmt.Errorf("activate system: failed to get owner's reverse proxy config: %v", ownerConfErr)
-			klog.Error(err)
+		_, shared, err := external_network.Load(ctx)
+		if err != nil {
+			response.HandleError(resp, errors.Wrap(err, "activate system: read network settings"))
+			return
+		}
+		local, err := GetReverseProxyConfig(ctx)
+		if err != nil && !apierrors.IsNotFound(err) {
+			response.HandleError(resp, errors.Wrap(err, "activate system: read tenant settings"))
+			return
+		}
+		ownerConf, err := inheritedNetwork(ownerUser, shared, local)
+		if err != nil {
 			response.HandleError(resp, err)
 			return
 		}

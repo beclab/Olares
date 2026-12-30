@@ -350,7 +350,8 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [external-network-switch]
-    verbs: [get, list, watch, update, patch]
+    # Named server-side apply can initialize the switch on first use.
+    verbs: [get, list, watch, create, update, patch]
 {{- else }}
     verbs: [get]
   - apiGroups: [""]

@@ -63,16 +63,35 @@ func (s *Subscriber) Handler() cache.ResourceEventHandler {
 				return false
 			}
 			if u.Name != constants.Username {
-				return false
+				return u.Annotations[constants.UserAnnotationOwnerRole] == constants.RoleOwner && u.Annotations[constants.UserAnnotationReverseProxyType] != ""
 			}
 			return isNetworkActivating(u) || reconcileExistingEntry(u) || completedWizard(u)
 		},
 		Handler: cache.ResourceEventHandlerFuncs{
-			AddFunc:    handle,
-			UpdateFunc: func(_, newObj interface{}) { handle(newObj) },
+			AddFunc: handle,
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				old, current := oldObj.(*iamV1alpha2.User), newObj.(*iamV1alpha2.User)
+				key := constants.UserAnnotationReverseProxyType
+				if current.Name == constants.Username || old.UID != current.UID || old.Annotations[key] != current.Annotations[key] {
+					handle(newObj)
+				}
+			},
 			DeleteFunc: func(_ interface{}) {},
 		},
 	}
+}
+
+func (s *Subscriber) syncOwnerNetwork(ctx context.Context, current *iamV1alpha2.User) error {
+	if current.Annotations[constants.UserAnnotationOwnerRole] != constants.RoleOwner {
+		return nil
+	}
+	switch current.Annotations[constants.UserAnnotationReverseProxyType] {
+	case constants.ReverseProxyTypeExternalNetworkOff:
+		return settingsv1alpha1.SyncExternalNetwork(ctx, s.client.Kubernetes(), true)
+	case constants.ReverseProxyTypePublic, constants.ReverseProxyTypeFRP, constants.ReverseProxyTypeCloudflare:
+		return settingsv1alpha1.SyncExternalNetwork(ctx, s.client.Kubernetes(), false)
+	}
+	return nil
 }
 
 func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action) error {
@@ -91,6 +110,11 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action)
 	}
 	if current.UID != u.UID || current.DeletionTimestamp != nil {
 		return nil
+	}
+	// Each launcher applies the owner's effective external-network state only
+	// to its own namespace. Re-read the User above on retries and upgrades.
+	if current.Name != constants.Username {
+		return s.syncOwnerNetwork(ctx, current)
 	}
 	var cleanupErr error
 	if completedWizard(current) {

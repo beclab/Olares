@@ -19,6 +19,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	apply "k8s.io/client-go/applyconfigurations/core/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 )
 
 const (
@@ -102,64 +105,45 @@ func Upsert(ctx context.Context, mutate func(*SwitchConfig) error) (*SwitchConfi
 		return nil, err
 	}
 
-	for {
-		cm, err := kc.Kubernetes().CoreV1().ConfigMaps(constants.OSSystemNamespace).Get(ctx, constants.ExternalNetworkSwitchConfigMapName, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return nil, err
-		}
+	return updateSwitch(ctx, kc.Kubernetes(), mutate)
+}
 
-		var cfg *SwitchConfig
+func updateSwitch(ctx context.Context, kube kubernetes.Interface, mutate func(*SwitchConfig) error) (*SwitchConfig, error) {
+	name := constants.ExternalNetworkSwitchConfigMapName
+	maps := kube.CoreV1().ConfigMaps(constants.OSSystemNamespace)
+	var cfg *SwitchConfig
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cm, err := maps.Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			cfg = DefaultConfig()
-			cm = &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      constants.ExternalNetworkSwitchConfigMapName,
-					Namespace: constants.OSSystemNamespace,
-				},
-				Data: map[string]string{},
-			}
-		} else {
-			cfg, err = ParseConfigMap(cm)
-			if err != nil {
-				return nil, err
-			}
-			if cm.Data == nil {
-				cm.Data = map[string]string{}
-			}
+			// A named apply can bootstrap the switch without granting arbitrary
+			// ConfigMap creation or replacing concurrently published defaults.
+			cm, err = maps.Apply(ctx, apply.ConfigMap(name, constants.OSSystemNamespace), metav1.ApplyOptions{FieldManager: "bfl-switch"})
 		}
-
+		if err != nil {
+			return err
+		}
+		cfg, err = ParseConfigMap(cm)
+		if err != nil {
+			return err
+		}
 		if mutate != nil {
 			if err := mutate(cfg); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		cfg.Status.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		raw, err := cfg.PrettyJSON()
 		if err != nil {
-			return nil, err
+			return err
+		}
+		if cm.Data == nil {
+			cm.Data = make(map[string]string)
 		}
 		cm.Data[constants.ExternalNetworkSwitchConfigKey] = raw
-
-		if cm.ResourceVersion == "" {
-			_, err = kc.Kubernetes().CoreV1().ConfigMaps(constants.OSSystemNamespace).Create(ctx, cm, metav1.CreateOptions{})
-			if err != nil {
-				if apierrors.IsAlreadyExists(err) {
-					continue
-				}
-				return nil, err
-			}
-			return cfg, nil
-		}
-
-		_, err = kc.Kubernetes().CoreV1().ConfigMaps(constants.OSSystemNamespace).Update(ctx, cm, metav1.UpdateOptions{})
-		if err != nil {
-			if apierrors.IsConflict(err) {
-				continue
-			}
-			return nil, err
-		}
-		return cfg, nil
-	}
+		_, err = maps.Update(ctx, cm, metav1.UpdateOptions{})
+		return err
+	})
+	return cfg, err
 }
 
 type IntegrationAccount struct {

@@ -14,9 +14,6 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/watchers"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 )
@@ -50,8 +47,11 @@ func (s *Subscriber) Handler() cache.ResourceEventHandler {
 		},
 		Handler: cache.ResourceEventHandlerFuncs{
 			AddFunc: handleFunc,
-			UpdateFunc: func(_, new interface{}) {
-				handleFunc(new)
+			UpdateFunc: func(old, new interface{}) {
+				key := constants.ExternalNetworkSwitchConfigKey
+				if old.(*corev1.ConfigMap).Data[key] != new.(*corev1.ConfigMap).Data[key] {
+					handleFunc(new)
+				}
 			},
 			DeleteFunc: func(_ interface{}) {},
 		},
@@ -64,10 +64,13 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action)
 		klog.Error("external network switch: invalid object type")
 		return fmt.Errorf("invalid object type")
 	}
-	cfg, err := external_network.ParseConfigMap(cm)
+	cfg, live, err := external_network.Load(ctx)
 	if err != nil {
 		klog.Errorf("external network switch: parse configmap error: %v", err)
 		return err
+	}
+	if live == nil || live.UID != cm.UID || live.DeletionTimestamp != nil {
+		return nil
 	}
 	return s.reconcile(ctx, cfg)
 }
@@ -130,6 +133,9 @@ func (s *Subscriber) reconcile(ctx context.Context, cfg *external_network.Switch
 		klog.Errorf("external network switch: get owner user error: %v", err)
 		return err
 	}
+	if ownerUser.Name != constants.Username || ownerUser.DeletionTimestamp != nil || ownerUser.Annotations[constants.UserAnnotationOwnerRole] != constants.RoleOwner {
+		return errors.New("external network switch requires the active owner")
+	}
 	terminusName := userOp.GetUserAnnotation(ownerUser, constants.UserAnnotationTerminusNameKey)
 	acc, err := external_network.GetIntegrationAccount(ctx, ownerUser.Name, terminusName)
 	if err != nil {
@@ -144,7 +150,7 @@ func (s *Subscriber) reconcile(ctx context.Context, cfg *external_network.Switch
 			return err
 		}
 		klog.Infof("external network switch: public dns recover completed")
-		if err := applyReverseProxyExternalOff(ctx, userOp, cfg.Spec.Disabled); err != nil {
+		if err := applyReverseProxyExternalOff(ctx, cfg.Spec.Disabled); err != nil {
 			return err
 		}
 		_, err := external_network.Upsert(ctx, func(sw *external_network.SwitchConfig) error {
@@ -168,7 +174,7 @@ func (s *Subscriber) reconcile(ctx context.Context, cfg *external_network.Switch
 		}
 		if !hasRecord {
 			klog.Infof("external network switch: no public dns record, skipping delete task")
-			if err := applyReverseProxyExternalOff(ctx, userOp, cfg.Spec.Disabled); err != nil {
+			if err := applyReverseProxyExternalOff(ctx, cfg.Spec.Disabled); err != nil {
 				return err
 			}
 			_, err := external_network.Upsert(ctx, func(sw *external_network.SwitchConfig) error {
@@ -212,7 +218,7 @@ func (s *Subscriber) reconcile(ctx context.Context, cfg *external_network.Switch
 	}
 	done, msg := taskResp.AllTasksCompleted()
 	if done {
-		if err := applyReverseProxyExternalOff(ctx, userOp, cfg.Spec.Disabled); err != nil {
+		if err := applyReverseProxyExternalOff(ctx, cfg.Spec.Disabled); err != nil {
 			return err
 		}
 		_, err := external_network.Upsert(ctx, func(sw *external_network.SwitchConfig) error {
@@ -262,61 +268,10 @@ func newRequeueError(err error) error {
 	return &requeueError{err: err}
 }
 
-func upsertReverseProxyConfigExternalOff(ctx context.Context, client kubernetes.Interface, namespace string, off bool) error {
-	cm, err := client.CoreV1().ConfigMaps(namespace).Get(ctx, constants.ReverseProxyConfigMapName, metav1.GetOptions{})
-	isNew := false
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return err
-		}
-		isNew = true
-		cm = &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      constants.ReverseProxyConfigMapName,
-				Namespace: namespace,
-			},
-			Data: map[string]string{},
-		}
-	}
-	if cm.Data == nil {
-		cm.Data = map[string]string{}
-	}
-	want := ""
-	if off {
-		want = settingsv1alpha1.ReverseProxyConfigValueTrue
-	}
-	if cm.Data[settingsv1alpha1.ReverseProxyConfigKeyExternalNetworkOff] == want {
-		return nil
-	}
-	cm.Data[settingsv1alpha1.ReverseProxyConfigKeyExternalNetworkOff] = want
-	if isNew {
-		_, err = client.CoreV1().ConfigMaps(namespace).Create(ctx, cm, metav1.CreateOptions{})
-		return err
-	}
-	_, err = client.CoreV1().ConfigMaps(namespace).Update(ctx, cm, metav1.UpdateOptions{})
-	return err
-}
-
-func applyReverseProxyExternalOff(ctx context.Context, userOp *operator.UserOperator, off bool) error {
-	users, err := userOp.ListUsers()
-	if err != nil {
-		klog.Errorf("external network switch: list users error: %v", err)
-		return err
-	}
+func applyReverseProxyExternalOff(ctx context.Context, off bool) error {
 	kc, err := runtime.NewKubeClientInCluster()
 	if err != nil {
-		klog.Errorf("external network switch: new kube client error: %v", err)
 		return err
 	}
-	kube := kc.Kubernetes()
-
-	for _, u := range users {
-		ns := fmt.Sprintf(constants.UserspaceNameFormat, u.Name)
-		if err := upsertReverseProxyConfigExternalOff(ctx, kube, ns, off); err != nil {
-			klog.Errorf("external network switch: update reverse-proxy-config off=%v in ns=%s error: %v",
-				off, ns, err)
-			return err
-		}
-	}
-	return nil
+	return settingsv1alpha1.SyncExternalNetwork(ctx, kc.Kubernetes(), off)
 }

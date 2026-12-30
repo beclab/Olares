@@ -112,15 +112,20 @@ func Run() error {
 		return fmt.Errorf("failed to add systemenv watcher: %w", err)
 	}
 
-	// external network switch watcher: only owner bfl acts as controller
-	if uop, e := operator.NewUserOperator(); e == nil {
-		if u, e2 := uop.GetUser(""); e2 == nil {
-			if uop.GetUserAnnotation(u, constants.UserAnnotationOwnerRole) == constants.RoleOwner {
-				ens := external_network_switch.NewSubscriber(w)
-				if e3 := w.WatchConfigMap(kube, constants.OSSystemNamespace, constants.ExternalNetworkSwitchConfigMapName, ens.Handler()); e3 != nil {
-					return fmt.Errorf("failed to add external network switch watcher: %w", e3)
-				}
-			}
+	// Only the owner's launcher runs the external DNS controller. Never
+	// silently disable it after a transient startup lookup failure.
+	uop, err := operator.NewUserOperatorWithContext(ctx)
+	if err != nil {
+		return err
+	}
+	user, err := uop.GetUser("")
+	if err != nil {
+		return fmt.Errorf("lookup launcher user: %w", err)
+	}
+	if user.Annotations[constants.UserAnnotationOwnerRole] == constants.RoleOwner {
+		ens := external_network_switch.NewSubscriber(w)
+		if err := w.WatchConfigMap(kube, constants.OSSystemNamespace, constants.ExternalNetworkSwitchConfigMapName, ens.Handler()); err != nil {
+			return fmt.Errorf("failed to add external network switch watcher: %w", err)
 		}
 	}
 	log.Info("start watchers")

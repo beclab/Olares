@@ -258,6 +258,13 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		log.Warn("invalid reverse proxy config, skip configuring", err)
 		return nil
 	}
+	// Reconcile already applied settings on upgrade too. A publication error
+	// retries this watcher without blocking the owner's network setup.
+	defer func() {
+		if err == nil {
+			err = errors.Wrap(publishActivationNetwork(ctx, configurator.kubeClient, configurator.user, conf), "publish tenant network defaults")
+		}
+	}()
 	shouldConfigure := func() bool {
 		if cm.Annotations == nil {
 			return true
@@ -584,11 +591,7 @@ func (conf *ReverseProxyConfig) generateReverseProxyConfigMapData() map[string]s
 }
 
 func GetReverseProxyConfig(ctx context.Context) (*ReverseProxyConfig, error) {
-	return GetReverseProxyConfigFromNamespace(ctx, constants.Namespace)
-}
-
-func GetReverseProxyConfigFromNamespace(ctx context.Context, namespace string) (*ReverseProxyConfig, error) {
-	configData, err := k8sutil.GetConfigMapData(ctx, namespace, constants.ReverseProxyConfigMapName)
+	configData, err := k8sutil.GetConfigMapData(ctx, constants.Namespace, constants.ReverseProxyConfigMapName)
 	if err != nil {
 		return nil, errors.Wrap(err, "error getting configmap")
 	}
@@ -603,15 +606,13 @@ func (conf *ReverseProxyConfig) writeToReverseProxyConfigMap(ctx context.Context
 	// Preserve the external-network-off flag if it already exists in the ConfigMap.
 	// This flag is owned by the owner BFL and must not be modified by frontend APIs.
 	existing, err := k8sutil.GetConfigMapData(ctx, constants.Namespace, constants.ReverseProxyConfigMapName)
-	if err != nil {
-		// if configmap doesn't exist yet, just write the generated config
-		cmData := conf.generateReverseProxyConfigMapData()
-		e := k8sutil.WriteConfigMapData(ctx, constants.Namespace, constants.ReverseProxyConfigMapName, cmData)
-		return errors.Wrap(e, "error writing configmap")
+	if err != nil && !apierrors.IsNotFound(err) {
+		return errors.Wrap(err, "read local reverse proxy config")
 	}
-	offVal, _ := existing[ReverseProxyConfigKeyExternalNetworkOff]
 	cmData := conf.generateReverseProxyConfigMapData()
-	cmData[ReverseProxyConfigKeyExternalNetworkOff] = offVal
+	if off, ok := existing[ReverseProxyConfigKeyExternalNetworkOff]; ok {
+		cmData[ReverseProxyConfigKeyExternalNetworkOff] = off
+	}
 	e := k8sutil.WriteConfigMapData(ctx, constants.Namespace, constants.ReverseProxyConfigMapName, cmData)
 	return errors.Wrap(e, "error writing configmap")
 }
