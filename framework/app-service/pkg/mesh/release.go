@@ -57,7 +57,12 @@ func bindInstaller(ctx context.Context, c client.Client, ns *core.Namespace, rol
 	var live rbac.RoleBinding
 	err := c.Get(ctx, client.ObjectKeyFromObject(&want), &live)
 	if apierrors.IsNotFound(err) {
-		return c.Create(ctx, &want)
+		// The installer and namespace reconciler can create the same binding.
+		// Verify the winner against this namespace UID and the exact subjects.
+		if err = c.Create(ctx, &want); !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		err = c.Get(ctx, client.ObjectKeyFromObject(&want), &live)
 	}
 	if err != nil {
 		return err

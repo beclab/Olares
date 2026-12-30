@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -99,15 +100,8 @@ func installShared(ctx context.Context, c client.Client, cfg *appcfg.Application
 		return err
 	}
 	if create {
-		ns.ObjectMeta = meta.ObjectMeta{Name: name, Labels: labels, Annotations: map[string]string{sharedInstall: string(pin)}}
+		ns.ObjectMeta = meta.ObjectMeta{Name: name, Labels: maps.Clone(labels), Annotations: map[string]string{sharedInstall: string(pin)}}
 		mesh.SecureSharedNamespace(&ns)
-	} else if ns.DeletionTimestamp != nil || ns.Annotations[sharedInstall] != string(pin) {
-		return errPrivateRelease
-	}
-	for k, v := range labels {
-		if ns.Labels[k] != v {
-			return errPrivateRelease
-		}
 	}
 	// Resolve the original manager before creating any receiver resources.
 	var manager app.ApplicationManager
@@ -124,8 +118,7 @@ func installShared(ctx context.Context, c client.Client, cfg *appcfg.Application
 			return err
 		}
 	}
-	if ns.Annotations[managerPin] != string(manager.UID) || ns.UID == "" ||
-		ns.Annotations[mesh.LinkerdInjectAnnotation] != "enabled" || ns.Annotations[mesh.NativeSidecarAnnotation] != "true" {
+	if !validSharedNamespace(&ns, labels, pin, manager.UID) {
 		return errPrivateRelease
 	}
 	if len(cfg.Entrances) == 0 {
@@ -138,7 +131,40 @@ func installShared(ctx context.Context, c client.Client, cfg *appcfg.Application
 	if err != nil {
 		return err
 	}
-	return provisionPrivate(ctx, c, &ns, &manager, base.OwnerUID, auth, keys, pin)
+	if err := provisionPrivate(ctx, c, &ns, &manager, base.OwnerUID, auth, keys, pin); err != nil {
+		return err
+	}
+	return publishSharedEntry(ctx, c, &ns, labels, pin, manager.UID)
+}
+
+func validSharedNamespace(ns *core.Namespace, labels map[string]string, pin, manager types.UID) bool {
+	for k, v := range labels {
+		if ns.Labels[k] != v {
+			return false
+		}
+	}
+	return ns.UID != "" && ns.DeletionTimestamp == nil && ns.Annotations[sharedInstall] == string(pin) &&
+		ns.Annotations[managerPin] == string(manager) && ns.Annotations[mesh.LinkerdInjectAnnotation] == mesh.LinkerdInjectEnabled &&
+		ns.Annotations[mesh.NativeSidecarAnnotation] == "true"
+}
+
+// Namespace and network controllers label newly created namespaces in
+// parallel. Retry only the final publication, never the Helm installation.
+func publishSharedEntry(ctx context.Context, c client.Client, ns *core.Namespace, labels map[string]string, pin, manager types.UID) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var live core.Namespace
+		if err := c.Get(ctx, client.ObjectKeyFromObject(ns), &live); err != nil {
+			return err
+		}
+		if live.UID != ns.UID || live.Status.Phase != core.NamespaceActive || !validSharedNamespace(&live, labels, pin, manager) {
+			return errPrivateRelease
+		}
+		if live.Labels[entryNamespaceLabel] == "true" {
+			return nil
+		}
+		live.Labels[entryNamespaceLabel] = "true"
+		return c.Update(ctx, &live)
+	})
 }
 
 // Provision entry access independently of the namespace network plan.
@@ -182,14 +208,7 @@ func provisionPrivate(ctx context.Context, c client.Client, ns *core.Namespace, 
 	}}); err != nil {
 		return err
 	}
-	if err := ensurePrivateObject(ctx, c, &core.ConfigMap{ObjectMeta: obj(entryControl, name)}); err != nil {
-		return err
-	}
-	if ns.Labels[entryNamespaceLabel] == "true" {
-		return nil
-	}
-	ns.Labels[entryNamespaceLabel] = "true"
-	return c.Update(ctx, ns)
+	return ensurePrivateObject(ctx, c, &core.ConfigMap{ObjectMeta: obj(entryControl, name)})
 }
 
 func bindPrivateRole(ctx context.Context, c client.Client, id meta.ObjectMeta, rules []rbac.PolicyRule) error {
@@ -214,9 +233,20 @@ func ensurePrivateObject(ctx context.Context, c client.Client, want client.Objec
 		return err
 	}
 	conflict := fmt.Errorf("foreign shared registration %s", want.GetName())
+	// Failed installs remove the workload namespace but retain the manager.
+	// Only its cross-namespace objects may follow a new namespace UID. All
+	// other pins, owner references, rules and subjects must still match.
+	pins := want.GetAnnotations()
+	current := live.GetAnnotations()
+	rebind := pins[keysPin] != "" && pins[namespacePin] != "" && current[namespacePin] != "" &&
+		current[namespacePin] != pins[namespacePin] && (want.GetNamespace() == authNamespace || want.GetNamespace() == entryControl)
+	if rebind {
+		current = maps.Clone(current)
+		current[namespacePin] = pins[namespacePin]
+	}
 	if live.GetUID() == "" || live.GetDeletionTimestamp() != nil ||
 		!reflect.DeepEqual(live.GetOwnerReferences(), want.GetOwnerReferences()) ||
-		!maps.Equal(live.GetAnnotations(), want.GetAnnotations()) {
+		!maps.Equal(current, pins) {
 		return conflict
 	}
 	switch o := want.(type) {
@@ -234,8 +264,19 @@ func ensurePrivateObject(ctx context.Context, c client.Client, want client.Objec
 			return conflict
 		}
 	case *core.ConfigMap:
+		if rebind {
+			// Listener approvals are valid only for the previous namespace.
+			cm := live.(*core.ConfigMap)
+			cm.Data, cm.BinaryData = nil, nil
+		}
 	default:
 		return conflict
+	}
+	if rebind {
+		live.SetAnnotations(current)
+		if err := c.Update(ctx, live); err != nil {
+			return err
+		}
 	}
 	want.SetUID(live.GetUID())
 	return nil
