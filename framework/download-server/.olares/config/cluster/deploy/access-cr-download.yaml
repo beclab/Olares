@@ -176,7 +176,7 @@ spec:
         - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
     - name: download-read-node
       method: GET
-      path: '^/api/download/(list|unfinished|info/[0-9]+)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      path: '^/api/download/(list|unfinished|info/[0-9]+)/([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$'
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
