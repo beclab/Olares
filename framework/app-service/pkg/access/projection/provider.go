@@ -27,7 +27,10 @@ func (w Worker) provider(ctx context.Context, plan *Installation, mesh *Output) 
 	out := providerRoutes(control, nodes)
 	for _, l := range plan.Listeners {
 		if l.Namespace == "os-framework" && l.Port == 9091 && len(l.Selector) == 1 && l.Selector["app"] == "authelia-backend" {
-			return append(out, w.tokenVerification(ctx, l, nodes, plan.probes...)...), nil
+			out = append(out, w.tokenVerification(ctx, l, nodes, plan.probes...)...)
+		}
+		if l.Namespace == "os-framework" && l.Port == 18080 && len(l.Selector) == 1 && l.Selector["app"] == "system-provider" {
+			out = append(out, w.searchSources(ctx)...)
 		}
 	}
 	return out, nil
@@ -168,4 +171,50 @@ func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.N
 			routeAuthorization(l.Namespace, name, readyRoute, "NetworkAuthentication"))
 	}
 	return routes
+}
+
+// Search3's clients send plain HTTP. Bind the two source queries to the
+// running Pods of this Helm deployment, never to the shared os-internal SA.
+// A missing or changing deployment withdraws only these two queries.
+func (w Worker) searchSources(ctx context.Context) []unstructured.Unstructured {
+	const ns, name = "os-framework", "search3-sources"
+	k := w.Registry.Client
+	dep, err := k.AppsV1().Deployments(ns).Get(ctx, "search3", meta.GetOptions{})
+	if err != nil || dep.UID == "" || dep.DeletionTimestamp != nil || !helmOwned(dep, ns, ns) ||
+		dep.Spec.Template.Labels["app"] != "search3" || dep.Spec.Template.Spec.ServiceAccountName != "os-internal" {
+		return nil
+	}
+	pods, err := k.CoreV1().Pods(ns).List(ctx, meta.ListOptions{LabelSelector: "app=search3"})
+	if err != nil || pods.Continue != "" || pods.RemainingItemCount != nil && *pods.RemainingItemCount != 0 {
+		return nil
+	}
+	cidrs := map[string]bool{}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		ref := meta.GetControllerOf(pod)
+		if pod.UID == "" || pod.DeletionTimestamp != nil || pod.Spec.HostNetwork || pod.Status.Phase != core.PodRunning ||
+			pod.Spec.ServiceAccountName != "os-internal" || ref == nil || ref.Kind != "ReplicaSet" || ref.UID == "" {
+			continue
+		}
+		rs, err := k.AppsV1().ReplicaSets(ns).Get(ctx, ref.Name, meta.GetOptions{})
+		if err != nil || rs.UID != ref.UID || rs.DeletionTimestamp != nil || !meta.IsControlledBy(rs, dep) {
+			continue
+		}
+		for _, ip := range pod.Status.PodIPs {
+			addHost(cidrs, ip.IP)
+		}
+	}
+	if len(cidrs) == 0 {
+		return nil
+	}
+	parent := object{"group": policyGroup, "kind": "Server", "name": name}
+	server := resource(policyGroup+"/v1beta3", "Server", ns, name, object{
+		"port": int64(18081), "accessPolicy": "deny", "proxyProtocol": "unknown",
+		"podSelector": object{"matchLabels": object{"app": "system-provider"}},
+	})
+	rule := object{"matches": []any{
+		object{"method": "GET", "path": object{"type": "Exact", "value": "/app-store/api/v2/market/search"}},
+		object{"method": "POST", "path": object{"type": "Exact", "value": "/api/search/sync_search/"}},
+	}}
+	return append([]unstructured.Unstructured{server}, authorizedRoute(ns, parent, name, "NetworkAuthentication", rule, object{"networks": networksFor(cidrs)})...)
 }

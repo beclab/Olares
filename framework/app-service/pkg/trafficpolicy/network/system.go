@@ -79,6 +79,29 @@ func systemPolicies(ns *core.Namespace, nodes *core.NodeList) ([]net.NetworkPoli
 			unmeshed(&out[i])
 		}
 	}
+	if ns.Name == "os-framework" {
+		// Search3 cannot authenticate callers. Only its meshed provider may
+		// reach the legacy HTTP server, even from within os-framework.
+		out[0].Spec.PodSelector.MatchExpressions = append(out[0].Spec.PodSelector.MatchExpressions,
+			meta.LabelSelectorRequirement{Key: "app", Operator: meta.LabelSelectorOpNotIn, Values: []string{"search3"}})
+		provider := meshed(selector{"app": "system-provider"})
+		search := selector{"app": "search3"}
+		for _, route := range []struct {
+			name     string
+			from, to selector
+			port     int32
+		}{
+			{"search3-backend", provider, search, 8080},
+			{"search3-sources", search, provider, 18081},
+		} {
+			p := policy(ns, route.name, route.to)
+			p.Spec.Ingress = []net.NetworkPolicyIngressRule{{
+				From:  []net.NetworkPolicyPeer{{PodSelector: &meta.LabelSelector{MatchLabels: route.from}}},
+				Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, route.port)},
+			}}
+			out = append(out, p)
+		}
+	}
 	if ns.Name == "os-framework" && len(hosts) > 0 {
 		verify := policy(ns, "auth-token-verify-node", meshed(selector{"app": "authelia-backend"}))
 		verify.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: hosts, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 9091)}}}

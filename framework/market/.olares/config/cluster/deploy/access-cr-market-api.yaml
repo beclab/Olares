@@ -55,6 +55,7 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
     - name: market-desktop-system-status
       method: GET
       path: '/app-store/api/v2/settings/system-status'
@@ -226,6 +227,7 @@ spec:
       - market-directory-list
       - market-directory-archive
       - provider-applications
+      - market-desktop-read-search
       - provider-install
       - provider-upgrade
       - provider-uninstall

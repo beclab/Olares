@@ -257,6 +257,10 @@ spec:
         ports:
         - containerPort: 8080
         env:
+        - name: MARKET_SERVICE_URL
+          value: http://search3-mesh.os-framework:18081
+        - name: FILES_SERVICE_URL
+          value: http://search3-mesh.os-framework:18081
         - name: NODE_IP
           valueFrom:
             fieldRef:

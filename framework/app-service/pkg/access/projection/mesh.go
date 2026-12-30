@@ -155,7 +155,7 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		switch {
 		case g.Match.Path == tenantDevices:
 			shared.Namespace, shared.Account = "os-gateway", "app-gateway-proxy"
-		case g.Listener.Selector["app"] == "download" && g.Listener.Port == 8080:
+		case g.Listener.Port == 8080 && (g.Listener.Selector["app"] == "download" || g.Listener.Selector["app"] == "appstore"):
 			shared.Namespace, shared.Account = "os-framework", "provider-sa"
 		default:
 			continue
