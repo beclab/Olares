@@ -63,7 +63,7 @@ rules:
     verbs: [bind]
   - apiGroups: [app.bytetrade.io]
     resources: [imagemanagers/status]
-    verbs: [update]
+    verbs: [update, patch]
   # A CPU transition and uninstall also remove previously allocated GPU bindings.
   - apiGroups: ["gpu.bytetrade.io"]
     resources: [gpubindings]
