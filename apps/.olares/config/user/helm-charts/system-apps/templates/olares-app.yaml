@@ -473,6 +473,22 @@ spec:
                       proxy_send_timeout 1800s;
                   }'
               add_site_routes settings 86 '
+                  error_page 419 = @headscale_policy;
+                  if ($settings_headscale_policy) { return 419; }
+                  location @headscale_policy {
+                      if ($request_uri != $uri) { return 400; }
+                      if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+                      if ($http_x_bfl_user != {{ .Values.bfl.username | quote }}) { return 403; }
+                      if ($settings_access_token = "") { return 401; }
+                      client_max_body_size 64k;
+                      proxy_pass_request_headers off;
+                      proxy_set_header X-Bfl-User $http_x_bfl_user;
+                      proxy_set_header X-Authorization $settings_access_token;
+                      proxy_set_header Content-Type $content_type;
+                      proxy_set_header l5d-require-id app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+                      rewrite ^ /app-service/v1$uri break;
+                      proxy_pass http://app-service.os-framework.svc.cluster.local:6755;
+                  }
                   error_page 418 = @files_read;
                   if ($files_settings_read) { return 418; }
                   location @files_read {
@@ -999,6 +1015,18 @@ data:
         map "$request_method:$uri" $files_settings_read {
             default 0;
             ~^(GET|HEAD):/api/(resources|preview)/ 1;
+        }
+        # Only the policy APIs use the desktop receiver. Keep node and key
+        # management on the existing Settings and Vault path.
+        map "$request_method:$uri" $settings_headscale_policy {
+            default 0;
+            ~^GET:/headscale/(olares-users|policy/(exit-users|lan-groups))$ 1;
+            ~^(GET|PUT):/headscale/policy/subnet-router/(routes|access)$ 1;
+            ~^(PUT|DELETE):/headscale/policy/(exit-users|lan-groups)/[a-zA-Z0-9_~-][a-zA-Z0-9_.~-]*$ 1;
+        }
+        map $http_x_authorization $settings_access_token {
+            "" $cookie_auth_token;
+            default $http_x_authorization;
         }
         # Multipart forms can cross origins without a preflight. HTTP LAN clients may omit Fetch Metadata.
         map "$http_sec_fetch_site:$http_origin:$http_host" $market_upload_origin {
