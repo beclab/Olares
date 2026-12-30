@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, 故障排查, 网关, Gateway API, 常见问题
-app_version: "2.0.0"
+app_version: "3.0.0"
 doc_version: "1.0"
 doc_updated: "2026-12-25"
 ---

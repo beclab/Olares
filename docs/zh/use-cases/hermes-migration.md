@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Hermes Agent (Legacy), Lares, Olares CLI, 数据迁移, 聊天记录, 备份, 回退
-app_version: "2.0.0"
+app_version: "3.0.0"
 doc_version: "1.0"
 doc_updated: "2026-12-28"
 ---
@@ -24,8 +24,8 @@ Hermes Agent 1.0 在设计上做了重大调整，部分变更与旧版不兼容
 
 ## 前提条件
 
-- 旧版应用（chart 1.x.x）中有你要迁移的数据。根据安装版本的不同，旧版应用在应用市场中可能显示为 **Hermes Agent** 或 **Hermes Agent (Legacy)**。
-- 你已[安装新版 **Hermes Agent**](hermes.md#安装-hermes-agent)（chart 2.x.x），并至少打开过一次该应用。
+- **Hermes Agent (Legacy)**（chart 2.x.x）中有你要迁移的数据。更早的旧版应用（chart 1.x.x）在应用市场中可能仍显示为 **Hermes Agent**。
+- 你已[安装新版 **Hermes Agent**](hermes.md#安装-hermes-agent)（chart 3.x.x），并至少打开过一次该应用。
 - 新旧两个应用已安装在同一台 Olares 设备上。迁移不支持克隆应用。
 - 当前 Olares 账号能管理这两个应用，并有权访问它们的文件和设置。
 - 旧版参与迁移的 `Data/hermesagent/home/` 目录中，文件和文件夹总数不超过 20,000 个，压缩前和压缩后的大小都不超过 1 GiB。
