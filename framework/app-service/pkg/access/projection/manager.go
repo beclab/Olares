@@ -17,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -39,22 +38,10 @@ type Worker struct {
 	swept                    *sync.Map
 }
 
-func Register(mgr ctrl.Manager, mesh dynamic.Interface, installation, executor types.UID, automatic bool, sources map[string]types.UID, tenants func(context.Context) (map[string]types.UID, error)) error {
-	// Reuse the Mesh client used for takeover. Declarations and status share
-	// a separate budget so bursts of Mesh writes cannot exhaust it.
-	if mesh == nil {
-		return errors.New("missing mesh client")
+func Register(mgr ctrl.Manager, mesh dynamic.Interface, r access.RequestReconciler, sources map[string]types.UID, tenants func(context.Context) (map[string]types.UID, error)) error {
+	if mesh == nil || r.Registry.Dynamic == nil || r.Registry.Client == nil {
+		return errors.New("missing projection client")
 	}
-	cfg, httpClient := mgr.GetConfig(), mgr.GetHTTPClient()
-	d, err := dynamic.NewForConfigAndClient(cfg, httpClient)
-	if err != nil {
-		return err
-	}
-	k, err := kubernetes.NewForConfigAndClient(cfg, httpClient)
-	if err != nil {
-		return err
-	}
-	r := access.RequestReconciler{Registry: access.Registry{Client: k, Dynamic: d}, Installation: installation, Executor: executor, Automatic: automatic}
 	req := new(unstructured.Unstructured)
 	req.SetAPIVersion(access.Group + "/" + access.Version)
 	req.SetKind("AppAccessRequest")

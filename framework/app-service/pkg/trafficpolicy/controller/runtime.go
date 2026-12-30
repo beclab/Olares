@@ -141,16 +141,22 @@ func (c *Controller) affected(ctx context.Context, obj client.Object) []reconcil
 	return requests
 }
 
-const networkWorkers = 4
+const (
+	networkWorkers = 4
+	// The manager can create a separate REST client per resource type.
+	// Smaller per-client bursts reduce simultaneous reads during startup.
+	networkBurst    = 20
+	projectionBurst = 80
+)
 
 // Every NetworkPolicy mutation revalidates live namespace and executor identities.
 // Give TPC clients room for bootstrap without overriding caller limits.
-func controllerConfig(cfg *rest.Config) *rest.Config {
+func controllerConfig(cfg *rest.Config, burst int) *rest.Config {
 	out := rest.CopyConfig(cfg)
 	if out.RateLimiter == nil && out.QPS == 0 {
 		out.QPS = 40
 		if out.Burst == 0 {
-			out.Burst = 80
+			out.Burst = burst
 		}
 	}
 	return out
@@ -176,8 +182,8 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			scoped[req] = cache.ByObject{Namespaces: map[string]cache.Config{Control: {}}}
 		}
 	}
-	cfg = controllerConfig(cfg)
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+	networkCfg := controllerConfig(cfg, networkBurst)
+	mgr, err := ctrl.NewManager(networkCfg, ctrl.Options{
 		LeaderElection: true, LeaderElectionID: network.Executor, LeaderElectionNamespace: Control,
 		HealthProbeBindAddress: ":8081", Metrics: server.Options{BindAddress: "0"},
 		Cache: cache.Options{ByObject: scoped},
@@ -216,15 +222,22 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 				return err
 			}
 		}
-		live, err := client.New(cfg, client.Options{Scheme: sc})
+		live, err := client.New(networkCfg, client.Options{Scheme: sc, HTTPClient: mgr.GetHTTPClient()})
 		if err != nil {
 			return err
 		}
-		k, err := kubernetes.NewForConfig(cfg)
+		// Share the transport. Keep distinct rate limits for workload verification,
+		// Mesh writes (including takeover) and access declarations/status.
+		projectionCfg := controllerConfig(cfg, projectionBurst)
+		k, err := kubernetes.NewForConfigAndClient(projectionCfg, mgr.GetHTTPClient())
 		if err != nil {
 			return err
 		}
-		d, err := dynamic.NewForConfig(cfg)
+		mesh, err := dynamic.NewForConfigAndClient(projectionCfg, mgr.GetHTTPClient())
+		if err != nil {
+			return err
+		}
+		declarations, err := dynamic.NewForConfigAndClient(projectionCfg, mgr.GetHTTPClient())
 		if err != nil {
 			return err
 		}
@@ -237,7 +250,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			if prior, _ := c.status.swept.Load(ns); prior == revision {
 				return nil
 			}
-			store := projection.Store{Client: d, Namespace: ns, UID: t.UID, Installation: installation, Check: func(ctx context.Context) error { return c.check(ctx, cm, t) }}
+			store := projection.Store{Client: mesh, Namespace: ns, UID: t.UID, Installation: installation, Check: func(ctx context.Context) error { return c.check(ctx, cm, t) }}
 			if err := store.PruneLegacy(ctx); err != nil {
 				return err
 			}
@@ -265,7 +278,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			return "", err
 		}
 		c.activation = func(ctx context.Context, in network.Inputs, owner types.UID, open bool) (bool, error) {
-			return network.SyncWizard(ctx, k, d, in, installation, owner, open)
+			return network.SyncWizard(ctx, k, mesh, in, installation, owner, open)
 		}
 		c.enroll = func(ctx context.Context, t network.Binding) error {
 			return routecontrol.EnrollSystem(ctx, live, t.Namespace, installation, t.Owner)
@@ -273,7 +286,11 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		c.stage = func(ctx context.Context, cm *core.ConfigMap) error {
 			return routecontrol.StagePrivate(ctx, live, cm, installation)
 		}
-		if err := projection.Register(mgr, d, installation, account, mode == "automatic", c.release.namespaces, c.meshTenants); err != nil {
+		requests := access.RequestReconciler{
+			Registry:     access.Registry{Client: k, Dynamic: declarations},
+			Installation: installation, Executor: account, Automatic: mode == "automatic",
+		}
+		if err := projection.Register(mgr, mesh, requests, c.release.namespaces, c.meshTenants); err != nil {
 			return err
 		}
 	}
