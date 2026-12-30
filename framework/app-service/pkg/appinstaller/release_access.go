@@ -23,6 +23,11 @@ func (h *HelmOps) PrepareReleaseAccess(name string) error {
 	if apierrors.IsNotFound(err) {
 		ns = *mesh.NewReleaseNamespace(name, h.app.AppName, h.app.OwnerName, "")
 		err = c.Create(h.ctx, &ns)
+		if apierrors.IsAlreadyExists(err) {
+			// AppEnv or an overlapping retry won creation. Only trust persisted labels.
+			ns = core.Namespace{}
+			err = c.Get(h.ctx, client.ObjectKey{Name: name}, &ns)
+		}
 	}
 	if err != nil {
 		return err

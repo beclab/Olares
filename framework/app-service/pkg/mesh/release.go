@@ -45,7 +45,56 @@ func BindRelease(ctx context.Context, c client.Client, ns *core.Namespace, app, 
 	if owner == "" || ns.UID == "" || ns.DeletionTimestamp != nil || !application && !tenant || ns.Labels["bytetrade.io/ns-owner"] != "" && ns.Labels["bytetrade.io/ns-owner"] != owner {
 		return errors.New("unverified release namespace")
 	}
-	return bindInstaller(ctx, c, ns, "olares-application-releases")
+	if err := bindInstaller(ctx, c, ns, "olares-application-releases"); err != nil || !application {
+		return err
+	}
+	role := chartRole(ns, app, owner)
+	if role == "" {
+		return nil
+	}
+	return bindInstaller(ctx, c, ns, role)
+}
+
+// chartRole selects only the permissions delegated by existing charts.
+// Unknown releases and user-space namespaces retain history access only.
+func chartRole(ns *core.Namespace, app, owner string) string {
+	shared := ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue
+	if shared {
+		// Upgraded Shared namespaces have a network enrollment pinned to
+		// their generation, but no entry annotation. Never replace a stale pin.
+		pin, hasEntry := ns.Annotations[SharedInstallationAnnotation]
+		if !hasEntry && ns.Labels["access.olares.io/network-uid"] == string(ns.UID) {
+			pin = ns.Annotations["access.olares.io/network-installation"]
+		}
+		if ns.Name != app+"-shared" || pin == "" ||
+			ns.Labels[security.NamespaceOwnerLabel] != owner || ns.Labels[security.NamespaceSharedLabel] != "true" {
+			return ""
+		}
+		switch app {
+		case "router":
+			return "olares-chart-router"
+		case "openbot", "speachesv3", "unbound", "whisperservicev3", "whisperwebuiv3":
+			return "olares-chart-terminal"
+		}
+		return ""
+	}
+	switch app {
+	case "mariadb", "minio", "mongodb", "mysql", "rabbitmq":
+		if ns.Name == app+"-middleware" {
+			return "olares-chart-middleware"
+		}
+	case "jupyterhub":
+		if ns.Name == app+"-"+owner {
+			return "olares-chart-jupyterhub"
+		}
+	case "agentj", "claudecode", "clawdbot", "codex", "context7", "goose", "hermesagent",
+		"isaaclab", "mempalace", "minecraft", "nemoclaw", "opencode", "palworld",
+		"paperclip", "pool", "tradingagents", "valheim":
+		if ns.Name == app+"-"+owner {
+			return "olares-chart-terminal"
+		}
+	}
+	return ""
 }
 
 // BindTenantInputs grants no Helm history or Secret enumeration in user-system.
