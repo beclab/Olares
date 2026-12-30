@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Hindsight, Hermes Agent, 长期记忆, 自托管, 记忆库, 保存记忆, 检索记忆
 app_version: "0.0.17"
-doc_version: "1.1"
-doc_updated: "2026-11-18"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -19,6 +19,8 @@ doc_updated: "2026-11-18"
 Hindsight 是开源的智能体记忆服务，让 AI 在不同对话中记住并使用之前的信息。记忆保存在你的 Olares 设备上，Hindsight 通过 Router 调用模型来整理和检索记忆。
 
 本文以 Hermes Agent 为例，介绍如何保存信息、在新对话中检索记忆，以及控制何时保存记忆。
+
+本文的 Hermes 操作适用于 **Hermes Agent (Legacy)**。独立的 Hermes CLI 和 Hermes Dashboard 入口以及 `hermesagent/home` 目录都属于旧版应用。
 
 ## 学习目标
 
@@ -32,7 +34,7 @@ Hindsight 是开源的智能体记忆服务，让 AI 在不同对话中记住并
 
 - 一台运行 Olares 1.12.7 或更高版本、具有足够磁盘空间和内存的 Olares 设备。
 - 能够访问 [Router](olares-router.md)，用于连接本地模型。
-- 已安装并配置 [Hermes Agent](hermes.md)，能够正常对话。
+- 已安装并配置 [Hermes Agent (Legacy)](hermes-legacy.md)，能够正常对话。
 - 以下模型：
 
   | 模型类型 | 模型 | 获取方式 |
@@ -343,6 +345,6 @@ Hindsight 需要提取事实、计算嵌入向量，并在后台整理记忆。�
 
 ## 了解更多
 
-- [Hermes Agent](hermes.md)：配置智能体及其模型连接。
+- [Hermes Agent (Legacy)](hermes-legacy.md)：配置智能体及其模型连接。
 - [Olares Router](olares-router.md)：配置模型路由，了解认证方式。
 - [Hindsight 文档](https://hindsight.vectorize.io/)：了解记忆库、集成方式和 API 功能。

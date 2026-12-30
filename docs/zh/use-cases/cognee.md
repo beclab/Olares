@@ -8,8 +8,8 @@ head:
     - name: keywords
       content: "Olares, Cognee, 自托管, 知识图谱, 文档, 搜索"
 app_version: "0.0.17"
-doc_version: "1.0"
-doc_updated: "2026-11-06"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -159,6 +159,8 @@ Cognee 将文档转化为相互关联、可供你和 AI 代理回忆的知识。
 4. 将答案和返回的原文与你添加的原始文档对照。
 
 ### 连接 Hermes Agent
+
+以下步骤适用于 [Hermes Agent (Legacy)](hermes-legacy.md)。新版 Hermes Agent 使用不同的数据目录和终端入口。
 
 1. 打开 Files，进入 **Data** > **hermesagent** > **home**。
 2. 双击 `config.yaml`，点击右上角的编辑图标。

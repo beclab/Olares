@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, wger, 训练日志, 体重, 营养记录, MCP, Lares, Hermes Agent, 自托管"
 app_version: "0.0.10"
-doc_version: "1.3"
-doc_updated: "2026-11-18"
+doc_version: "1.4"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -149,7 +149,7 @@ wger 将训练计划、训练日志、身体测量和营养记录集中在一款
 这个预览版连接始终访问 wger 的 `admin` 账号，与客户端使用的 wger 账号无关。要查询上面创建的记录，请将它们保存在 `admin` 账号中。持有 MCP 令牌的人可以访问该账号的记录及已开放的新增工具。
 :::
 
-先完成 [Lares 设置](lares.md#开始使用)或 [Hermes Agent 设置](hermes.md#配置-hermes-agent)，并确保 [Router](olares-router.md) 中有可用的聊天模型。
+先完成 [Lares 设置](lares.md#准备模型)或 [Hermes Agent (Legacy) 设置](hermes-legacy.md#配置-hermes-agent)，并确保 [Router](olares-router.md) 中有可用的聊天模型。
 
 ### 获取连接信息
 
@@ -191,6 +191,8 @@ wger 将训练计划、训练日志、身体测量和营养记录集中在一款
 </template>
 <template #Hermes-Agent>
 
+以下配置仅适用于 **Hermes Agent (Legacy)**。如果同时安装了两个版本，修改此文件只会影响旧版应用。
+
 1. 在文件管理器中打开 **Data** > **hermesagent** > **home**，备份 `config.yaml`。
 2. 在 `mcp_servers` 下添加以下 `wger_lab` 配置。将 `WGER_MCP_ENDPOINT` 和 `WGER_MCP_TOKEN` 替换为刚获取的值，保留 Endpoint 后面的 `/mcp`。保留现有的服务器和模型设置；如果文件中已有 `mcp_servers`，请将条目添加到该键下，不要重复创建。
 
@@ -217,7 +219,7 @@ wger 将训练计划、训练日志、身体测量和营养记录集中在一款
            - log_body_weight
    ```
 
-3. 保存文件。如果使用[终端聊天](hermes.md#与-hermes-agent-对话)，请在当前会话中输入 `/exit`，再运行 `hermes`，加载新连接。
+3. 保存文件。如果使用[终端聊天](hermes-legacy.md#与-hermes-agent-对话)，请在当前会话中输入 `/exit`，再运行 `hermes`，加载新连接。
 4. 每次发送一个请求，并在会话中查看 wger 工具返回的结果。
 
 </template>

@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, MemPalace, AI 记忆, MCP, Hermes Agent, OpenClaw, 语义搜索, 本地记忆
 app_version: "0.0.12"
-doc_version: "1.1"
-doc_updated: "2026-11-18"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # 使用 MemPalace 在不同 AI Agent 之间共享项目记忆
@@ -31,7 +31,7 @@ MemPalace 是面向 AI Agent 的本地记忆服务。它按原文保存笔记和
 
 如需借助 AI Agent 整理和查找项目信息，请在阅读相应章节前配置好以下应用：
 
-- **Hermes Agent：** 按照 [Hermes Agent 配置指南](hermes.md#配置-hermes-agent)完成配置，并选择 Router 的 `default-chat` 模型。
+- **Hermes Agent (Legacy)：** 按照[旧版配置指南](hermes-legacy.md#配置-hermes-agent)完成配置，并选择 Router 的 `default-chat` 模型。
 - **OpenClaw：** 按照 [OpenClaw 配置指南](openclaw.md#初始化-openclaw)完成配置，使用 OpenClaw 2026.10.5 或更高版本，并选择 Router 的 `default-chat` 模型。
 
 ## MemPalace 如何组织记忆
@@ -112,6 +112,8 @@ MemPalace 将保存的文本分为三个层级：
    ![从 MemPalace MCP 入口复制 Endpoint](/images/manual/use-cases/mempalace-endpoint.png#bordered)
 
 ### 在 Hermes 中添加连接
+
+以下配置仅适用于 **Hermes Agent (Legacy)**。如果同时安装了两个版本，修改此文件只会影响旧版应用。
 
 1. 打开 Olares Files，找到 **Data** > **hermesagent** > **home** > `config.yaml`。
 2. 点击 <i class="material-symbols-outlined">edit_square</i> 进入编辑。

@@ -11,9 +11,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes, Hermes Agent, Webapp, delegation, local models, Discord bot, self-hosted
-app_version: "1.3.51"
-doc_version: "3.5"
-doc_updated: "2026-12-25"
+app_version: "2.0.5"
+doc_version: "3.6"
+doc_updated: "2026-12-30"
 ---
 
 # Set up Hermes Agent (Legacy) on Olares
@@ -24,6 +24,8 @@ In Olares, you can use the built-in skills that allow your agent to manage your 
 
 :::warning This guide covers the legacy app
 In Market, the legacy app appears as **Hermes Agent (Legacy)** (chart 2.x.x). Earlier versions of the legacy app (chart 1.x.x) may still appear as **Hermes Agent**.
+
+If you used an early 2.x test build, back up your test profile before updating. The update does not restore that profile to the original data directory.
 
 To accommodate breaking changes in Hermes Agent 1.0, Olares redesigned how it deploys Hermes Agent. You can't upgrade the legacy app in place.
 

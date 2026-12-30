@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, MemPalace, AI memory, MCP, Hermes Agent, OpenClaw, semantic search, local memory
 app_version: "0.0.12"
-doc_version: "1.1"
-doc_updated: "2026-11-18"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Share project memory across AI agents with MemPalace
@@ -31,7 +31,7 @@ This guide follows a fictional kitchen renovation project called Lakeview. You w
 
 To make project information easier to organize and find with AI agents, set up these apps before following their sections:
 
-- **Hermes Agent:** Follow the [Hermes Agent setup guide](hermes.md#configure-hermes-agent) and select Router's `default-chat` model.
+- **Hermes Agent (Legacy):** Follow the [legacy setup guide](hermes-legacy.md#configure-hermes-agent) and select Router's `default-chat` model.
 - **OpenClaw:** Follow the [OpenClaw setup guide](openclaw.md#initialize-openclaw) with OpenClaw 2026.10.5 or later, using Router's `default-chat` model.
 
 ## How MemPalace organizes memory
@@ -112,6 +112,8 @@ You can use Hermes CLI without a messaging channel. This section shows Hermes re
    ![Copy the Endpoint from the MemPalace MCP entrance](/images/manual/use-cases/mempalace-endpoint.png#bordered)
 
 ### Add the connection in Hermes
+
+The configuration below applies to **Hermes Agent (Legacy)** only. If both apps are installed, editing this file changes only the legacy app.
 
 1. Open Olares Files and locate **Data** > **hermesagent** > **home** > `config.yaml`.
 2. Click <i class="material-symbols-outlined">edit_square</i> to edit.

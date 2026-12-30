@@ -8,8 +8,8 @@ head:
     - name: keywords
       content: "Olares, Cognee, self-hosted, knowledge graph, documents, search"
 app_version: "0.0.17"
-doc_version: "1.0"
-doc_updated: "2026-11-06"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Turn documents into memory your AI can recall
@@ -155,6 +155,8 @@ Register Cognee as an MCP server in Lares, then ask a question that uses the `re
 4. Compare the answer and the returned source text with the original documents you added.
 
 ### Connect Hermes Agent
+
+These steps use [Hermes Agent (Legacy)](hermes-legacy.md). The new Hermes Agent uses a different data directory and terminal.
 
 1. Open Files and go to **Data** > **hermesagent** > **home**.
 2. Double-click `config.yaml` and click the edit icon in the upper-right corner.

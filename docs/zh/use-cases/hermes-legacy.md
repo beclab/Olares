@@ -11,9 +11,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, 旧版, Hermes Webapp, 委派任务, 本地模型, Discord 机器人
-app_version: "1.3.51"
-doc_version: "3.5"
-doc_updated: "2026-12-25"
+app_version: "2.0.5"
+doc_version: "3.6"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -28,6 +28,8 @@ Hermes Agent 是一个能够自主执行任务的 AI 助手。接入本地模型
 
 :::warning 本文适用于旧版应用
 旧版应用在应用市场中显示为 **Hermes Agent (Legacy)**（chart 2.x.x）。如果你安装的是更早的版本（chart 1.x.x），应用名称可能仍显示为 **Hermes Agent**。
+
+如果使用过早期 2.x 测试版，请在更新前备份测试版的用户数据。更新不会将这份数据恢复到原来的数据目录。
 
 为适应 Hermes Agent 1.0 中与旧版不兼容的设计变更，Olares 调整了 Hermes Agent 的部署方式。旧版应用无法直接升级到新版。
 

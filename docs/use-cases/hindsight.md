@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Hindsight, Hermes Agent, persistent memory, self-hosted, retain, recall
 app_version: "0.0.17"
-doc_version: "1.1"
-doc_updated: "2026-11-18"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Add persistent memory to your agent with Hindsight
@@ -15,6 +15,8 @@ doc_updated: "2026-11-18"
 Hindsight is an open-source memory service that helps AI agents remember information across conversations. It stores memories on your Olares device and calls models through Router to organize and search them.
 
 This guide uses Hermes Agent to save a fact, retrieve it in a new conversation, and control when memories are saved.
+
+The Hermes steps use **Hermes Agent (Legacy)**. The separate Hermes CLI and Hermes Dashboard shortcuts and the `hermesagent/home` directory belong to that app.
 
 ## Learning objectives
 
@@ -28,7 +30,7 @@ In this guide, you will learn how to:
 
 - An Olares device running Olares 1.12.7 or later, with sufficient disk space and memory.
 - Access to [Router](olares-router.md) for local model connections.
-- [Hermes Agent](hermes.md) installed and configured to respond to messages.
+- [Hermes Agent (Legacy)](hermes-legacy.md) installed and configured to respond to messages.
 - The following models:
 
   | Model type | Model | How to get it |
@@ -339,6 +341,6 @@ Memory processing also shares model capacity with chat requests. Try saving a sh
 
 ## Learn more
 
-- [Hermes Agent](hermes.md): Set up the agent and its model connection.
+- [Hermes Agent (Legacy)](hermes-legacy.md): Set up the agent and its model connection.
 - [Olares Router](olares-router.md): Configure model routes and understand authentication.
 - [Hindsight documentation](https://hindsight.vectorize.io/): Explore memory banks, integrations, and API features.

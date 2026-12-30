@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, wger, workout journal, body weight, nutrition, MCP, Lares, Hermes Agent, self-hosted"
 app_version: "0.0.10"
-doc_version: "1.3"
-doc_updated: "2026-11-18"
+doc_version: "1.4"
+doc_updated: "2026-12-30"
 ---
 
 # Keep a workout and nutrition journal with wger
@@ -147,7 +147,7 @@ Connect an AI assistant to wger through MCP to query your journal and record bod
 This preview connection accesses the wger `admin` account, regardless of which wger account you use in a client. To query the records created above, keep them in `admin`. Anyone with the MCP token can access that account's records and enabled creation tools.
 :::
 
-First complete the [Lares setup](lares.md#get-started) or [Hermes Agent setup](hermes.md#step-2-run-the-setup-wizard), with a chat model available through [Router](olares-router.md).
+First complete the [Lares setup](lares.md#prepare-the-model) or [Hermes Agent (Legacy) setup](hermes-legacy.md#step-2-run-the-setup-wizard), with a chat model available through [Router](olares-router.md).
 
 ### Get the connection details
 
@@ -189,6 +189,8 @@ Choose an agent below. Both use the same queries later in this guide.
 </template>
 <template #Hermes-Agent>
 
+The configuration below applies to **Hermes Agent (Legacy)** only. If both apps are installed, editing this file changes only the legacy app.
+
 1. In Files, go to **Data** > **hermesagent** > **home** and make a backup of `config.yaml`.
 2. Add the following `wger_lab` entry under `mcp_servers`. Replace `WGER_MCP_ENDPOINT` and `WGER_MCP_TOKEN` with the values you obtained above, keeping `/mcp` after the endpoint. Preserve existing servers and your model settings. If `mcp_servers` already exists, add the entry under it instead of creating a second key.
 
@@ -215,7 +217,7 @@ Choose an agent below. Both use the same queries later in this guide.
            - log_body_weight
    ```
 
-3. Save the file. If you use [terminal chat](hermes.md#option-1-terminal-chat), exit the current session with `/exit`, then run `hermes` again to load the connection.
+3. Save the file. If you use [terminal chat](hermes-legacy.md#option-1-terminal-chat), exit the current session with `/exit`, then run `hermes` again to load the connection.
 4. Send one request at a time and review the wger tool results in the conversation.
 
 </template>
