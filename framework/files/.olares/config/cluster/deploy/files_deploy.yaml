@@ -828,6 +828,8 @@ data:
       map "$server_port:$http_l5d_client_id" $files_public_peer {
         default "";
         "8188:" local;
+        # The client hop preserves the authenticated peer for machine requests.
+        "~^8188:system-frontend[.]user-space-[a-z0-9-]+[.]serviceaccount[.]identity[.]os-mesh[.]cluster[.]local$" local;
         "80:provider-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local" provider;
         "80:files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local" peer;
         "80:app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local" installer;
@@ -930,6 +932,18 @@ data:
       proxy_set_header X-Noderoute-Token "";
       proxy_set_header X-Noderoute-Hop "";
       proxy_set_header X-Noderoute-Origin "";
+      # The directory probe belongs to a signed-in owner. Never let a
+      # query string override that principal in the Files permission API.
+      location ^~ /api/permission/ {
+        if ($http_x_olares_files_entry != "client") { return 403; }
+        if ($request_method != GET) { return 403; }
+        if ($uri !~ "^/api/permission/drive/(Data|Home)/") { return 403; }
+        if ($args != "") { return 403; }
+        if ($files_desktop_tenant = "") { return 403; }
+        if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
+        if ($files_origin = "") { return 403; }
+        proxy_pass http://127.0.0.1:8188;
+      }
       # Only the user-service path can enter the internal search API.
       location = /api/search/get_directory/ {
         if ($files_desktop_tenant = "") { return 403; }
