@@ -218,8 +218,9 @@ func receiverVerifyPath(owner string, r *srr.SharedRouteRegistry) string {
 // Auth independently selects its audience by the original method and URL.
 func verifiedHeaders(name string, enrolled bool) []any {
 	headers := []any{"x-bfl-user", "remote-user", "remote-groups", "cookie", "x-olares-client-auth"}
-	// Settings HTTP and desktop WebSockets use the gateway-authenticated SID.
-	if enrolled && (name == "sys-desktop" || name == "sys-settings") {
+	// Market and Desktop WebSockets need the verified SID when the browser
+	// cannot read the HttpOnly login cookie. Settings also uses it for HTTP.
+	if enrolled && (name == "sys-desktop" || name == "sys-settings" || name == "sys-market") {
 		headers = append(headers, "remote-session-id")
 	}
 	switch name {
