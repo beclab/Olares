@@ -109,6 +109,35 @@ Use `web_search` to find pages and `web_fetch` to read a URL you already have. S
 2. In **OpenClaw CLI (SSH)**, run `openclaw configure --section web`. Enable web search, choose **SearXNG Search** and paste the URL into **SearXNG Base URL**. Install the SearXNG plugin if prompted and enable web fetch.
 3. Open a new chat and ask OpenClaw to search for the official Python website and fetch `https://example.com/`. Check that it returns a link to `python.org` and the heading “Example Domain”.
 
+### Allow another sandbox tool
+
+This example adds the `pdf` tool for PDF analysis. To allow another tool, replace `pdf` with its tool ID. The change also applies to group chats that use this policy. Deny rules and model requirements still apply.
+
+1. In **OpenClaw CLI (SSH)**, check the extra tools and save the output so you can undo the change.
+
+   ```bash
+   openclaw config get tools.sandbox.tools.alsoAllow --json
+   ```
+
+2. To add `pdf` to the four defaults, run the following command. It replaces the entire list. The first array is the new list. The second array must match your current list, in order. If your list differs, use your saved list for both arrays and append `"pdf"` only to the first.
+
+   ```bash
+   openclaw config set tools.sandbox.tools.alsoAllow \
+     '["web_search","web_fetch","memory_search","memory_get","pdf"]' \
+     --strict-json \
+     --expect-current-json '["web_search","web_fetch","memory_search","memory_get"]'
+   ```
+
+   If the check fails, read the current list again before retrying. If step 1 returns `Config path is valid but unset`, use this command instead. It only creates a missing list.
+
+   ```bash
+   openclaw config set tools.sandbox.tools.alsoAllow '["pdf"]' --strict-json --expect-current-absent
+   ```
+
+3. Run `openclaw config validate`, then `openclaw sandbox explain`. Check that `pdf` and the tools you kept appear under `allow`. You do not need to restart the Gateway for this change.
+
+To remove the permission, read the current list again. Repeat the update with only `"pdf"` removed from the first array, then repeat step 3.
+
 ### Check skills and plugins
 
 - **Skills**. Run `openclaw skills list` and `openclaw skills check`. Use `openclaw skills info NAME` with the name from the list to identify missing requirements. Check `openclaw skills install --help` before installing a trusted skill.

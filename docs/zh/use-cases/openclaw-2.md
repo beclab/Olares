@@ -113,6 +113,35 @@ openclaw config validate
 2. 在 **OpenClaw CLI (SSH)** 中运行 `openclaw configure --section web`。启用网页搜索，选择 **SearXNG Search**，将地址粘贴到 **SearXNG Base URL**。如果出现安装提示，按提示安装 SearXNG 插件，然后启用网页抓取。
 3. 新开一个对话，让 OpenClaw 搜索 Python 官网并抓取 `https://example.com/`。检查回复中是否包含 `python.org` 的链接和网页标题“Example Domain”。
 
+### 追加沙盒工具权限
+
+下面以分析 PDF 文件的 `pdf` 工具为例。要放行其他工具，请把 `pdf` 换成对应的工具 ID。使用同一策略的群聊也会受影响。已有的禁用规则仍然生效，工具仍需兼容的模型。
+
+1. 在 **OpenClaw CLI (SSH)** 中查看当前额外放行的工具，保存输出，方便以后撤销。
+
+   ```bash
+   openclaw config get tools.sandbox.tools.alsoAllow --json
+   ```
+
+2. 以下命令在默认的四个工具之外追加 `pdf`。它会替换整个列表。第一组是要写入的新列表，第二组必须与当前列表完全一致，包括顺序。如果你的列表与示例不同，请先将两组都换成上一步保存的列表，然后只在第一组末尾添加 `"pdf"`。
+
+   ```bash
+   openclaw config set tools.sandbox.tools.alsoAllow \
+     '["web_search","web_fetch","memory_search","memory_get","pdf"]' \
+     --strict-json \
+     --expect-current-json '["web_search","web_fetch","memory_search","memory_get"]'
+   ```
+
+   如果原值校验失败，请重新查看当前列表再试。如果第 1 步返回 `Config path is valid but unset`（尚未设置），改用以下命令。它只会在列表不存在时创建列表。
+
+   ```bash
+   openclaw config set tools.sandbox.tools.alsoAllow '["pdf"]' --strict-json --expect-current-absent
+   ```
+
+3. 运行 `openclaw config validate`。校验通过后，运行 `openclaw sandbox explain`，确认 `allow` 列表中包含 `pdf` 和原先保留的工具。这项改动无需重启 Gateway。
+
+如需撤销，重新读取当前列表，按第 2 步更新配置，只从第一组中移除 `"pdf"`，再按第 3 步检查结果。
+
 ### 检查技能和插件
 
 - **技能**。运行 `openclaw skills list` 和 `openclaw skills check`。将 `openclaw skills info NAME` 中的 `NAME` 换成列表中的技能名称，查看缺少哪些依赖。安装可信技能前，先运行 `openclaw skills install --help` 查看用法。
