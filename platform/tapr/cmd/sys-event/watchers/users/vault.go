@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,9 +15,11 @@ import (
 	"bytetrade.io/web3os/tapr/pkg/kubesphere"
 )
 
+const vaultBaseURL = "http://infisical-service.os-protected:8080/user/"
+
 // A registry cannot select the destination of the dedicated vault token.
 func vaultCallback(ctx context.Context, target, action string, user *kubesphere.User) error {
-	if (action != "create" && action != "delete") || target != "http://infisical-service.os-protected:8080/user/"+action || user.UID == "" || user.Spec.Email == "" {
+	if (action != "create" && action != "delete") || target != vaultBaseURL+action || user.UID == "" || user.Spec.Email == "" {
 		return errors.New("invalid vault callback")
 	}
 	return sendVaultEvent(ctx, target, user, os.ReadFile, vaultHTTP)
@@ -53,8 +56,14 @@ func checkVaultAck(resp *http.Response) error {
 		Code *int `json:"code"`
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
-	if err != nil || len(body) > 4096 || resp.StatusCode != http.StatusOK || json.Unmarshal(body, &ack) != nil || ack.Code == nil || *ack.Code != 0 {
-		return errors.New("vault did not acknowledge user event")
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("vault callback returned HTTP %d", resp.StatusCode)
+	}
+	if err != nil || len(body) > 4096 || json.Unmarshal(body, &ack) != nil || ack.Code == nil {
+		return errors.New("invalid vault callback acknowledgement")
+	}
+	if *ack.Code != 0 {
+		return fmt.Errorf("vault callback rejected event with code %d", *ack.Code)
 	}
 	return nil
 }
