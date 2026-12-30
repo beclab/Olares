@@ -70,10 +70,12 @@ A provider whose `source` is `olares` belongs to a Market application. Its addre
 | asking a model in words | `call chat/responses/count-tokens/embed/rerank/search/scrape` | [text and the web](references/olares-router-call-text.md) |
 | translating, including a whole transcript | `call translate`, with `--detect`, `--languages` or `--transcript` | [translation](references/olares-router-call-translate.md) |
 | generating or editing a picture, or generating a clip, track or mesh | `call image/video/music/3d` — image edits use `--operation edit --image`. Music defaults to `default-music-generation`. For vocals, end with `--lyrics "$(cat lyrics.txt)" -- "$style"`. If no words were supplied, write sectioned lyrics to fit the duration. Save the key and generation ID for recovery. 3D requires `--model`. | [pictures, clips, tracks and meshes](references/olares-router-call-media.md) |
-| speech in either direction | `call transcribe/listen/speak/clone/dialogue/vad/diarize/speaker-embed/enhance/align`, `call task get/result/list/cancel` | [audio](references/olares-router-call-audio.md) |
+| speech in either direction | `call speech` for new recordings, `call speak` for live playback or [workbench fallback](references/olares-router-call-audio.md#speech-workbench-jobs), `call transcribe/listen/clone/dialogue/vad/diarize/speaker-embed/enhance/align`, `call task get/result/list/cancel` | [audio](references/olares-router-call-audio.md) |
 | a voice that outlives the call, and what was read out | `call voice list/get/add/design/settings/delete`, `call history list/get/download/delete` | [the voice library and the reading history](references/olares-router-voice.md) |
 | inside one application | `model status/progress/retry/restart`, `model diag gpu/config/endpoints`, all taking `--app` | [the Model Console](references/olares-router-console.md) |
 | a call or a model that does not work | any of the above | [deciding which layer is wrong](references/olares-router-diagnosis.md) |
+
+For each new recording, even with identical text, use `router call speech` with a fresh output path and idempotency key. Never substitute old audio. Only when workbench generation is explicitly unsupported or requires an upgrade, automatically use `router call speak` and tell the user a successful fallback does not appear in workbench History. On timeout or disconnect recover the same job with its ID or original request and key. Report other failures.
 
 ## Naming
 
