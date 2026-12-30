@@ -1,5 +1,5 @@
-# The desktop on the port where mesh-out verifies the user. Same operations as
-# the desktop policy of market-api.
+# Desktop operations on the port that verifies the user assertion. Local
+# package deletion is available only through this authenticated listener.
 apiVersion: access.olares.io/v1alpha1
 kind: AppCapabilitySet
 metadata:
@@ -87,6 +87,12 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-delete-local
+      method: DELETE
+      path: '/app-store/api/v2/local-apps/delete'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: market-user-write-list
       method: POST
       path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'
@@ -153,6 +159,7 @@ spec:
       - market-user-source
       - market-user-read-apps
       - market-user-upload
+      - market-user-delete-local
       - market-user-write-list
       - market-user-clone
       - market-user-cancel-install

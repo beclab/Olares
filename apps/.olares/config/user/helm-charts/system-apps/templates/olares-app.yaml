@@ -1016,6 +1016,7 @@ data:
             ~^POST:(/market-backend)?/app-store/api/v2/apps$ 1;
             ~^POST:(/market-backend)?/app-store/api/v2/apps/(resume|stop|restart)$ 1;
             ~^POST:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(install|clone|bindings/validate)$ 1;
+            ~^DELETE:(/market-backend)?/app-store/api/v2/local-apps/delete$ 1;
             ~^DELETE:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?(/install)?$ 1;
             ~^PUT:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/upgrade$ 1;
         }
