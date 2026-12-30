@@ -140,6 +140,15 @@ func publishEntry(ctx context.Context, c client.Client, p entryPlan) (bool, erro
 	return ready && ok, err
 }
 
+// L4 requires proof that the desktop passed the entry authorization checks.
+func acceptedEntry(name string) ReconcileResult {
+	reason := ReasonReconciled
+	if name == "sys-desktop" {
+		reason = "DesktopEntryAuthorizationReady"
+	}
+	return ReconcileResult{Status: metav1.ConditionTrue, Reason: reason, Message: "Entry references accepted", HTTPRouteName: name}
+}
+
 func reconcileSystemEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry) (reconcile.Result, error) {
 	retry := reconcile.Result{RequeueAfter: 15 * time.Second}
 	result := ReconcileResult{Status: metav1.ConditionFalse, Reason: "AwaitingDataPlane", Message: "Entry dependencies are not ready"}
@@ -150,13 +159,11 @@ func reconcileSystemEntry(ctx context.Context, c client.Client, r *srr.SharedRou
 		var ready bool
 		ready, err = publishEntry(ctx, c, plan)
 		if ready && err == nil {
-			result = ReconcileResult{Status: metav1.ConditionTrue, Reason: ReasonReconciled, Message: "Entry references accepted", HTTPRouteName: r.Name}
+			result = acceptedEntry(r.Name)
 		}
 	}
-	if err != nil {
-		return retry, err
-	}
-	return retry, UpdateSRRStatus(ctx, c, r, result)
+	// Clear stale readiness even when a write failed during convergence.
+	return retry, errors.Join(err, UpdateSRRStatus(ctx, c, r, result))
 }
 
 func systemRegistry(r *srr.SharedRouteRegistry) bool {

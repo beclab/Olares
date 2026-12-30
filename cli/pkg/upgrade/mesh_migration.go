@@ -226,11 +226,15 @@ func entryCurrent(o *unstructured.Unstructured, receipt *core.ConfigMap, uid typ
 	if o.GetUID() == "" || o.GetDeletionTimestamp() != nil || gen < 1 || gen != o.GetGeneration() || route != o.GetName() || receipt.Data["registry."+route] != string(o.GetUID()) || json.Unmarshal([]byte(receipt.Data[string(o.GetUID())]), &b) != nil || b.OwnerUID != uid || string(b.NamespaceUID) != receipt.Annotations[namespaceUID] || b.NamespaceUID == "" || b.ServiceUID == "" || b.Generation != gen {
 		return false
 	}
+	reason := "Reconciled"
+	if route == "sys-desktop" {
+		reason = "DesktopEntryAuthorizationReady"
+	}
 	conditions, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
 	for _, raw := range conditions {
 		cond, _ := raw.(map[string]any)
 		if cond["type"] == "Ready" {
-			return cond["status"] == "True" && cond["reason"] == "Reconciled" && cond["observedGeneration"] == gen
+			return cond["status"] == "True" && cond["reason"] == reason && cond["observedGeneration"] == gen
 		}
 	}
 	return false
