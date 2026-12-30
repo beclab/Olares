@@ -7,6 +7,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// CanManageRole is the common hierarchy for provisioning, deletion and
+// administrative password resets. Self-service has separate authentication.
+func CanManageRole(caller, requested string) bool {
+	return caller == "owner" && (requested == "admin" || requested == "normal") || caller == "admin" && requested == "normal"
+}
+
 type UserCreateOption struct {
 	Name         string
 	OwnerRole    string

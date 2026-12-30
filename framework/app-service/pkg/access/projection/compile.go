@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -12,8 +13,20 @@ import (
 
 // Caller describes a verified workload in the installation registry.
 type Caller struct {
+	role     string
 	Instance access.Instance
 	Selector map[string]string
+}
+
+func (c Caller) grant(l Listener, m access.HTTPMatch, managedReset bool) Grant {
+	i := c.Instance
+	g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account}
+	if managedReset && i.Application == "olares-app" && i.Account == "system-frontend" &&
+		l.Selector["app"] == "authelia-backend" && l.Port == 9091 &&
+		m.Method == "POST" && m.Path == tenantReset && g.tenant() != "" {
+		g.resetRole = c.role
+	}
+	return g
 }
 
 // Binding combines the live objects with independently verified snapshots.
@@ -140,6 +153,8 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 			return Output{}, fmt.Errorf("invalid target scope")
 		}
 		l := Listener{Namespace: r.Namespace, Workload: r.WorkloadUID, Port: r.TargetPort, Selector: r.Selector}
+		capabilities, _, _ := unstructured.NestedStringSlice(b.Policy.Object, "spec", "system", "capabilities")
+		managedReset := b.Release != nil && slices.Contains(capabilities, "auth-reset-password")
 		for _, caller := range callers {
 			i := caller.Instance
 			if _, duplicate := result.matched[id][i.Namespace]; duplicate {
@@ -150,7 +165,7 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 				return Output{}, fmt.Errorf("unbound source")
 			}
 			for _, m := range matches {
-				g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account}
+				g := caller.grant(l, m, managedReset)
 				grants = append(grants, g)
 				name := g.routeName()
 				result.routes[id] = append(result.routes[id], name)

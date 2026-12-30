@@ -112,12 +112,6 @@ func handleDirectoryUserError(req *restful.Request, resp *restful.Response, err 
 	api.HandleError(resp, req, restful.NewError(http.StatusBadGateway, "Authelia user API request failed"))
 }
 
-// The initial owner is provisioned during installation. Subsequent users
-// cannot create another owner or delegate a role at their own privilege.
-func canProvision(caller, requested string) bool {
-	return caller == "owner" && (requested == "admin" || requested == "normal") || caller == "admin" && requested == "normal"
-}
-
 func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
 	caller, allowed := h.authorizeUserWrite(req, resp)
 	if !allowed {
@@ -137,7 +131,7 @@ func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
 		api.HandleBadRequest(resp, req, errors.New("owner_role must be admin or normal"))
 		return
 	}
-	if !canProvision(caller.Annotations[users.UserAnnotationOwnerRole], userReq.OwnerRole) {
+	if !users.CanManageRole(caller.Annotations[users.UserAnnotationOwnerRole], userReq.OwnerRole) {
 		api.HandleForbidden(resp, req, errors.New("caller cannot provision this role"))
 		return
 	}
@@ -204,7 +198,7 @@ func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
 	}
 	crUUID := user.Annotations[users.DirectoryUUIDAnnotation]
 	role := caller.Annotations[users.UserAnnotationOwnerRole]
-	if username == caller.Name || (crErr == nil && !canProvision(role, user.Annotations[users.UserAnnotationOwnerRole])) {
+	if username == caller.Name || (crErr == nil && !users.CanManageRole(role, user.Annotations[users.UserAnnotationOwnerRole])) {
 		api.HandleForbidden(resp, req, errors.New("caller cannot delete this user"))
 		return
 	}
@@ -226,7 +220,7 @@ func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
 		handleDirectoryUserError(req, resp, err)
 		return
 	}
-	if !canProvision(role, directoryUser.Role) {
+	if !users.CanManageRole(role, directoryUser.Role) {
 		api.HandleForbidden(resp, req, errors.New("caller cannot delete this user"))
 		return
 	}

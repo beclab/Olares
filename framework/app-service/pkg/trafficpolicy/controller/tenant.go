@@ -10,10 +10,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
@@ -149,19 +151,15 @@ func EnrollTenant(ctx context.Context, c client.Client, user *iam.User, creator 
 
 // Read the cached control inventory, never tenant-supplied policy specs.
 // Each source is independently rebound to a live namespace before compilation.
-func (c *Controller) meshTenants(ctx context.Context) (map[string]types.UID, error) {
-	var inv Inventory
-	if err := c.runtimeTenants(ctx, &inv, "os-framework"); err != nil {
-		return nil, err
-	}
-	out := map[string]types.UID{}
-	for _, s := range inv.Dependencies {
-		out[s.Namespace] = s.UID
-	}
-	return out, nil
+func (c *Controller) meshTenants(ctx context.Context) (map[string]projection.Tenant, error) {
+	out := map[string]projection.Tenant{}
+	err := c.runtimeTenants(ctx, func(name, owner string, tenant projection.Tenant) {
+		out[name] = tenant
+	})
+	return out, err
 }
 
-func (c *Controller) runtimeTenants(ctx context.Context, inv *Inventory, target string) error {
+func (c *Controller) runtimeTenants(ctx context.Context, visit func(string, string, projection.Tenant)) error {
 	var records core.ConfigMapList
 	if err := c.List(ctx, &records, client.InNamespace(Control), client.MatchingLabels{RuntimeTenant: string(c.Installation)}); err != nil {
 		return err
@@ -189,6 +187,7 @@ func (c *Controller) runtimeTenants(ctx context.Context, inv *Inventory, target 
 		if space.UID != v.UID || space.DeletionTimestamp != nil || space.Annotations[RuntimeTenant] != string(c.Installation) || space.Annotations[TenantUID] != r.Annotations[TenantUID] || space.Labels[entryEnabled] != "true" {
 			continue
 		}
+		tenant := projection.Tenant{UID: space.UID}
 		if c.reader != nil {
 			var user iam.User
 			if err := c.reader.Get(ctx, client.ObjectKey{Name: v.Owner}, &user); err != nil {
@@ -200,14 +199,17 @@ func (c *Controller) runtimeTenants(ctx context.Context, inv *Inventory, target 
 			if string(user.UID) != r.Annotations[TenantUID] || user.DeletionTimestamp != nil {
 				continue
 			}
+			tenant.Role = user.Annotations[users.UserAnnotationOwnerRole]
 		}
-		inv.Dependencies = append(inv.Dependencies, Source{name, v.Owner, v.UID, network.BaselineServices(target, name)})
+		visit(name, v.Owner, tenant)
 	}
 	return nil
 }
 
 func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target string) error {
-	if err := c.runtimeTenants(ctx, inv, target); err != nil {
+	if err := c.runtimeTenants(ctx, func(name, owner string, tenant projection.Tenant) {
+		inv.Dependencies = append(inv.Dependencies, Source{name, owner, tenant.UID, network.BaselineServices(target, name)})
+	}); err != nil {
 		return err
 	}
 	if target == "os-protected" || target == "os-network" {

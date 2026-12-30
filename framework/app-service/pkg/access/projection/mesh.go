@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -16,6 +17,7 @@ import (
 const gatewayGroup = "gateway.networking.k8s.io"
 
 type Grant struct {
+	resetRole          string
 	Listener           Listener
 	Match              access.HTTPMatch
 	Namespace, Account string
@@ -88,6 +90,7 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		}
 	}
 	groups := map[string]*routeGroup{}
+	var resets []Grant
 	for _, g := range grants {
 		l, ok := known[g.Listener.name()]
 		if !ok || !maps.Equal(l.Selector, g.Listener.Selector) {
@@ -95,6 +98,9 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		}
 		if g.Account == "default" || len(validation.IsDNS1123Label(g.Namespace)) > 0 || len(validation.IsDNS1123Subdomain(g.Account)) > 0 {
 			return nil, fmt.Errorf("invalid workload identity")
+		}
+		if g.resetRole != "" {
+			resets = append(resets, g)
 		}
 		key := g.routeName()
 		if groups[key] == nil {
@@ -124,6 +130,20 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 			groups[key] = &routeGroup{l, match, map[string]object{}, g.tenant()}
 		}
 		groups[key].identities[g.Namespace+"/"+g.Account] = object{"kind": "ServiceAccount", "namespace": g.Namespace, "name": g.Account}
+	}
+	// Administrative resets use the target's exact route. Both desktops
+	// must hold the active reset grant on this listener. Authelia still
+	// verifies the operator's session, MFA and target role for each call.
+	for _, operator := range resets {
+		if operator.resetRole != "owner" && operator.resetRole != "admin" {
+			continue
+		}
+		id := operator.Namespace + "/" + operator.Account
+		for _, target := range resets {
+			if users.CanManageRole(operator.resetRole, target.resetRole) && operator.Listener.name() == target.Listener.name() {
+				groups[target.routeName()].identities[id] = groups[operator.routeName()].identities[id]
+			}
+		}
 	}
 	// A tenant's exact device route takes precedence over the Gateway regex.
 	// Include the Gateway only while its independent grant is active.

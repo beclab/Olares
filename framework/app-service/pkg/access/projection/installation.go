@@ -19,8 +19,15 @@ type Registration struct {
 	Callers              []Caller
 }
 
+// Tenant is observed from the registered namespace and its UID-bound IAM user.
+type Tenant struct {
+	UID  types.UID
+	Role string
+}
+
 // Installation only contains enrollment data from the protected registry.
 type Installation struct {
+	tenants       map[string]Tenant
 	probes        []Grant
 	projection    string
 	ready         map[types.UID]bool

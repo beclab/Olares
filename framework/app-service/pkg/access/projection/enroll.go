@@ -122,7 +122,11 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 					continue
 				}
 				principal = w.Instance
-				g.Callers = append(g.Callers, Caller{Instance: w.Instance, Selector: w.Selector})
+				caller := Caller{Instance: w.Instance, Selector: w.Selector}
+				if tenant := i.tenants[ns]; tenant.UID == uid {
+					caller.role = tenant.Role
+				}
+				g.Callers = append(g.Callers, caller)
 			}
 			if source.NamespaceType != "Platform" || len(g.Callers) == 1 {
 				g.Policy, err = r.PublishSystem(ctx, set, p, principal)

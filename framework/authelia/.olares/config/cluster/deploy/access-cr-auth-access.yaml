@@ -279,7 +279,7 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: authelia, serviceAccount: bfl-login}
-    - name: auth-reset-own-password
+    - name: auth-reset-password
       method: POST
       path: '^/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$'
       pathType: RegularExpression
@@ -522,7 +522,7 @@ spec:
     capabilities:
       - auth-frontend-firstfactor
       - auth-frontend-refresh
-      - auth-reset-own-password
+      - auth-reset-password
       - delivery-check
       - device-report
       - device-rename
@@ -544,7 +544,7 @@ spec:
     source: {namespaceType: UserSpace, application: bfl, serviceAccount: bytetrade-controller}
     targetRef: auth-api
     capabilities:
-      - auth-reset-own-password
+      - auth-reset-password
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy

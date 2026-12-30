@@ -57,7 +57,9 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 		if err != nil {
 			return err
 		}
-		for name, uid := range dynamic {
+		plan.tenants = dynamic
+		for name, tenant := range dynamic {
+			uid := tenant.UID
 			if prior := plan.Sources[name]; prior != "" && prior != uid {
 				return fmt.Errorf("tenant identity changed")
 			}

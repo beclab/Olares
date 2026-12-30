@@ -33,12 +33,12 @@ type Worker struct {
 	mesh                     dynamic.Interface
 	sources                  map[string]types.UID
 	projection               string
-	tenants                  func(context.Context) (map[string]types.UID, error)
+	tenants                  func(context.Context) (map[string]Tenant, error)
 	declarations, candidates client.Reader
 	swept                    *sync.Map
 }
 
-func Register(mgr ctrl.Manager, mesh dynamic.Interface, r access.RequestReconciler, sources map[string]types.UID, tenants func(context.Context) (map[string]types.UID, error)) error {
+func Register(mgr ctrl.Manager, mesh dynamic.Interface, r access.RequestReconciler, sources map[string]types.UID, tenants func(context.Context) (map[string]Tenant, error)) error {
 	if mesh == nil || r.Registry.Dynamic == nil || r.Registry.Client == nil {
 		return errors.New("missing projection client")
 	}
