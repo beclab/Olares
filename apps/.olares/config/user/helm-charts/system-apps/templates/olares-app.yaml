@@ -311,6 +311,7 @@ spec:
                   print "        limit_except POST { deny all; }"
                   print "        proxy_pass_request_headers off;"
                   print "        proxy_set_header Content-Type $content_type;"
+                  print "        proxy_set_header X-Authorization $http_x_authorization;"
                   print "        proxy_set_header l5d-require-id bfl-vault.os-framework.serviceaccount.identity.os-mesh.cluster.local;"
                   print "        proxy_pass http://vault-server.os-framework.svc.cluster.local:3000;"
                   changed++
@@ -359,6 +360,8 @@ spec:
               # Linkerd supplies the gateway peer. Authelia supplies the session principal.
               if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
               if ($http_x_bfl_user != {{ .Values.bfl.username | quote }}) { return 403; }
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
               proxy_pass_request_headers off;
               proxy_set_header X-Bfl-User $http_x_bfl_user;
               proxy_set_header Content-Type $content_type;
@@ -484,7 +487,6 @@ spec:
                       if ($market_upload_origin = 0) { return 403; }
                       if ($market_upload_form = 0) { return 415; }
                       client_max_body_size 75m;
-                      proxy_http_version 1.1;
                       proxy_request_buffering off;
                       proxy_read_timeout 600s;
                       proxy_send_timeout 600s;
