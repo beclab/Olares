@@ -312,7 +312,7 @@ spec:
           privileged: true
       containers:
       - name: authelia
-        image: beclab/auth:1.12.9-mesh-e89be1555
+        image: beclab/auth:1.12.9-mesh-8e42a1cd6
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
