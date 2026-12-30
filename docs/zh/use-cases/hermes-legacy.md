@@ -27,11 +27,11 @@ Hermes Agent 是一个能够自主执行任务的 AI 助手。接入本地模型
 在 Olares 中，你可以使用内置的 Olares 技能，让助手管理设备上的文件和应用程序。你还可以通过 Discord 等聊天软件远程与它对话，或将其接入 Open WebUI 等其他应用。
 
 :::warning 本文适用于旧版应用
-旧版应用的 chart 版本为 1.x.x。根据安装版本的不同，旧版应用在应用市场中可能显示为 **Hermes Agent** 或 **Hermes Agent (Legacy)**。
+旧版应用在应用市场中显示为 **Hermes Agent (Legacy)**（chart 2.x.x）。如果你安装的是更早的版本（chart 1.x.x），应用名称可能仍显示为 **Hermes Agent**。
 
 为适应 Hermes Agent 1.0 中与旧版不兼容的设计变更，Olares 调整了 Hermes Agent 的部署方式。旧版应用无法直接升级到新版。
 
-你可以保留旧版，单独[安装新版 Hermes Agent](hermes.md#安装-hermes-agent)（chart 2.x.x），再根据需要[迁移数据](hermes-migration.md)。
+你可以保留旧版，单独[安装新版 Hermes Agent](hermes.md#安装-hermes-agent)（chart 3.x.x），再根据需要[迁移数据](hermes-migration.md)。
 :::
 
 ## 学习目标

@@ -20,8 +20,8 @@ To continue using your existing data, you can migrate your chat history, attachm
 
 ## Prerequisites
 
-- The legacy app (chart 1.x.x) contains the data you want to migrate. Depending on the installed version, it may appear in Market as **Hermes Agent** or **Hermes Agent (Legacy)**.
-- You've [installed the new **Hermes Agent**](hermes.md#install-hermes-agent) (chart 2.x.x) and opened it at least once.
+- **Hermes Agent (Legacy)** (chart 2.x.x) contains the data you want to migrate. Earlier versions of the legacy app (chart 1.x.x) may still appear as **Hermes Agent** in Market.
+- You've [installed the new **Hermes Agent**](hermes.md#install-hermes-agent) (chart 3.x.x) and opened it at least once.
 - Both apps are installed on the same Olares device. Clones aren't supported.
 - Your Olares account can manage both apps and access their files and settings.
 - The legacy app's `Data/hermesagent/home/` folder, which the migration copies, has no more than 20,000 files and folders in total, and its size is no more than 1 GiB both before and after compression.
