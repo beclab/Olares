@@ -303,25 +303,22 @@ func (h *HelmOps) ClearMiddlewareRequests(middlewareNamespace string) {
 }
 
 func (h *HelmOps) DeleteNamespace(client kubernetes.Interface, namespace string) error {
-	if !apputils.IsProtectedNamespace(namespace) {
-		klog.Infof("deleting namespace %s", namespace)
-		ns, err := client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
+	if apputils.IsProtectedNamespace(namespace) {
+		return nil
+	}
+	klog.Infof("deleting namespace %s", namespace)
+	namespaces := client.CoreV1().Namespaces()
+	return apputils.RetryNamespaceDelete(func() (*corev1.Namespace, error) {
+		return namespaces.Get(h.ctx, namespace, metav1.GetOptions{})
+	}, func(ns *corev1.Namespace) error {
 		if err := h.checkRemoval(ns); err != nil {
 			return err
 		}
-		err = client.CoreV1().Namespaces().Delete(h.ctx, namespace, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion}})
-		if apierrors.IsNotFound(err) {
+		if ns.DeletionTimestamp != nil {
 			return nil
 		}
-		return err
-	}
-	return nil
+		return namespaces.Delete(h.ctx, namespace, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion}})
+	})
 }
 
 func (h *HelmOps) Uninstall() error {

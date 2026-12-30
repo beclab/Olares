@@ -126,24 +126,27 @@ func (o *Ops) probeNamespaces(ctx context.Context, targets []string) (bool, erro
 // cancel-when-never-created share one path.
 func (o *Ops) deleteNamespaces(ctx context.Context, targets []string, req ports.NamespaceWaitRequest) error {
 	for _, name := range targets {
-		ns := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
-		var opts []client.DeleteOption
-		if req.AM != nil {
-			if err := o.upgradeReader.Get(ctx, types.NamespacedName{Name: name}, &ns); err != nil {
-				if apierrors.IsNotFound(err) {
-					continue
-				}
-				return fmt.Errorf("helmops: read namespace %q: %w", name, err)
+		if req.AM == nil {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+			if err := o.c.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("helmops: delete namespace %q: %w", name, err)
+			}
+			continue
+		}
+		err := apputils.RetryNamespaceDelete(func() (*corev1.Namespace, error) {
+			var ns corev1.Namespace
+			err := o.upgradeReader.Get(ctx, types.NamespacedName{Name: name}, &ns)
+			return &ns, err
+		}, func(ns *corev1.Namespace) error {
+			if !apputils.MatchesAppNamespace(ns, req.AM.Spec.AppName, req.AM.Spec.AppOwner, name != req.Primary) {
+				return fmt.Errorf("namespace identity conflict in %q", name)
 			}
 			if ns.DeletionTimestamp != nil {
-				continue
+				return nil
 			}
-			if !apputils.MatchesAppNamespace(&ns, req.AM.Spec.AppName, req.AM.Spec.AppOwner, name != req.Primary) {
-				return fmt.Errorf("helmops: namespace identity conflict in %q", name)
-			}
-			opts = append(opts, client.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion})
-		}
-		if err := o.c.Delete(ctx, &ns, opts...); err != nil && !apierrors.IsNotFound(err) {
+			return o.c.Delete(ctx, ns, client.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion})
+		})
+		if err != nil {
 			return fmt.Errorf("helmops: delete namespace %q: %w", name, err)
 		}
 	}
