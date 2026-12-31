@@ -88,11 +88,10 @@ func workloadPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 	}
 
 	if !system {
-		// Only the authenticated gateway may enter application proxies.
-		// Shared entrances have a separate direct-access fence.
 		target := selector{}
 		if shared || in.Workload.SharedChart {
 			target[constants.AppSharedEntrancesLabel] = "true"
+			out = append(out, sharedBackendTransport(in.Target))
 		} else if len(in.Workload.Entrances) == 0 {
 			if ns.Annotations["access.olares.io/network-installation"] != "" {
 				p := policy(ns, "mesh-inbound", maps.Clone(proxy))
@@ -116,6 +115,28 @@ func workloadPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+func sharedAppProxies(b Binding) selector {
+	return meshed(selector{
+		"io.bytetrade.app":              "true",
+		constants.ApplicationNameLabel:  b.Namespace.Labels[constants.ApplicationNameLabel],
+		constants.ApplicationOwnerLabel: b.Owner,
+	})
+}
+
+// An entrance can call a sibling backend through Linkerd. Only explicitly
+// classified backends may receive this traffic, leaving gateway isolation intact.
+func sharedBackendTransport(b Binding) net.NetworkPolicy {
+	from := sharedAppProxies(b)
+	to := maps.Clone(from)
+	to[constants.AppSharedEntrancesLabel] = "false"
+	p := policy(b.Namespace, "same-namespace", to)
+	p.Spec.Ingress = []net.NetworkPolicyIngressRule{{
+		From:  []net.NetworkPolicyPeer{{PodSelector: &meta.LabelSelector{MatchLabels: from}}},
+		Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 4143)},
+	}}
+	return p
 }
 
 // GatewayTransport is also the exact contract checked before publishing an entry.

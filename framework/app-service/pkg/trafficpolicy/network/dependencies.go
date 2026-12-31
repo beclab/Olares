@@ -185,8 +185,7 @@ func SharedProviderCaller(ns *core.Namespace) bool {
 }
 
 func providerPeer(b Binding) net.NetworkPolicyPeer {
-	app := b.Namespace.Labels[constants.ApplicationNameLabel]
-	p := peer(b, meshed(selector{"io.bytetrade.app": "true", constants.ApplicationNameLabel: app, constants.ApplicationOwnerLabel: b.Owner}))
+	p := peer(b, sharedAppProxies(b))
 	for _, key := range []string{constants.AppSharedLabel, security.NamespaceSharedLabel, security.NamespaceInClusterCallerLabel, constants.ApplicationNameLabel, constants.ApplicationInstallUserLabel} {
 		p.NamespaceSelector.MatchLabels[key] = b.Namespace.Labels[key]
 	}
