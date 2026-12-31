@@ -208,23 +208,34 @@ func pruneViewers(ctx context.Context, c client.Client, r *srr.SharedRouteRegist
 	}
 	return nil
 }
-func reconcilePrivate(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry) (reconcile.Result, error) {
-	p, err := privatePlan(ctx, c, r, types.UID(os.Getenv("TRAFFIC_GUARD_UID")), types.UID(os.Getenv(privateKeyEnv)), false)
-	return reconcileApplicationPlan(ctx, c, r, p, err)
-}
 
-func reconcileApplicationPlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, p entryPlan, err error) (reconcile.Result, error) {
+func reconcileApplication(ctx context.Context, c client.Client, ns *core.Namespace, r *srr.SharedRouteRegistry) (reconcile.Result, error) {
+	observation := &entryObservation{Client: c}
+	var p entryPlan
+	var err error
+	if appcfg.IsShared(ns) {
+		p, err = privatePlan(ctx, observation, r, types.UID(os.Getenv("TRAFFIC_GUARD_UID")), types.UID(os.Getenv(privateKeyEnv)), false)
+	} else {
+		p, err = applicationPlan(ctx, observation, ns, r)
+	}
+	// Only a complete observation can authorize publication or withdrawal.
+	if observation.retry != nil {
+		return reconcile.Result{}, observation.retry
+	}
+	if access.RetryableAPIError(err) {
+		return reconcile.Result{}, err
+	}
 	result := ReconcileResult{Status: meta.ConditionFalse, Reason: "AwaitingReceiver", Message: "Waiting for verified listener"}
 	retry := reconcile.Result{RequeueAfter: 10 * time.Second}
-	if stale := pruneViewers(ctx, c, r, desiredEntryNames(p)); stale != nil {
-		return retry, stale
+	if stale := pruneViewers(ctx, observation, r, desiredEntryNames(p)); stale != nil {
+		return reconcile.Result{}, stale
 	}
 	if err == nil {
 		ready := true
 		for _, set := range p.sets() {
-			ok, err := publishEntry(ctx, c, set)
+			ok, err := publishEntry(ctx, observation, set)
 			if err != nil {
-				return retry, err
+				return reconcile.Result{}, err
 			}
 			ready = ready && ok
 		}
