@@ -6,9 +6,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenClaw, Router, default-chat, SSH 沙盒, 网页终端"
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.1"
-doc_updated: "2026-12-30"
+doc_updated: "2026-12-31"
 ---
 
 :::warning
@@ -17,7 +17,7 @@ doc_updated: "2026-12-30"
 
 # OpenClaw（新版）使用指南
 
-用 OpenClaw 准备聚会采购清单时，人数变了，你只要告诉它新增几位客人，就能重新计算采购量。全新安装的 Chart 3.0.2 会自动使用 Router 中的默认聊天模型。通过 Olares 网页首次聊天，可以跳过[旧版教程](openclaw.md)里的初始化向导、复制 Gateway Token 和设备配对步骤。
+用 OpenClaw 准备聚会采购清单时，人数变了，你只要告诉它新增几位客人，就能重新计算采购量。全新安装的 Chart 3.0.5 会自动使用 Router 中的默认聊天模型。通过 Olares 网页首次聊天，可以跳过[旧版教程](openclaw.md)里的初始化向导、复制 Gateway Token 和设备配对步骤。
 
 :::tip 为什么要单独安装新版？
 由于上游项目持续迭代，新版本在运行架构、配置方式、沙盒机制及插件管理等方面发生了较大变化，与旧版本存在一定的兼容性差异。直接升级可能导致部分已有配置失效、历史数据无法正常加载，甚至影响现有服务的运行。
@@ -49,7 +49,7 @@ doc_updated: "2026-12-30"
 
 新版在市场中显示为 **OpenClaw**（`openclaw`），早期名称为 **OpenClaw 2**。旧版可能显示为 **OpenClaw (Legacy)** 或 **OpenClaw**（`clawdbot`）。如果两者同名，请以应用 ID 为准。
 
-1. 在应用市场搜索 **OpenClaw**，在详情页查看 **Chart version**。下文以全新安装 Chart 3.0.2 为例。
+1. 在应用市场搜索 **OpenClaw**，在详情页查看 **Chart version**。下文以全新安装 Chart 3.0.5 为例。
 2. 点击**获取**，然后点击**安装**。等待启动台出现 OpenClaw。
 3. 打开 **OpenClaw**，进入 **Chat**。需要查看或修改配置时，再打开 **OpenClaw CLI (SSH)**。
 
@@ -183,7 +183,7 @@ olares-cli profile whoami
 
 ## 从旧应用迁移数据（可选）
 
-先安装并打开 **OpenClaw**。仅支持原始实例 `clawdbot` → `openclaw`，不支持克隆实例。工具会核对旧版应用 ID 和数据库目录结构。正式市场 1.0.58 和测试市场 2.0.2 均使用该结构。只要来源受支持，两个应用可以来自不同市场。没有旧聊天记录时可跳过迁移。
+先安装并打开 **OpenClaw**。仅支持原始实例 `clawdbot` → `openclaw`，不支持克隆实例。工具会核对旧版应用 ID 和数据库目录结构。只要来源受支持，两个应用可以来自不同市场。没有旧聊天记录时可跳过迁移。
 
 :::warning
 迁移会停止两个应用，**替换 OpenClaw 当前使用的档案**，不会合并聊天记录。旧版数据保留在原处。只导入可信数据。兼容的渠道和定时任务可能立即恢复运行，需要先审核的请在备份前停用。
@@ -203,7 +203,7 @@ olares-cli profile whoami
 1. 使用能管理两个应用并读取其文件的账号，妥善保存两边的应用设置。等任务结束后，在应用市场停止两个应用，确认都显示**已停止**。
 2. 打开**文件**，将 `Data/clawdbot/` 和 `Data/openclaw/` 两个完整目录连同隐藏文件分别**复制**到两个应用目录以外、按日期命名的私密备份目录。保留原文件。备份可能包含密钥，请勿分享。
 3. 确认没有跳过文件。在备份中检查 `clawdbot/config/agents/main/agent/openclaw-agent.sqlite` 的大小大于零，再从 `openclaw/` 读取一个已知文件。如果权限不足或复制不完整，先联系管理员处理。不要创建空数据库。
-4. 为临时文件预留额外空间。`Data/clawdbot/config/` 的快照在压缩前后均不能超过 1 GiB，最多包含 20,000 个条目。导入后工具会清理临时 ZIP。即使工具保留了回退副本，也请保管好自己的备份。
+4. **预留迁移空间。** 从 Chart 3.0.3 起，旧版 `Data/clawdbot/config/` 生成的 ZIP 压缩包不能超过 5 GiB。导入时会跳过依赖缓存，筛选后最多导入 100,000 个文件，解压后合计不超过 5 GiB。缓存仍可能占用压缩包空间。解压和保留回退副本还需要额外空间。请保留自己的备份。
 
 如果备份后决定取消迁移，且尚未确认执行，请在市场中手动启动旧版，保持新版停止。
 
@@ -226,7 +226,7 @@ Lares 负责处理你的选择。迁移工具检查计划，不读取聊天记�
 
 ### 在电脑上通过 Olares CLI 迁移
 
-在电脑上[安装并登录 Olares CLI](../developer/cli-install.md)，运行 `olares-cli profile whoami` 核对账号。下载并解压[迁移工具](https://raw.githubusercontent.com/beclab/Olares/4cf5cfb571c0378f4c900b385661e2082224db86/docs/public/skills/olares-agent-migration.zip)，在 `olares-agent-migration/scripts` 目录打开交互式终端。如果你使用 Chart 3.0.2，请确认 `openclaw_transfer.py` 的 SHA-256 与应用市场 OpenClaw 详情页的 `MIGRATION_SHA256` 一致。如果显示脚本校验失败，请核对已安装版本，并按该版本应用市场页面的说明获取匹配脚本。不要跳过校验。请使用 Python 3。Windows 上可将 `python3` 换成 `python`。
+在电脑上[安装并登录 Olares CLI](../developer/cli-install.md)，运行 `olares-cli profile whoami` 核对账号。下载并解压[迁移工具](/skills/olares-agent-migration.zip)，在 `olares-agent-migration/scripts` 目录打开交互式终端。如果你使用 Chart 3.0.5，请确认 `openclaw_transfer.py` 的 SHA-256 与应用市场 OpenClaw 详情页的 `MIGRATION_SHA256` 一致。如果显示脚本校验失败，请核对已安装版本，并按该版本应用市场页面的说明获取匹配脚本。不要跳过校验。请使用 Python 3。Windows 上可将 `python3` 换成 `python`。
 
 ```bash
 python3 migrate.py openclaw status
@@ -241,13 +241,17 @@ python3 migrate.py openclaw migrate
 
 等待迁移命令成功结束。查询状态时应看到 `IMPORTED` 和 `pending: False`，新版应已启动。若仍是 `pending: True`，请先等原命令结束。若命令已中断，请按下方步骤处理。旧版保持停止，避免重复回复消息或执行定时任务。打开 `Data/openclaw/migration/result.json`，核对 `history`，查看 `review` 中列出的原因和处理建议。打开一条熟悉的旧对话，发送一条无敏感信息的测试消息，并核对模型、文件、技能、渠道权限和定时任务。
 
+**检查历史附件。** 如果已完成迁移，升级到 Chart 3.0.5 即可，无需再次迁移。打开一条曾读取过附件的旧对话，请助手重新分析该文件。默认 SSH 沙盒下，助手可以在原对话中沿用之前的 `read` 路径，读取工作区副本。原消息和工具记录保持不变。如果读取失败，请在文件中查看 `Data/openclaw/agent/live/workspace/` 下的 `imported-attachments` 或带后缀的同名目录，将相对于工作区的文件路径发给助手。
+
 ### 迁移没有完成怎么办？
 
 先保留两个应用及迁移文件，在应用市场查看运行状态。请 Lares 检查迁移状态，或运行 `python3 migrate.py openclaw status`。
 
 - **预检查失败**时，本次操作尚未停机。核对账号、应用来源、版本、脚本校验值和聊天数据库。没有历史记录时可以直接使用新版。
-- **停机后中断**时，两边可能都没有运行。检查网络、存储空间和应用状态。确认上一次命令已经结束，排除临时故障后再重试同一操作。不要并行迁移，也不要手工删除请求和快照。重复导入不会覆盖迁移后新增的数据。
-- **出现 `REJECTED` 或回执不一致**时，停止重试。保留现场，联系支持人员，仅提供失败阶段和状态。不要发送压缩包、密钥或完整日志。
+- **迁移中断或超时**。新版可能仍在导入。保留两个应用和迁移文件，检查网络、可用空间和应用状态。不要同时启动第二次迁移。如果状态为 `IMPORTED` 且 `pending: False`，直接检查迁移结果。等上一次命令结束且新版启动完成后，如果仍显示 `IMPORTED` 和 `pending: True`，可再次执行同一迁移命令，核对回执并完成清理。数据不会重复导入。
+- **迁移被拒绝（`REJECTED`）**。先查看 `Data/openclaw/migration/result.json`。如果新版校验失败，应用会尝试恢复迁移前的新版数据。若看到 `previousFailure: native`，请先检查 `failedReason`。恢复原数据不代表迁移成功。
+- **重新发起迁移**。如果上次导入在切换数据前被拒绝，请先解决报错提示的问题，升级新版应用或重启新版一次，再查询状态。系统不会自动重试。只有显示 `FRESH` 且 `pending: False` 时，才重新备份两个应用，通过 Lares 或原有 CLI 重新发起并确认迁移。
+- **仍然被拒绝或回执不匹配（`Receipt mismatch`）**。停止重试，保留所有迁移文件。联系技术支持时只提供失败阶段和状态，不要发送压缩包、密钥或完整日志。
 
 ### 切回旧版或撤销迁移
 
@@ -270,7 +274,7 @@ python3 migrate.py openclaw migrate
 
 ### 与沙盒交换文件
 
-只需处理单个文件时，打开**沙盒附件**，点击**上传到沙盒**，选择不含敏感信息且不超过 8 MiB 的 CSV 文件。点击**复制路径**，将路径粘贴到聊天中，让助手汇总文件内容并保存到 `exchange/result.csv`。在面板中输入 `result.csv`，点击**下载文件**。不同对话共用这个交换目录。
+只需处理单个文件时，打开**沙盒附件**，点击**上传到沙盒**，选择不含敏感信息且不超过 8 MiB 的 CSV 文件。点击**复制路径**，将复制的相对路径（例如 `exchange/orders.csv`）粘贴到聊天中，让助手汇总文件内容并保存到 `exchange/result.csv`。在面板中输入 `result.csv`，点击**下载文件**。不同对话共用这个交换目录。
 
 要检查 Homebrew，可让助手在 SSH 沙盒中运行 `brew --version`。网页终端使用独立的运行环境。通过 Homebrew、pip、uv 或 npm 安装依赖时，只选择可信的软件包。
 

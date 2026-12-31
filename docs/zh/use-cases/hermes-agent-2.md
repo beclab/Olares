@@ -6,9 +6,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Hermes Agent, Router, default-chat, SSH 沙盒, 网页终端"
-app_version: "1.0.5"
+app_version: "3.0.1"
 doc_version: "1.0"
-doc_updated: "2026-12-26"
+doc_updated: "2026-12-31"
 ---
 
 :::warning
@@ -17,7 +17,7 @@ doc_updated: "2026-12-26"
 
 # Hermes Agent（新版）使用指南
 
-用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 1.0.5 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes.md)中的多个快捷方式已经合并为一个入口。
+用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 3.0.1 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes-legacy.md)中的多个快捷方式已经合并为一个入口。
 
 :::tip 为什么要单独安装新版？
 由于上游项目持续迭代，新版本在运行架构、配置方式、沙盒机制及插件管理等方面发生了较大变化，与旧版本存在一定的兼容性差异。直接升级可能导致部分已有配置失效、历史数据无法正常加载，甚至影响现有服务的运行。
@@ -49,7 +49,7 @@ doc_updated: "2026-12-26"
 
 新版在市场中显示为 **Hermes Agent**（`hermesagent2`），早期名称为 **Hermes Agent 2**。旧版可能显示为 **Hermes Agent (Legacy)** 或 **Hermes Agent**（`hermesagent`）。如果两者同名，请以应用 ID 为准。
 
-1. 在应用市场搜索 **Hermes Agent**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.5 为例。
+1. 在应用市场搜索 **Hermes Agent**，在详情页查看 **Chart version**。下文以全新安装 Chart 3.0.1 为例。
 2. 点击**获取**，然后点击**安装**。等待启动台出现 Hermes Agent。
 3. 打开 **Hermes Agent**，开始新对话。网页终端也在这个入口里。
 
@@ -165,7 +165,7 @@ Gateway API 默认关闭。持有密钥且能访问入口的客户端可调用�
 
 ## 从旧应用迁移数据（可选）
 
-先安装并打开 **Hermes Agent**。仅支持原始实例 `hermesagent` → `hermesagent2`，不支持克隆实例。工具会核对旧版应用 ID 和数据库目录结构。正式市场 1.3.54 和测试市场 2.0.3 均使用该结构。只要来源受支持，两个应用可以来自不同市场。没有旧聊天记录时可跳过迁移。
+先安装并打开 **Hermes Agent**。仅支持原始实例 `hermesagent` → `hermesagent2`，不支持克隆实例。工具会核对旧版应用 ID 和数据库目录结构。只要来源受支持，两个应用可以来自不同市场。没有旧聊天记录时可跳过迁移。
 
 :::warning
 迁移会停止两个应用，**替换 Hermes Agent 当前使用的档案**，不会合并聊天记录。旧版数据保留在原处。只导入可信数据。兼容的渠道和定时任务可能立即恢复运行，需要先审核的请在备份前停用。
@@ -187,7 +187,7 @@ Hermes 还会读取旧版的渠道设置，请确保账号有相应权限。在*
 1. 使用能管理两个应用并读取其文件的账号，妥善保存两边的应用设置。等任务结束后，在应用市场停止两个应用，确认都显示**已停止**。
 2. 打开**文件**，将 `Data/hermesagent/` 和 `Data/hermesagent2/` 两个完整目录连同隐藏文件分别**复制**到两个应用目录以外、按日期命名的私密备份目录。保留原文件。备份可能包含密钥，请勿分享。
 3. 确认没有跳过文件。在备份中检查 `hermesagent/home/state.db` 的大小大于零，再从 `hermesagent2/` 读取一个已知文件。如果权限不足或复制不完整，先联系管理员处理。不要创建空数据库。
-4. 为临时文件预留额外空间。`Data/hermesagent/home/` 的快照在压缩前后均不能超过 1 GiB，最多包含 20,000 个条目。导入后工具会清理临时 ZIP。即使工具保留了回退副本，也请保管好自己的备份。
+4. **预留迁移空间。** 从 Chart 3.0.1 起，旧版 `Data/hermesagent/home/` 生成的 ZIP 压缩包不能超过 5 GiB。导入时会跳过依赖缓存，筛选后最多导入 100,000 个文件，解压后合计不超过 5 GiB。缓存仍可能占用压缩包空间。解压和保留回退副本还需要额外空间。请保留自己的备份。
 
 如果备份后决定取消迁移，且尚未确认执行，请在市场中手动启动旧版，保持新版停止。
 
@@ -210,7 +210,7 @@ Lares 负责处理你的选择。迁移工具检查计划，不读取聊天记�
 
 ### 在电脑上通过 Olares CLI 迁移
 
-在电脑上[安装并登录 Olares CLI](../developer/cli-install.md)，运行 `olares-cli profile whoami` 核对账号。下载并解压[迁移工具](/skills/olares-agent-migration.zip)，在 `olares-agent-migration/scripts` 目录打开交互式终端。此下载包对应新版 Chart 1.0.5。如果显示脚本校验失败，请核对已安装版本，并按该版本应用市场页面的说明获取匹配脚本。不要跳过校验。请使用 Python 3。Windows 上可将 `python3` 换成 `python`。
+在电脑上[安装并登录 Olares CLI](../developer/cli-install.md)，运行 `olares-cli profile whoami` 核对账号。下载并解压[迁移工具](/skills/olares-agent-migration.zip)，在 `olares-agent-migration/scripts` 目录打开交互式终端。确认 `hermes_transfer.py` 的 SHA-256 与应用市场 Hermes Agent 详情页的 `MIGRATION_SHA256` 一致。如果显示脚本校验失败，请核对已安装版本，并按该版本应用市场页面的说明获取匹配脚本。不要跳过校验。请使用 Python 3。Windows 上可将 `python3` 换成 `python`。
 
 ```bash
 python3 migrate.py hermes status
@@ -230,8 +230,10 @@ python3 migrate.py hermes migrate
 先保留两个应用及迁移文件，在应用市场查看运行状态。请 Lares 检查迁移状态，或运行 `python3 migrate.py hermes status`。
 
 - **预检查失败**时，本次操作尚未停机。核对账号、应用来源、版本、脚本校验值和聊天数据库。没有历史记录时可以直接使用新版。
-- **停机后中断**时，两边可能都没有运行。检查网络、存储空间和应用状态。确认上一次命令已经结束，排除临时故障后再重试同一操作。不要并行迁移，也不要手工删除请求和快照。重复导入不会覆盖迁移后新增的数据。
-- **出现 `REJECTED` 或回执不一致**时，停止重试。保留现场，联系支持人员，仅提供失败阶段和状态。不要发送压缩包、密钥或完整日志。
+- **迁移中断或超时**。新版可能仍在导入。保留两个应用和迁移文件，检查网络、可用空间和应用状态。不要同时启动第二次迁移。如果状态为 `IMPORTED` 且 `pending: False`，直接检查迁移结果。等上一次命令结束且新版启动完成后，如果仍显示 `IMPORTED` 和 `pending: True`，可再次执行同一迁移命令，核对回执并完成清理。数据不会重复导入。
+- **迁移被拒绝（`REJECTED`）**。先查看 `Data/hermesagent2/migration/result.json`。如果新版校验失败，应用会尝试恢复迁移前的新版数据。若看到 `previousFailure: native`，请先检查 `failedReason`。恢复原数据不代表迁移成功。
+- **重新发起迁移**。如果上次导入在切换数据前被拒绝，请先解决报错提示的问题，升级新版应用或重启新版一次，再查询状态。系统不会自动重试。只有显示 `FRESH` 且 `pending: False` 时，才重新备份两个应用，通过 Lares 或原有 CLI 重新发起并确认迁移。
+- **仍然被拒绝或回执不匹配（`Receipt mismatch`）**。停止重试，保留所有迁移文件。联系技术支持时只提供失败阶段和状态，不要发送压缩包、密钥或完整日志。
 
 ### 切回旧版或撤销迁移
 

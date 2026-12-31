@@ -6,14 +6,14 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Hermes Agent, Router, default-chat, SSH sandbox, web terminal"
-app_version: "1.0.5"
+app_version: "3.0.1"
 doc_version: "1.0"
-doc_updated: "2026-12-26"
+doc_updated: "2026-12-31"
 ---
 
 # Set up the new Hermes Agent on Olares
 
-Hermes Agent can update a shopping list as you give it more information in the same conversation. A fresh installation of Chart 1.0.5 uses the chat model you choose in Router. You can start in the browser without running `hermes setup` or entering an API key. The [legacy hermesagent guide](hermes.md) describes an older layout with separate shortcuts.
+Hermes Agent can update a shopping list as you give it more information in the same conversation. A fresh installation of Chart 3.0.1 uses the chat model you choose in Router. You can start in the browser without running `hermes setup` or entering an API key. The [legacy hermesagent guide](hermes-legacy.md) describes an older layout with separate shortcuts.
 
 :::tip Why is Hermes Agent a separate app?
 As the upstream project has evolved, the way Hermes Agent runs, handles configuration, isolates tools and manages plugins has changed significantly. An in-place upgrade could invalidate existing settings, prevent older data from loading or interrupt services you rely on.
@@ -45,7 +45,7 @@ As an administrator, in [Router](olares-router.md), open **LLM** > **Manage prov
 
 The new app is listed as **Hermes Agent** (`hermesagent2`). The original app may appear as **Hermes Agent (Legacy)** or **Hermes Agent** (`hermesagent`). Check the app IDs if the titles match. Earlier releases called the new app **Hermes Agent 2**.
 
-1. In Market, search for **Hermes Agent**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 1.0.5.
+1. In Market, search for **Hermes Agent**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 3.0.1.
 2. Click **Get**, then **Install**. Wait for Hermes Agent to appear in Launchpad.
 3. Open **Hermes Agent** and start a new chat. This single shortcut also gives you access to the terminal.
 
@@ -161,7 +161,7 @@ The Gateway API is off by default. Clients with the key and access to the endpoi
 
 ## Transfer data from the legacy app (optional)
 
-Install and open **Hermes Agent** first. Use the original installations, `hermesagent` → `hermesagent2`. Clones are unsupported. The tool checks the source app ID and database layout. The stable Market version 1.3.54 and test Market version 2.0.3 both use this layout. The two apps can come from different supported sources. If you have no old chats, you can skip the transfer.
+Install and open **Hermes Agent** first. Use the original installations, `hermesagent` → `hermesagent2`. Clones are unsupported. The tool checks the source app ID and database layout. The two apps can come from different supported sources. If you have no old chats, you can skip the transfer.
 
 :::warning
 Transfer stops both apps and **replaces the active profile in Hermes Agent**. Histories do not merge. The original data stays in place. Import only trusted data. Compatible channels and scheduled jobs can resume immediately. Disable any you want to review before you back up.
@@ -183,7 +183,7 @@ Keys for `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` managed through Olares integra
 1. Use an account that can manage both apps and read their files. Save their settings securely. Wait for active tasks to finish, stop both apps in Market and wait for both to show **Stopped**.
 2. In Files, **copy** the entire `Data/hermesagent/` and `Data/hermesagent2/` folders, including hidden files, into separate folders in a private dated location outside both apps. Protect the copies as you would a password.
 3. Check that nothing was skipped. In the copies, verify that `hermesagent/home/state.db` has a nonzero size and that you can read a known file from `hermesagent2/`. If access is denied or the copy is incomplete, stop and ask your administrator for help. Never create an empty database.
-4. Allow extra space for working copies. The `Data/hermesagent/home/` snapshot must fit within 1 GiB both packed and unpacked, with at most 20,000 entries. The temporary ZIP is removed after import. Keep your own backups even though the tool saves a rollback copy.
+4. **Check free space.** Starting with Chart 3.0.1, the ZIP archive of `Data/hermesagent/home/` must be no larger than 5 GiB. The importer skips dependency caches and accepts up to 100,000 selected files totaling at most 5 GiB uncompressed. Caches can still count toward the ZIP size. Allow extra space for extraction and the rollback copy. Keep your own backups.
 
 If you cancel after backing up and have not confirmed the transfer, start the original app in Market and leave the new one stopped.
 
@@ -206,7 +206,7 @@ If the card is missing, dismissed or expired, check the migration status first. 
 
 ### Use Olares CLI from a computer
 
-On your computer, [install and sign in to Olares CLI](../developer/cli-install.md). Run `olares-cli profile whoami` to check the account. Extract the [migration tool](/skills/olares-agent-migration.zip) and open an interactive terminal in `olares-agent-migration/scripts`. The download matches Chart 1.0.5. If verification fails, check your installed version and follow its Market instructions to get the matching script. Never skip verification. Use Python 3. On Windows, `python` may replace `python3`.
+On your computer, [install and sign in to Olares CLI](../developer/cli-install.md). Run `olares-cli profile whoami` to check the account. Extract the [migration tool](/skills/olares-agent-migration.zip) and open an interactive terminal in `olares-agent-migration/scripts`. Check the SHA-256 of `hermes_transfer.py` against `MIGRATION_SHA256` on the Hermes Agent page in Market. If verification fails, check your installed version and follow its Market instructions to get the matching script. Never skip verification. Use Python 3. On Windows, `python` may replace `python3`.
 
 ```bash
 python3 migrate.py hermes status
@@ -226,8 +226,10 @@ Wait for the command to finish successfully. Check for `IMPORTED` with `pending:
 Keep both apps and all migration files. Check both apps in Market. Ask Lares to check the transfer status or run `python3 migrate.py hermes status`.
 
 - **Preflight failed.** This attempt did not stop either app. Check your account, app sources, versions, script digest and chat database. If you have no history, you can start fresh.
-- **Interrupted after shutdown.** Both apps may be stopped. Check connectivity, free space and app status. Wait for the previous command to exit before retrying the same operation. Never run transfers in parallel or delete requests or snapshots manually. Repeating a completed import preserves later edits.
-- **`REJECTED` or a receipt mismatch.** Stop retrying and preserve the files. Contact support with the failed step and status only. Keep archives, keys and full logs private.
+- **Interruption or timeout.** The new app may still be importing data. Keep both apps and all migration files. Check connectivity, free space, and app status. Don't start a second migration in parallel. If you see `IMPORTED` with `pending: False`, verify the results. Wait for the previous command to end and the new app to finish starting. If the status is still `IMPORTED` with `pending: True`, repeat the same migration command to verify the receipt and finish cleanup. This does not import the data again.
+- **Import rejected (`REJECTED`).** Check `Data/hermesagent2/migration/result.json`. If validation fails, the new app tries to restore its pre-migration data. If you see `previousFailure: native`, check `failedReason` first. Restoring that data does not mean the migration succeeded.
+- **Starting over.** If the import was rejected before the new app switched profiles, fix the reported problem, upgrade the new app or restart it once, then check the status again. There is no automatic retry. Only when you see `FRESH` with `pending: False` should you back up both apps again and confirm a new migration in Lares or with the same CLI.
+- **Repeated rejection or `Receipt mismatch`.** Stop retrying and keep all migration files. Share only the failed step and status with support. Keep archives, keys, and full logs private.
 
 ### Switch back or undo the transfer
 

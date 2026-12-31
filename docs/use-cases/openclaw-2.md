@@ -6,14 +6,14 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenClaw, Router, default-chat, SSH sandbox, web terminal"
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.1"
-doc_updated: "2026-12-30"
+doc_updated: "2026-12-31"
 ---
 
 # Set up the new OpenClaw on Olares
 
-OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 3.0.2 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [legacy clawdbot guide](openclaw.md).
+OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 3.0.5 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [legacy clawdbot guide](openclaw.md).
 
 :::tip Why is OpenClaw a separate app?
 As the upstream project has evolved, the way OpenClaw runs, handles configuration, isolates tools and manages plugins has changed significantly. An in-place upgrade could invalidate existing settings, prevent older data from loading or interrupt services you rely on.
@@ -45,7 +45,7 @@ As an administrator, in [Router](olares-router.md), open **LLM** > **Manage prov
 
 The new app is listed as **OpenClaw** (`openclaw`). The original app may appear as **OpenClaw (Legacy)** or **OpenClaw** (`clawdbot`). Check the app IDs if the titles match. Earlier releases called the new app **OpenClaw 2**.
 
-1. In Market, search for **OpenClaw**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 3.0.2.
+1. In Market, search for **OpenClaw**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 3.0.5.
 2. Click **Get**, then **Install**. Wait for OpenClaw to appear in Launchpad.
 3. Open **OpenClaw** and go to **Chat**. Save **OpenClaw CLI (SSH)** for configuration tasks.
 
@@ -179,7 +179,7 @@ Check the account shown. The terminal CLI and assistant share a login in this ap
 
 ## Transfer data from the legacy app (optional)
 
-Install and open **OpenClaw** first. Use the original installations, `clawdbot` → `openclaw`. Clones are unsupported. The tool checks the source app ID and database layout. The stable Market version 1.0.58 and test Market version 2.0.2 both use this layout. The two apps can come from different supported sources. If you have no old chats, you can skip the transfer.
+Install and open **OpenClaw** first. Use the original installations, `clawdbot` → `openclaw`. Clones are unsupported. The tool checks the source app ID and database layout. The two apps can come from different supported sources. If you have no old chats, you can skip the transfer.
 
 :::warning
 Transfer stops both apps and **replaces the active profile in OpenClaw**. Histories do not merge. The original data stays in place. Import only trusted data. Compatible channels and scheduled jobs can resume immediately. Disable any you want to review before you back up.
@@ -199,7 +199,7 @@ For supported configurations, the tool can download missing Slack and Feishu plu
 1. Use an account that can manage both apps and read their files. Save their settings securely. Wait for active tasks to finish, stop both apps in Market and wait for both to show **Stopped**.
 2. In Files, **copy** the entire `Data/clawdbot/` and `Data/openclaw/` folders, including hidden files, into separate folders in a private dated location outside both apps. Protect the copies as you would a password.
 3. Check that nothing was skipped. In the copies, verify that `clawdbot/config/agents/main/agent/openclaw-agent.sqlite` has a nonzero size and that you can read a known file from `openclaw/`. If access is denied or the copy is incomplete, stop and ask your administrator for help. Never create an empty database.
-4. Allow extra space for working copies. The `Data/clawdbot/config/` snapshot must fit within 1 GiB both packed and unpacked, with at most 20,000 entries. The temporary ZIP is removed after import. Keep your own backups even though the tool saves a rollback copy.
+4. **Check free space.** Starting with Chart 3.0.3, the ZIP archive of `Data/clawdbot/config/` must be no larger than 5 GiB. The importer skips dependency caches and accepts up to 100,000 selected files totaling at most 5 GiB uncompressed. Caches can still count toward the ZIP size. Allow extra space for extraction and the rollback copy. Keep your own backups.
 
 If you cancel after backing up and have not confirmed the transfer, start the original app in Market and leave the new one stopped.
 
@@ -222,7 +222,7 @@ If the card is missing, dismissed or expired, check the migration status first. 
 
 ### Use Olares CLI from a computer
 
-On your computer, [install and sign in to Olares CLI](../developer/cli-install.md). Run `olares-cli profile whoami` to check the account. Extract the [migration tool](https://raw.githubusercontent.com/beclab/Olares/4cf5cfb571c0378f4c900b385661e2082224db86/docs/public/skills/olares-agent-migration.zip) and open an interactive terminal in `olares-agent-migration/scripts`. For Chart 3.0.2, check the SHA-256 of `openclaw_transfer.py` against `MIGRATION_SHA256` on the OpenClaw page in Market. If verification fails, check your installed version and follow its Market instructions to get the matching script. Never skip verification. Use Python 3. On Windows, `python` may replace `python3`.
+On your computer, [install and sign in to Olares CLI](../developer/cli-install.md). Run `olares-cli profile whoami` to check the account. Extract the [migration tool](/skills/olares-agent-migration.zip) and open an interactive terminal in `olares-agent-migration/scripts`. For Chart 3.0.5, check the SHA-256 of `openclaw_transfer.py` against `MIGRATION_SHA256` on the OpenClaw page in Market. If verification fails, check your installed version and follow its Market instructions to get the matching script. Never skip verification. Use Python 3. On Windows, `python` may replace `python3`.
 
 ```bash
 python3 migrate.py openclaw status
@@ -237,13 +237,17 @@ If another Olares operation holds a lock, the tool retries once. Wait for it to 
 
 Wait for the command to finish successfully. Check for `IMPORTED` with `pending: False` and verify the new app is running. If you see `pending: True`, wait for the command to finish or follow the interruption steps below. The original stays stopped to prevent duplicate replies and scheduled jobs. Open `Data/openclaw/migration/result.json`. Check `history` and any `review` entries for reasons and suggested actions. Open a known chat, send a harmless test message and verify the model, files, skills, channel permissions and schedules.
 
+**Check historical attachments.** If you already migrated, upgrade to Chart 3.0.5 without migrating again. Open an old chat where the assistant read an attachment and ask it to analyze the file again. With the default SSH sandbox, the assistant can reuse a previous `read` path in that chat to open the workspace copy. Original messages and tool records stay unchanged. If the read fails, use Files to find `imported-attachments` or its suffixed variant under `Data/openclaw/agent/live/workspace/` and give the assistant the file path relative to the workspace.
+
 ### If the transfer stops
 
 Keep both apps and all migration files. Check both apps in Market. Ask Lares to check the transfer status or run `python3 migrate.py openclaw status`.
 
 - **Preflight failed.** This attempt did not stop either app. Check your account, app sources, versions, script digest and chat database. If you have no history, you can start fresh.
-- **Interrupted after shutdown.** Both apps may be stopped. Check connectivity, free space and app status. Wait for the previous command to exit before retrying the same operation. Never run transfers in parallel or delete requests or snapshots manually. Repeating a completed import preserves later edits.
-- **`REJECTED` or a receipt mismatch.** Stop retrying and preserve the files. Contact support with the failed step and status only. Keep archives, keys and full logs private.
+- **Interruption or timeout.** The new app may still be importing data. Keep both apps and all migration files. Check connectivity, free space, and app status. Don't start a second migration in parallel. If you see `IMPORTED` with `pending: False`, verify the results. Wait for the previous command to end and the new app to finish starting. If the status is still `IMPORTED` with `pending: True`, repeat the same migration command to verify the receipt and finish cleanup. This does not import the data again.
+- **Import rejected (`REJECTED`).** Check `Data/openclaw/migration/result.json`. If validation fails, the new app tries to restore its pre-migration data. If you see `previousFailure: native`, check `failedReason` first. Restoring that data does not mean the migration succeeded.
+- **Starting over.** If the import was rejected before the new app switched profiles, fix the reported problem, upgrade the new app or restart it once, then check the status again. There is no automatic retry. Only when you see `FRESH` with `pending: False` should you back up both apps again and confirm a new migration in Lares or with the same CLI.
+- **Repeated rejection or `Receipt mismatch`.** Stop retrying and keep all migration files. Share only the failed step and status with support. Keep archives, keys, and full logs private.
 
 ### Switch back or undo the transfer
 
@@ -266,7 +270,7 @@ These permissions give the SSH sandbox read and write access to `/home/userdata/
 
 ### Exchange a file with the sandbox
 
-For a single file, open **Attachments** and select **Upload to sandbox**. Choose a non-sensitive CSV file up to 8 MiB. Click **Copy path**, paste it into chat and ask the assistant to summarize the file in `exchange/result.csv`. Enter `result.csv` in the panel and click **Download**. The exchange folder is shared across chats.
+For a single file, open **Attachments** and select **Upload to sandbox**. Choose a non-sensitive CSV file up to 8 MiB. Click **Copy path**, paste the relative path (for example, `exchange/orders.csv`) into chat and ask the assistant to summarize the file in `exchange/result.csv`. Enter `result.csv` in the panel and click **Download**. The exchange folder is shared across chats.
 
 To check Homebrew, ask the assistant to run `brew --version` in the SSH sandbox. The web terminal uses a separate environment. Install only trusted dependencies with Homebrew, pip, uv or npm.
 
