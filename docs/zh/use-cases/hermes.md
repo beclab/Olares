@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, 子代理, 技能, Discord, Gateway API, Open WebUI
-app_version: "3.0.0"
-doc_version: "1.0"
-doc_updated: "2026-12-25"
+app_version: "3.0.1"
+doc_version: "1.1"
+doc_updated: "2026-12-31"
 ---
 
 :::warning
@@ -229,6 +229,8 @@ hermes chat --resume SESSION_ID
    ![Hermes 在新的西班牙旅行对话中加载 family-trip-planner，并沿用了艺术、美食和少走路的偏好](/images/manual/use-cases/hermes-reuse-skill.png#bordered)
 
 5. 查看推荐的行程，确认 Hermes 是否考虑了你之前保存的旅行偏好。
+
+要安装其他人编写的技能或启用 QQ Bot 等插件，请参阅[管理 Hermes Agent 技能和插件](hermes-skills.md)。
 
 ## 将 Hermes Agent 接入其他应用
 
