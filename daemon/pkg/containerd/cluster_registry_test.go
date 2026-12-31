@@ -209,19 +209,20 @@ func TestImportedRegistryURLsAreMaskedWithoutRewritingTheFile(t *testing.T) {
 }
 
 func TestImageProtectionAndPodReferences(t *testing.T) {
+	s := nodeImageServices{}
 	used := imageUsage([]*cri.Container{{
 		Id: "container", State: cri.ContainerState_CONTAINER_RUNNING,
 		ImageId: "sha256:abc", ImageRef: "registry.example/u/repo@sha256:def",
 		Labels: map[string]string{"io.kubernetes.pod.namespace": "ns", "io.kubernetes.pod.name": "pod"},
 	}})
-	img := nodeImage(&cri.Image{Id: "sha256:abc", RepoTags: []string{"example/pause:3.10"}, RepoDigests: []string{"registry.example/u/repo@sha256:def"}}, used)
+	img := s.nodeImage(&cri.Image{Id: "sha256:abc", RepoTags: []string{"example/pause:3.10"}, RepoDigests: []string{"registry.example/u/repo@sha256:def"}}, used)
 	if !img.Protected || strings.Join(img.Pods, ",") != "ns/pod" {
 		t.Fatalf("unexpected protection or pod references: %v", img)
 	}
-	if nodeImage(&cri.Image{RepoTags: []string{"example/unpause-worker:1"}}, nil).Protected {
+	if s.nodeImage(&cri.Image{RepoTags: []string{"example/unpause-worker:1"}}, nil).Protected {
 		t.Fatal("matched a non-sandbox image")
 	}
-	if !nodeImage(&cri.Image{Pinned: true}, nil).Protected {
+	if !s.nodeImage(&cri.Image{Pinned: true}, nil).Protected {
 		t.Fatal("ignored CRI image pin")
 	}
 }

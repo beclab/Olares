@@ -59,7 +59,8 @@ func TestNodeImageRunningPods(t *testing.T) {
 		{State: cri.ContainerState_CONTAINER_RUNNING, ImageId: "id", Id: "unlabelled", PodSandboxId: "sandbox"},
 		{State: cri.ContainerState_CONTAINER_RUNNING, ImageId: "id", Labels: labels("", "partial")},
 	})
-	got := nodeImage(image, usage)
+	s := nodeImageServices{}
+	got := s.nodeImage(image, usage)
 	if !got.InUse || strings.Join(got.Pods, ",") != "a/app,z/app" {
 		t.Fatalf("unexpected image usage: %+v", got)
 	}

@@ -160,3 +160,17 @@ func TestComputeImageUsageSortedDeterministically(t *testing.T) {
 		}
 	}
 }
+
+func TestUnusedExcludesRuntimePinsAndSandboxImages(t *testing.T) {
+	usage := computeImageUsage([]containerdimages.Image{
+		{ID: "pinned", Pinned: true, Size: 100},
+		{ID: "sandbox", RepoTags: []string{"registry.example/pod-infrastructure:1"}, Size: 50},
+		{ID: "free", RepoTags: []string{"team/unpause-worker:1"}, Size: 25},
+	}, nil)
+	if summary := summarizeImageUsage(usage); summary.Total != 2 || summary.Unused != 1 || summary.ReclaimableBytes != 25 {
+		t.Fatal(summary)
+	}
+	if free := filterUnused(usage); len(free) != 1 || free[0].ID != "free" {
+		t.Fatal(free)
+	}
+}

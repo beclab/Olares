@@ -8,13 +8,13 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/distribution/reference"
 	"github.com/spf13/cobra"
 
 	"github.com/beclab/Olares/cli/cmd/ctl/cluster/internal/clusteropts"
 	"github.com/beclab/Olares/cli/pkg/cliconfig"
 	"github.com/beclab/Olares/cli/pkg/cmdutil"
 	"github.com/beclab/Olares/cli/pkg/containerdimages"
+	"github.com/beclab/Olares/cli/pkg/imageref"
 	"github.com/beclab/Olares/cli/pkg/whoami"
 )
 
@@ -41,30 +41,19 @@ func NewDoctorImagesCommand(f *cmdutil.Factory) *cobra.Command {
 how many workload pod-template references point at each one, across
 Deployment / StatefulSet / DaemonSet / Job / CronJob.
 
-The cluster is always scanned in full, so the reference count — and the
-"unused" verdict — is complete; there is no pagination to reason about.
-Use -n / -l to deliberately narrow the scan (the counts and the unused
-verdict are then scoped to that selection).
+The image list covers the node serving the request. References include
+regular and init containers in every visible workload template, including
+paused apps. Digest references match across registries. Use -n or -l to
+limit the reference count to selected workloads.
 
---unused shows only images with zero references (prune candidates),
-sorted largest-first, with a reclaimable-size summary.
-Pause / sandbox images (repo tag contains "pause") are excluded — they
-are runtime-pinned, never user-prunable. Digest-pinned references
-(repo@sha256:...) match by digest as well as by tag.
+--unused lists unpinned images with zero matching references, largest
+first. The size sum (reclaimable_bytes) may count shared layers more
+than once and excludes unpacked snapshots.
 
-Two caveats before you prune:
-  - Completeness: the local image list reflects the node that serves the
-    request (the control node). Images living only on a worker node won't
-    appear here — it's not a full-cluster image census, but every image it
-    DOES list is checked against cluster-wide references, so the "unused"
-    verdict for a listed image is safe.
-  - Coverage: references are counted only from Deployment / StatefulSet /
-    DaemonSet / Job / CronJob specs. Images used only by a bare Pod, a
-    static pod, or a Pod owned by some other controller / operator are not
-    seen and may be mislabeled unused. The count also reflects the workload
-    SPEC, not the digest a running container is currently pinned to (a tag
-    bumped to a new digest leaves the old, still-running image looking
-    unused). Cross-check running Pods before reclaiming.`,
+Settings checks the entire cluster before pruning. It also protects
+images referenced by local containers, including exited containers and
+Pods outside the five workload types above. An image shown by --unused
+may therefore be retained during cleanup.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return runDoctorImages(c.Context(), f, o, namespace, labelSelector, registry, unusedOnly)
@@ -73,7 +62,7 @@ Two caveats before you prune:
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "scope workloads to a single namespace (default: all namespaces visible to your profile)")
 	cmd.Flags().StringVarP(&labelSelector, "label", "l", "", "label selector to filter workloads (K8s syntax)")
 	cmd.Flags().StringVar(&registry, "registry", "", "filter local images by registry before comparison")
-	cmd.Flags().BoolVar(&unusedOnly, "unused", false, "show only images with zero workload references")
+	cmd.Flags().BoolVar(&unusedOnly, "unused", false, "show only unpinned images with zero workload references")
 	o.AddOutputFlags(cmd)
 	return cmd
 }
@@ -140,8 +129,11 @@ func runDoctorImages(ctx context.Context, f *cmdutil.Factory, o *clusteropts.Clu
 	return renderImageUsageTable(usage, summary, unusedOnly, o.NoHeaders)
 }
 
-// imageUsageSummary is the prune-decision header: how many images were
-// scanned, how many are orphaned, and how much disk the orphans hold.
+func (u imageUsage) unused() bool {
+	return u.Refs == 0 && !u.Pinned
+}
+
+// ReclaimableBytes is the sum of CRI image sizes, not a filesystem delta.
 type imageUsageSummary struct {
 	Total            int   `json:"total"`
 	Unused           int   `json:"unused"`
@@ -151,7 +143,7 @@ type imageUsageSummary struct {
 func summarizeImageUsage(usage []imageUsage) imageUsageSummary {
 	s := imageUsageSummary{Total: len(usage)}
 	for _, u := range usage {
-		if u.Refs == 0 {
+		if u.unused() {
 			s.Unused++
 			s.ReclaimableBytes += u.Size
 		}
@@ -178,17 +170,17 @@ func sortBySizeDesc(usage []imageUsage) {
 func computeImageUsage(images []containerdimages.Image, refs []workloadImageRef) []imageUsage {
 	keyToRefs := map[string][]int{}
 	for i, ref := range refs {
-		for _, key := range imageMatchKeys(ref.Image) {
+		for _, key := range imageref.MatchKeys(ref.Image) {
 			keyToRefs[key] = append(keyToRefs[key], i)
 		}
 	}
 	var out []imageUsage
 	for _, image := range images {
-		if isPauseImage(image) {
+		if imageref.IsSandbox(image.RepoTags) {
 			continue
 		}
 		seen := map[int]struct{}{}
-		for _, key := range localImageKeys(image) {
+		for _, key := range imageref.LocalKeys(image.ID, image.RepoTags, image.RepoDigests) {
 			for _, idx := range keyToRefs[key] {
 				seen[idx] = struct{}{}
 			}
@@ -213,7 +205,7 @@ func computeImageUsage(images []containerdimages.Image, refs []workloadImageRef)
 func filterUnused(usage []imageUsage) []imageUsage {
 	var out []imageUsage
 	for _, u := range usage {
-		if u.Refs == 0 {
+		if u.unused() {
 			out = append(out, u)
 		}
 	}
@@ -225,71 +217,6 @@ func firstRepoTag(image containerdimages.Image) string {
 		return image.RepoTags[0]
 	}
 	return ""
-}
-
-// isPauseImage flags runtime sandbox images the same way the backend
-// PruneImages path does (daemon/pkg/containerd/api.go: skip any tag
-// containing "pause"). These are pinned by the CRI and must never be
-// surfaced as user-prunable orphans.
-func isPauseImage(image containerdimages.Image) bool {
-	for _, tag := range image.RepoTags {
-		if strings.Contains(tag, "pause") {
-			return true
-		}
-	}
-	return false
-}
-
-// localImageKeys is the set of identities a local image can be matched
-// by: its content digest (ID), every repo tag, and every repo digest —
-// each normalized through imageMatchKeys so a workload reference that
-// pins by tag OR by digest can match.
-func localImageKeys(image containerdimages.Image) []string {
-	var keys []string
-	if id := strings.TrimSpace(image.ID); id != "" {
-		keys = append(keys, id)
-	}
-	for _, tag := range image.RepoTags {
-		keys = append(keys, imageMatchKeys(tag)...)
-	}
-	for _, digest := range image.RepoDigests {
-		keys = append(keys, imageMatchKeys(digest)...)
-	}
-	return dedupeStrings(keys)
-}
-
-// imageMatchKeys expands a single image reference into the keys it can
-// be matched on: the raw string, the tag-normalized canonical name, and
-// — when the reference is digest-pinned — the bare digest (sha256:...)
-// so it lines up with a local image's repo digest.
-func imageMatchKeys(image string) []string {
-	image = strings.TrimSpace(image)
-	if image == "" {
-		return nil
-	}
-	keys := []string{image}
-	named, err := reference.ParseNormalizedNamed(image)
-	if err != nil {
-		return keys
-	}
-	keys = append(keys, reference.TagNameOnly(named).String())
-	if digested, ok := named.(reference.Digested); ok {
-		keys = append(keys, digested.Digest().String())
-	}
-	return dedupeStrings(keys)
-}
-
-func dedupeStrings(in []string) []string {
-	seen := map[string]struct{}{}
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if _, ok := seen[s]; ok {
-			continue
-		}
-		seen[s] = struct{}{}
-		out = append(out, s)
-	}
-	return out
 }
 
 // gateContainerdImages short-circuits when the cached role is provably
@@ -356,10 +283,10 @@ func renderImageUsageTable(usage []imageUsage, summary imageUsageSummary, unused
 // printImageUsageSummary writes the prune-decision footer to stderr so
 // it never pollutes the parseable table on stdout.
 func printImageUsageSummary(summary imageUsageSummary, unusedOnly bool) {
-	reclaimable := containerdimages.HumanBytes(summary.ReclaimableBytes)
+	size := containerdimages.HumanBytes(summary.ReclaimableBytes)
 	if unusedOnly {
-		fmt.Fprintf(os.Stderr, "(%d unused images · ~%s reclaimable)\n", summary.Unused, reclaimable)
+		fmt.Fprintf(os.Stderr, "(%d unused images totaling %s)\n", summary.Unused, size)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "(%d images · %d unused · ~%s reclaimable)\n", summary.Total, summary.Unused, reclaimable)
+	fmt.Fprintf(os.Stderr, "(%d images · %d unused totaling %s)\n", summary.Total, summary.Unused, size)
 }
