@@ -18,6 +18,7 @@ const gatewayGroup = "gateway.networking.k8s.io"
 
 type Grant struct {
 	resetRole          string
+	application        string
 	addresses          map[string]bool
 	Listener           Listener
 	Match              access.HTTPMatch
@@ -70,6 +71,9 @@ const tenantAnnotation = access.Group + "/route-tenant"
 
 func (g Grant) routeName() string {
 	base := objectName("route", []any{g.Listener.name(), g.canonical().Match})
+	if g.application != "" {
+		return objectName("route", []string{base, g.application})
+	}
 	if owner := g.tenant(); owner != "" {
 		return tenantRoute(base, owner)
 	}
@@ -125,6 +129,9 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 				default:
 					match["headers"] = []any{object{"type": "Exact", "name": "X-Bfl-User", "value": owner}}
 				}
+			}
+			if g.application != "" {
+				match["headers"] = []any{object{"type": "Exact", "name": "X-Caller-Appid", "value": g.application}}
 			}
 			if value == marketCancel && g.Match.Method == "POST" {
 				match["queryParams"] = []any{object{"type": "Exact", "name": "type", "value": "operate"}}

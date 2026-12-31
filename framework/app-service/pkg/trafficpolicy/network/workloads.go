@@ -94,6 +94,11 @@ func workloadPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 		if shared || in.Workload.SharedChart {
 			target[constants.AppSharedEntrancesLabel] = "true"
 		} else if len(in.Workload.Entrances) == 0 {
+			if ns.Annotations["access.olares.io/network-installation"] != "" {
+				p := policy(ns, "mesh-inbound", maps.Clone(proxy))
+				addMeshAPI(&p.Spec)
+				out = append(out, p)
+			}
 			return out, nil
 		} else {
 			// Multiple ports on the same backend must not expose unrelated Pods.
@@ -117,5 +122,20 @@ func workloadPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 func GatewayTransport(target map[string]string) net.NetworkPolicySpec {
 	from := namespace("os-gateway")
 	from.PodSelector = &meta.LabelSelector{MatchLabels: meshed(gateway)}
-	return net.NetworkPolicySpec{PodSelector: meta.LabelSelector{MatchLabels: meshed(target)}, PolicyTypes: []net.PolicyType{net.PolicyTypeIngress}, Ingress: []net.NetworkPolicyIngressRule{{From: []net.NetworkPolicyPeer{from}, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 4143)}}}}
+	spec := net.NetworkPolicySpec{PodSelector: meta.LabelSelector{MatchLabels: meshed(target)}, PolicyTypes: []net.PolicyType{net.PolicyTypeIngress}, Ingress: []net.NetworkPolicyIngressRule{{From: []net.NetworkPolicyPeer{from}, Ports: []net.NetworkPolicyPort{port(core.ProtocolTCP, 4143)}}}}
+	addMeshAPI(&spec)
+	return spec
+}
+
+// One rule for all capabilities. The named port is an alias for Linkerd's
+// existing inbound proxy on default-deny receivers only. Never give arbitrary
+// applications numeric access to a legacy all-authenticated proxy.
+func addMeshAPI(spec *net.NetworkPolicySpec) {
+	spec.Ingress = append(spec.Ingress, net.NetworkPolicyIngressRule{
+		Ports: namedPorts("mesh-api-in"),
+		From: []net.NetworkPolicyPeer{{
+			NamespaceSelector: &meta.LabelSelector{MatchExpressions: []meta.LabelSelectorRequirement{{Key: ScopeLabel, Operator: meta.LabelSelectorOpExists}}},
+			PodSelector:       &meta.LabelSelector{MatchLabels: maps.Clone(proxy)},
+		}},
+	})
 }

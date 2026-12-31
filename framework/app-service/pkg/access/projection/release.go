@@ -43,6 +43,10 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 					continue
 				}
 				sets[o.GetName()] = true
+				if access.Standalone(o) {
+					plan.Pins = append(plan.Pins, o)
+					continue
+				}
 				l, err := w.listener(ctx, plan, o)
 				if access.RetryableAPIError(err) {
 					return err
@@ -103,6 +107,10 @@ func (w Worker) listener(ctx context.Context, plan *Installation, o *unstructure
 }
 
 func receiverListener(ctx context.Context, k kubernetes.Interface, ns string, o *unstructured.Unstructured) (Listener, error) {
+	return inspectListener(ctx, k, ns, o, nil)
+}
+
+func inspectListener(ctx context.Context, k kubernetes.Interface, ns string, o *unstructured.Unstructured, template *core.PodTemplateSpec) (Listener, error) {
 	l := Listener{Namespace: ns}
 	target, err := access.Target(o)
 	if err != nil || target.Workload == nil || target.Namespace != ns {
@@ -158,6 +166,9 @@ func receiverListener(ctx context.Context, k kubernetes.Interface, ns string, o 
 			return l, fmt.Errorf("%s: %w", ref, err)
 		}
 	}
+	if template != nil {
+		*template = *tpl
+	}
 	l.Workload, l.Selector = obj.GetUID(), sel.MatchLabels
 	return l, nil
 }
@@ -194,8 +205,23 @@ func verifyRelease(ctx context.Context, k kubernetes.Interface, t access.TargetS
 	if err != nil {
 		return err
 	}
-	if shared && (space.Labels[constants.AppSharedLabel] != constants.AppSharedTrue || space.Annotations["linkerd.io/inject"] != "enabled" || release != obj.GetName() || tpl.Annotations["linkerd.io/inject"] == "disabled") {
-		return fmt.Errorf("unverified shared receiver")
+	if shared && (space.Annotations["linkerd.io/inject"] != "enabled" && tpl.Annotations["linkerd.io/inject"] != "enabled" || release != obj.GetName() || tpl.Annotations["linkerd.io/inject"] == "disabled") {
+		return fmt.Errorf("unverified application receiver")
+	}
+	// Stage original gateway permissions before rolling the proxy to deny.
+	if name := space.Labels[constants.ApplicationNameLabel]; name != "" && name == obj.GetName() && t.Workload.Kind == "Deployment" && canEnroll(space, tpl) {
+		if tpl.Annotations == nil {
+			tpl.Annotations = map[string]string{}
+		}
+		tpl.Annotations[access.GatewayEntry] = string(obj.GetUID())
+	}
+	// This is a private API snapshot. Honor a namespace deny when deciding
+	// whether the workload previously admitted gateway traffic.
+	if space.Annotations[inboundPolicy] == "deny" && tpl.Annotations[inboundPolicy] == "" {
+		if tpl.Annotations == nil {
+			tpl.Annotations = map[string]string{}
+		}
+		tpl.Annotations[inboundPolicy] = "deny"
 	}
 	if !helmOwned(svc, release, scope) || !shared && !helmOwned(sa, release, scope) {
 		return fmt.Errorf("receiver resources belong to different releases")

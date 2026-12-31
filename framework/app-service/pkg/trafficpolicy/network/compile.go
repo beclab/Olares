@@ -170,6 +170,18 @@ func Compile(in Inputs) ([]net.NetworkPolicy, error) {
 		}
 		out = append(out, hosts...)
 	}
+	// Application gateway policies include this rule at construction so
+	// the route controller can compare the complete transport contract.
+	if ns.Annotations["access.olares.io/network-installation"] != "" && in.Workload == nil && ns.Name != "os-mesh" {
+		n := slices.IndexFunc(out, func(p net.NetworkPolicy) bool { return p.Name == "mesh-inbound" })
+		if n < 0 && len(in.Dependencies) > 0 && (SystemPeer(ns) || ns.Name == "os-protected" || ns.Name == "user-space-"+in.Target.Owner) {
+			n = len(out)
+			out = append(out, policy(ns, "mesh-inbound", maps.Clone(proxy)))
+		}
+		if n >= 0 {
+			addMeshAPI(&out[n].Spec)
+		}
+	}
 	return out, nil
 }
 

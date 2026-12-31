@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -123,6 +125,9 @@ func (w Worker) targets(ctx context.Context, obj client.Object) []reconcile.Requ
 				return one(value(o, "spec", "target", "namespace"))
 			}
 		case "AppAccessRequest", "AppAccessPolicy":
+			if o.GetKind() == "AppAccessRequest" && access.Standalone(o) {
+				return one(o.GetLabels()[access.ReceiverNamespaceKey])
+			}
 			// Resolve references from the scoped cache. An untrusted request
 			// label must never nominate an arbitrary namespace.
 			if ref := value(o, "spec", "requestRef"); o.GetKind() == "AppAccessPolicy" && ref != "" {
@@ -157,6 +162,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	defer cancel()
 	plan := Installation{Namespace: name, Sources: maps.Clone(w.sources)}
 	var active bool
+	var appName string
 	check := func(ctx context.Context) error {
 		if _, err := w.Registry.VerifyExecutor(ctx, w.Installation, w.Executor); err != nil {
 			return err
@@ -181,8 +187,9 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		}
 		if plan.UID == "" {
 			plan.UID, plan.owner, active = ns.UID, owner, eligible
+			appName = ns.Labels[constants.ApplicationNameLabel]
 		}
-		if ns.UID != plan.UID || owner != plan.owner || active != eligible {
+		if ns.Labels[constants.ApplicationNameLabel] != appName || ns.UID != plan.UID || owner != plan.owner || active != eligible {
 			return fmt.Errorf("replaced mesh namespace")
 		}
 		return nil
@@ -196,15 +203,39 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	if active {
 		observeErr = w.resolve(ctx, &plan)
 	}
+	// The gateway and kubelet keep using the original entry after the last
+	// optional capability is removed. Only its pinned primary release qualifies.
+	if observeErr == nil && active && appName != "" && plan.owner != "" {
+		d, e := w.Registry.Client.AppsV1().Deployments(name).Get(ctx, appName, meta.GetOptions{})
+		if e != nil && !access.MissingObject(e, "apps", "deployments", appName) && !(apierrors.IsForbidden(e) && len(plan.Pins) == 0) {
+			return reconcile.Result{}, e
+		}
+		if e == nil && hasEntry(d) && d.Spec.Selector != nil && len(d.Spec.Selector.MatchExpressions) == 0 {
+			observeErr = plan.entrances(Listener{Namespace: name, Workload: d.UID, Selector: d.Spec.Selector.MatchLabels}, d.Spec.Template)
+		}
+	}
 	plan.reserveJWKS()
 	if observeErr == nil {
 		observeErr = plan.enroll(ctx, w.Registry, w.Installation)
 	}
-	if observeErr == nil && len(plan.Pins) > 0 {
+	if observeErr == nil && w.candidates != nil {
+		if plan.receivers == nil {
+			plan.receivers = map[types.UID]bool{}
+		}
 		observeErr = plan.attachRequests(ctx, w.Registry, w.Installation, w.candidates)
 	}
 	if observeErr == nil {
 		out, observeErr = plan.desired(ctx, w.Registry, w.Installation, w.Executor)
+	}
+	if observeErr == nil && len(plan.overlays) > 0 {
+		plan.preserveEntrances(&out)
+		if name != "os-framework" && len(plan.probes) > 0 {
+			nodes, e := w.Registry.Client.CoreV1().Nodes().List(ctx, meta.ListOptions{})
+			if e != nil || !access.CompleteList(nodes) {
+				return reconcile.Result{}, access.InventoryError("probe nodes", e)
+			}
+			out.addProbes(plan.probes, nodeNetworks(nodes))
+		}
 	}
 	if active && observeErr == nil && name == "os-framework" {
 		provider, e := w.provider(ctx, &plan, &out)
@@ -213,18 +244,13 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	}
 	// Apply treats every missing grant as withdrawn. Retry an incomplete
 	// observation without publishing, invalidating or pruning a partial plan.
-	if access.RetryableAPIError(observeErr) {
+	if observeErr != nil {
+		if !access.RetryableAPIError(observeErr) {
+			return reconcile.Result{}, errors.Join(observeErr, plan.invalidate(ctx, w.Registry, Output{}))
+		}
 		return reconcile.Result{}, observeErr
 	}
-	var err error
-	if observeErr != nil {
-		out = Output{}
-		out.Mesh, err = Servers(plan.Listeners)
-		if err != nil {
-			return reconcile.Result{}, errors.Join(err, observeErr, plan.invalidate(ctx, w.Registry, out))
-		}
-	}
-	store.takeover = active && observeErr == nil && w.swept != nil && LegacyTakeover(name)
+	store.takeover = active && w.swept != nil && LegacyTakeover(name)
 	store.startup = out.startup
 	var statusErr error
 	store.observe = func(live, want meshObjects) {
@@ -233,19 +259,21 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	}
 	done, err := store.Apply(ctx, out.Mesh)
 	if err != nil || statusErr != nil {
-		if plan.ready == nil && (observeErr != nil || !access.RetryableAPIError(err)) && check(ctx) == nil {
+		if plan.ready == nil && !access.RetryableAPIError(err) && check(ctx) == nil {
 			statusErr = plan.invalidate(ctx, w.Registry, Output{})
 		}
-		return reconcile.Result{}, errors.Join(err, observeErr, statusErr)
+		return reconcile.Result{}, errors.Join(err, statusErr)
 	}
 	if !done {
 		return reconcile.Result{RequeueAfter: 250 * time.Millisecond}, nil
 	}
-	if observeErr != nil {
-		return reconcile.Result{}, observeErr
-	}
 	if err := check(ctx); err != nil {
 		return reconcile.Result{}, err
+	}
+	for _, publish := range plan.publishAfterApply {
+		if err := publish(ctx); err != nil {
+			return reconcile.Result{}, err
+		}
 	}
 	// Network bootstrap runs before receiver discovery. Only retire legacy
 	// receiver policies after reading back the replacement mesh projection.
