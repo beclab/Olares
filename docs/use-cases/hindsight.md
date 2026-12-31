@@ -216,13 +216,13 @@ To use Router's defaults again, restore the values in the **Default** column.
 
 ## Connect OpenClaw or OpenCode
 
-You can also connect [OpenClaw](openclaw.md) or [OpenCode](opencode.md) running on Olares to the same Hindsight service. Use the [Hindsight API URL](#get-the-hindsight-api-url), and check the plugin's compatibility requirements before installation.
+You can also connect [OpenClaw (Legacy)](openclaw-legacy/openclaw.md) or [OpenCode](opencode.md) running on Olares to the same Hindsight service. Use the [Hindsight API URL](#get-the-hindsight-api-url), and check the plugin's compatibility requirements before installation.
 
 A Hindsight API token, when required, authenticates the agent to Hindsight. It is separate from a Router API key or an Olares login password.
 
 ### Connect OpenClaw
 
-The plugin replaces OpenClaw's selected memory provider. Its automatic-memory settings are separate from Hermes. Review the [OpenClaw plugin compatibility requirements](https://github.com/vectorize-io/hindsight/blob/v0.10.2/hindsight-integrations/openclaw/README.md#openclaw-compatibility) before proceeding.
+In **OpenClaw (Legacy)**, the plugin replaces the selected memory provider. Its automatic-memory settings are separate from Hermes. Review the [OpenClaw plugin compatibility requirements](https://github.com/vectorize-io/hindsight/blob/v0.10.2/hindsight-integrations/openclaw/README.md#openclaw-compatibility) before proceeding.
 
 1. Open OpenClaw CLI from Launchpad and install the plugin:
 
@@ -237,7 +237,7 @@ The plugin replaces OpenClaw's selected memory provider. Its automatic-memory se
    ```
 
 3. Select **External API** and paste the [Hindsight API URL](#get-the-hindsight-api-url). Leave the token empty for the default Olares setup.
-4. Open **Settings** > **Applications** > **OpenClaw**, click **Stop**, then **Resume** to load the plugin.
+4. Open **Settings** > **Applications** > **OpenClaw (Legacy)**, click **Stop**, then **Resume** to load the plugin.
 5. Start a conversation in OpenClaw and share a fact. Open Hindsight and check that it appears in the bank created for that conversation's context.
 
 For bank selection and automatic-memory settings, see the [Hindsight plugin guide for OpenClaw](https://hindsight.vectorize.io/sdks/integrations/openclaw#configuration).

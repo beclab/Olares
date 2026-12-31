@@ -99,6 +99,14 @@ To change these settings in the future, use one of the following methods:
 - Download the `.md` files from this folder, edit them in a text editor, and re-upload them to overwrite the old ones.
 :::
 
+## Next steps
+
+- [Connect OpenClaw to Discord](openclaw-integration.md) to chat with your assistant remotely.
+- [Work with files](openclaw-files.md) to analyze uploaded files or files already stored on Olares.
+- [Authorize OpenClaw](openclaw-olares-skills.md) to manage your Olares device from chat.
+- [Enable web search](openclaw-web-access.md) to find up-to-date information and check the sources.
+- [Manage skills and plugins](openclaw-skills.md) to teach OpenClaw new tasks and connect it to other services.
+
 ## Learn more
 
 - [Connect OpenClaw to a messaging app](https://docs.openclaw.ai/channels)

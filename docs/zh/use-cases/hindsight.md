@@ -220,13 +220,13 @@ Hermes 一次只能使用一个外部记忆服务。选择 Hindsight 会替换�
 
 ## 连接 OpenClaw 或 OpenCode
 
-也可以将 Olares 上的 [OpenClaw](openclaw.md) 或 [OpenCode](opencode.md) 连接到同一个 Hindsight 服务。连接时使用 [Hindsight API 地址](#获取-hindsight-api-地址)，安装前检查插件的兼容要求。
+也可以将 Olares 上的 [OpenClaw (Legacy)](openclaw-legacy/openclaw.md) 或 [OpenCode](opencode.md) 连接到同一个 Hindsight 服务。连接时使用 [Hindsight API 地址](#获取-hindsight-api-地址)，安装前检查插件的兼容要求。
 
 如果 Hindsight 要求 API token，该 token 用于验证智能体的身份，与 Router API 密钥和 Olares 登录密码不同。
 
 ### 连接 OpenClaw
 
-该插件会替换 OpenClaw 当前使用的记忆插件。自动记忆设置与 Hermes 相互独立。操作前，查看 [OpenClaw 插件兼容要求](https://github.com/vectorize-io/hindsight/blob/v0.10.2/hindsight-integrations/openclaw/README.md#openclaw-compatibility)。
+在 **OpenClaw (Legacy)** 中，该插件会替换当前使用的记忆插件。自动记忆设置与 Hermes 相互独立。操作前，查看 [OpenClaw 插件兼容要求](https://github.com/vectorize-io/hindsight/blob/v0.10.2/hindsight-integrations/openclaw/README.md#openclaw-compatibility)。
 
 1. 从启动台打开 OpenClaw CLI，安装插件：
 
@@ -241,7 +241,7 @@ Hermes 一次只能使用一个外部记忆服务。选择 Hindsight 会替换�
    ```
 
 3. 选择 **External API**，粘贴 [Hindsight API 地址](#获取-hindsight-api-地址)。使用 Olares 默认配置时，token 留空。
-4. 打开**设置** > **应用** > **OpenClaw**，点击**停止**，再点击**恢复**，让插件加载生效。
+4. 打开**设置** > **应用** > **OpenClaw (Legacy)**，点击**停止**，再点击**恢复**，让插件加载生效。
 5. 在 OpenClaw 中开始对话，告诉它一条信息。打开 Hindsight，确认这条信息出现在为当前对话场景创建的记忆库中。
 
 记忆库选择和自动记忆设置，参见 [OpenClaw 的 Hindsight 插件指南](https://hindsight.vectorize.io/sdks/integrations/openclaw#configuration)。

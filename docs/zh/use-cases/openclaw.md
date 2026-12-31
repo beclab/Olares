@@ -101,6 +101,14 @@ OpenClaw 会使用你的 Olares 账号自动连接 Gateway，无需输入 Gatewa
 - 从该文件夹下载 `.md` 文件，用文本编辑器修改，再上传并覆盖原文件。
 :::
 
+## 后续步骤
+
+- [将 OpenClaw 接入 Discord](openclaw-integration.md)，与助手远程对话。
+- [使用 OpenClaw 处理文件](openclaw-files.md)，分析上传的文件或 Olares 上已有的文件。
+- [授权 OpenClaw](openclaw-olares-skills.md)，通过对话管理你的 Olares 设备。
+- [启用网页搜索](openclaw-web-access.md)，查找最新信息并核对来源。
+- [管理技能和插件](openclaw-skills.md)，让 OpenClaw 学会处理新任务并接入其他服务。
+
 ## 了解更多
 
 - [将 OpenClaw 接入消息应用](https://docs.openclaw.ai/channels)

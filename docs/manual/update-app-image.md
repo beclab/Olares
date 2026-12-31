@@ -56,7 +56,7 @@ The following steps demonstrate how to manually update using Ollama as an exampl
 
 For some frequently updated AI applications, Olares might have already mirrored the latest image to the official registry but hasn't manually pushed the chart update to the Market yet.
 
-The following steps demonstrate how to manually update using OpenClaw as an example.
+The following steps show how to manually update the image for **OpenClaw (Legacy)**.
 
 1. Go to the official [Olares Docker registry](https://hub.docker.com/u/beclab).
 2. Search for `OpenClaw`, go to its details page, check the **Tags** tab, and then note down the latest version tag. For example, `2026.5.7`.

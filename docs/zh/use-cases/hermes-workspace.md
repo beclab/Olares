@@ -85,12 +85,12 @@ Hermes Workspace 是运行在你的 Olares 上的 AI 工作台。你可以在里
 
 ## 连接 Hermes Agent
 
-默认情况下，Hermes Workspace 向 `default-chat` 路由背后的模型发送普通对话请求。本节连接 Hermes Agent 后端，让对话也能执行操作。在连接该后端之前，**Jobs**、**Skills**、**MCP** 等侧边栏功能保持锁定状态。
+默认情况下，Hermes Workspace 向 `default-chat` 路由背后的模型发送普通对话请求。本节以 **Hermes Agent (Legacy)** 为后端，让你在对话中执行操作。在连接该后端之前，**Jobs**、**Skills**、**MCP** 等侧边栏功能保持锁定状态。
 
 ### 配置 Hermes Agent
 
-1. 安装 [Hermes Agent](hermes.md)，并为其配置 Router 的 `default-chat` 路由。
-2. 打开 Olares Settings，进入 **Applications** > **Hermes Agent** > **Manage environment variables**：
+1. 安装 [Hermes Agent (Legacy)](hermes-legacy.md)，并为其配置 Router 的 `default-chat` 路由。
+2. 打开 Olares Settings，进入 **Applications** > **Hermes Agent (Legacy)** > **Manage environment variables**：
 
    a. 启用 **API_SERVER_ENABLED**。
 
@@ -117,7 +117,7 @@ Hermes Workspace 是运行在你的 Olares 上的 AI 工作台。你可以在里
 
 ### 连接 Hermes Workspace
 
-1. 打开 Olares Settings，进入 **Applications** > **Hermes Agent** > **Entrances**。
+1. 打开 Olares Settings，进入 **Applications** > **Hermes Agent (Legacy)** > **Entrances**。
 2. 点击 **Hermes Gateway API**，从 **Endpoint** 复制其 URL。对 **Dashboard** 重复同样操作，获取它的 URL。
 3. 打开 **Applications** > **Hermes Workspace** > **Manage environment variables**，设置以下字段：
 
@@ -143,5 +143,5 @@ Hermes Workspace 是运行在你的 Olares 上的 AI 工作台。你可以在里
 
 ## 了解更多
 
-- [Hermes Agent](hermes.md)：连接后提供执行能力的命令行智能体后端。
+- [Hermes Agent (Legacy)](hermes-legacy.md)：连接后提供执行能力的命令行智能体后端。
 - [Router](olares-router.md)：`default-chat` 背后的模型路由，包括如何配置本指南使用的路由。

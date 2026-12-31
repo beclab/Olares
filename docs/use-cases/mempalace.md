@@ -32,7 +32,7 @@ MemPalace requires Olares 1.12.7 or later.
 To make project information easier to organize and find with AI agents, set up these apps before following their sections:
 
 - **Hermes Agent:** [Set up Hermes Agent](hermes.md) on Olares 1.12.8 or later and choose Router’s `default-chat` model.
-- **OpenClaw:** Follow the [OpenClaw setup guide](openclaw.md#initialize-openclaw) with OpenClaw 2026.10.5 or later, using Router's `default-chat` model.
+- **[OpenClaw (Legacy)](openclaw-legacy/openclaw.md#initialize-openclaw)**: Set up OpenClaw 2026.10.5 or later with Router's `default-chat` model.
 
 ## How MemPalace organizes memory
 
@@ -176,7 +176,7 @@ The meeting note repeats the delivery details from the brief and adds a project 
 
 ## Use the memory from OpenClaw
 
-OpenClaw can use the same MemPalace service to retrieve the meeting note saved by Hermes.
+**OpenClaw (Legacy)** can use the same MemPalace service to retrieve the meeting note saved by Hermes.
 
 1. Open OpenClaw CLI and register the MemPalace MCP endpoint. Replace `<mempalace-endpoint-url>` with the full URL from [Copy the MCP endpoint](#copy-the-mcp-endpoint):
 
@@ -188,7 +188,7 @@ OpenClaw can use the same MemPalace service to retrieve the meeting note saved b
    ```
 
 2. Run `openclaw mcp probe`. The output should show five tools for `mempalace`.
-3. In Market, open **My Olares** and find OpenClaw. Open the operation menu, select **Stop**, then select **Resume**. Wait until OpenClaw is running.
+3. In Market, open **My Olares** and find **OpenClaw (Legacy)**. Open the operation menu, select **Stop**, then select **Resume**. Wait until OpenClaw is running.
 4. Open Control UI from Launchpad and select **New Session**.
 5. Ask OpenClaw:
 

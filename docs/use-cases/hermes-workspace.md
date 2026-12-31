@@ -81,12 +81,12 @@ Every chat is saved as a session. Reopen one to pick up a past conversation wher
 
 ## Connect Hermes Agent
 
-By default, Hermes Workspace sends plain chat requests to the model behind your `default-chat` route. This section connects a Hermes Agent backend so chats can also take actions. Sidebar features such as **Jobs**, **Skills**, and **MCP** stay locked until this backend is connected.
+By default, Hermes Workspace sends plain chat requests to the model behind your `default-chat` route. This section shows how to connect **Hermes Agent (Legacy)** so chats can also take actions. Sidebar features such as **Jobs**, **Skills**, and **MCP** stay locked until this backend is connected.
 
 ### Configure Hermes Agent
 
-1. Install and configure [Hermes Agent](hermes.md) with the Router `default-chat` route.
-2. Open Olares Settings, go to **Applications** > **Hermes Agent** > **Manage environment variables**:
+1. Install and configure [Hermes Agent (Legacy)](hermes-legacy.md) with the Router `default-chat` route.
+2. Open Olares Settings, go to **Applications** > **Hermes Agent (Legacy)** > **Manage environment variables**:
 
    a. Enable **API_SERVER_ENABLED**.
    
@@ -113,7 +113,7 @@ By default, Hermes Workspace sends plain chat requests to the model behind your 
 
 ### Connect Hermes Workspace
 
-1. Open Olares Settings, go to **Applications** > **Hermes Agent** > **Entrances**.
+1. Open Olares Settings, go to **Applications** > **Hermes Agent (Legacy)** > **Entrances**.
 2. Click **Hermes Gateway API** and copy its URL from **Endpoint**. Repeat this for **Dashboard** to obtain its URL.
 3. Open **Applications** > **Hermes Workspace** > **Manage environment variables**, then set these fields:
 
@@ -139,5 +139,5 @@ By default, Hermes Workspace sends plain chat requests to the model behind your 
 
 ## Learn more
 
-- [Hermes Agent](hermes.md): The CLI-based agent backend for the connected workspace.
+- [Hermes Agent (Legacy)](hermes-legacy.md): The CLI-based agent backend for the connected workspace.
 - [Router](olares-router.md): The model routes behind `default-chat`, including how to configure the route used in this guide.

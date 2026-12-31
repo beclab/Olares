@@ -56,7 +56,7 @@ head:
 
 对于某些更新频率较高的 AI 应用，Olares 可能已将最新镜像同步到官方仓库，但尚未将对应的 Chart 更新推送到应用市场。
 
-下列步骤以 OpenClaw 为例演示如何手动更新。
+以下步骤以 **OpenClaw (Legacy)** 为例，演示如何手动更新应用镜像。
 
 1. 访问 [Olares 官方 Docker 仓库](https://hub.docker.com/u/beclab)。
 2. 搜索 `OpenClaw`，进入详情页，查看 **Tags** 标签页，记下最新的版本标签。例如 `2026.5.7`。
