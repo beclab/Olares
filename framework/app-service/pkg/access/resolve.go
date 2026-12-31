@@ -76,6 +76,7 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 	if err != nil {
 		return zero, err
 	}
+	src["serviceAccount"] = accountName(ns.Name, src["serviceAccount"])
 	if src["serviceAccount"] == "default" && !Standalone(req) {
 		return zero, ErrSourceNotAllowed
 	}

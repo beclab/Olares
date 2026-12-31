@@ -37,7 +37,7 @@ func (a Application) validate() error {
 	spec, _, _ := unstructured.NestedMap(a.Request.Object, "spec")
 	source, _, _ := unstructured.NestedStringMap(spec, "source")
 	names, _, _ := unstructured.NestedStringSlice(spec, "capabilities")
-	if source["namespace"] != a.Source.Namespace || source["application"] != a.Source.Application || source["serviceAccount"] != a.Source.Account || spec["targetRef"] != a.Set.GetName() || len(names) == 0 {
+	if source["namespace"] != a.Source.Namespace || source["application"] != a.Source.Application || accountName(source["namespace"], source["serviceAccount"]) != a.Source.Account || spec["targetRef"] != a.Set.GetName() || len(names) == 0 {
 		return fmt.Errorf("application does not match registered resources")
 	}
 	pins := a.Request.GetAnnotations()

@@ -18,6 +18,7 @@ const gatewayGroup = "gateway.networking.k8s.io"
 
 type Grant struct {
 	resetRole          string
+	addresses          map[string]bool
 	Listener           Listener
 	Match              access.HTTPMatch
 	Namespace, Account string
@@ -27,6 +28,7 @@ type routeGroup struct {
 	listener   Listener
 	match      object
 	identities map[string]object
+	bound      map[string]Grant
 	tenant     string
 }
 
@@ -96,7 +98,7 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		if !ok || !maps.Equal(l.Selector, g.Listener.Selector) {
 			return nil, fmt.Errorf("unknown grant listener")
 		}
-		if g.Account == "default" || len(validation.IsDNS1123Label(g.Namespace)) > 0 || len(validation.IsDNS1123Subdomain(g.Account)) > 0 {
+		if g.Account == "default" && len(g.addresses) == 0 || len(validation.IsDNS1123Label(g.Namespace)) > 0 || len(validation.IsDNS1123Subdomain(g.Account)) > 0 {
 			return nil, fmt.Errorf("invalid workload identity")
 		}
 		if g.resetRole != "" {
@@ -127,7 +129,11 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 			if value == marketCancel && g.Match.Method == "POST" {
 				match["queryParams"] = []any{object{"type": "Exact", "name": "type", "value": "operate"}}
 			}
-			groups[key] = &routeGroup{l, match, map[string]object{}, g.tenant()}
+			groups[key] = &routeGroup{l, match, map[string]object{}, map[string]Grant{}, g.tenant()}
+		}
+		if g.Account == "default" {
+			groups[key].bound[g.Namespace] = g
+			continue
 		}
 		groups[key].identities[g.Namespace+"/"+g.Account] = object{"kind": "ServiceAccount", "namespace": g.Namespace, "name": g.Account}
 	}
@@ -170,6 +176,23 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		ns := group.listener.Namespace
 		parent := object{"group": policyGroup, "kind": "Server", "name": group.listener.name()}
 		route := resource(gatewayGroup+"/v1", "HTTPRoute", ns, key, object{"parentRefs": []any{parent}, "rules": []any{object{"matches": []any{group.match}}}})
+		// Separate policies on one route keep each default identity paired
+		// with its own observed Pod IPs. Combining them forms a cross product.
+		for _, namespace := range slices.Sorted(maps.Keys(group.bound)) {
+			grant := group.bound[namespace]
+			name := objectName("instance", []string{key, namespace})
+			identity := object{"kind": "ServiceAccount", "namespace": namespace, "name": "default"}
+			auth := routeAuthorization(ns, name, key, "MeshTLSAuthentication")
+			spec := auth.Object["spec"].(object)
+			spec["requiredAuthenticationRefs"] = append(spec["requiredAuthenticationRefs"].([]any), object{"group": policyGroup, "kind": "NetworkAuthentication", "name": name})
+			result = append(result,
+				resource(policyGroup+"/v1alpha1", "MeshTLSAuthentication", ns, name, object{"identityRefs": []any{identity}}),
+				resource(policyGroup+"/v1alpha1", "NetworkAuthentication", ns, name, object{"networks": networksFor(grant.addresses)}), auth)
+		}
+		if len(group.identities) == 0 {
+			result = append(result, route)
+			continue
+		}
 		refs := make([]any, 0, len(group.identities))
 		for _, id := range slices.Sorted(maps.Keys(group.identities)) {
 			refs = append(refs, group.identities[id])

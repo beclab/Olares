@@ -224,7 +224,13 @@ func absent(err error, group, plural, name string) error {
 }
 
 func (r Receiver) Observe(ctx context.Context, k kubernetes.Interface, e Evidence) (Endpoints, bool, error) {
-	live, ok, err := r.Instance.observe(ctx, k, r.Selector, e.receiverReady)
+	ready := e.receiverReady
+	if r.Account == "default" {
+		ready = func(p *core.Pod) bool {
+			return podReady(p) && applicationPorts(p, -1, 0, 0) && e.runningProxy(p)
+		}
+	}
+	live, ok, err := r.Instance.observe(ctx, k, r.Selector, ready)
 	if err != nil || !ok {
 		return Endpoints{}, false, err
 	}

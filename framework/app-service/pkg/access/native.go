@@ -6,7 +6,9 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	appsv1 "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -41,6 +43,57 @@ func filesIdentity(ns, account string) bool {
 	return ns == "os-framework" && account == "files-server"
 }
 
+// The installed CRDs deliberately reject the unqualified name "default".
+// A fully qualified Linkerd principal binds this exceptional account to the
+// declared application namespace without a storage migration or a new SA.
+func accountName(ns, name string) string {
+	const suffix = ".serviceaccount.identity.os-mesh.cluster.local"
+	if strings.HasSuffix(name, suffix) {
+		if name == "default."+ns+suffix {
+			return "default"
+		}
+		return ""
+	}
+	return name
+}
+
+// Applications have their own namespace. Never translate a missing
+// ServiceAccount into a platform or tenant-wide default principal.
+func applicationAccount(ns, app string) bool {
+	return app != "" && strings.HasPrefix(ns, app+"-") && ns != app+"-" && !strings.HasPrefix(ns, "os-") && !strings.HasPrefix(ns, "user-") && !strings.HasPrefix(ns, "kube-")
+}
+
+// The shared release opts in to native injection at namespace level. Its
+// primary Deployment and Application must still agree on their immutable UID.
+func (r Registry) primaryDeployment(ctx context.Context, i Instance, d *appsv1.Deployment) (bool, error) {
+	ns, err := r.Client.CoreV1().Namespaces().Get(ctx, i.Namespace, metav1.GetOptions{})
+	if err != nil {
+		return false, err
+	}
+	owner := ns.Labels["bytetrade.io/ns-owner"]
+	if ns.UID != i.NamespaceUID || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || owner == "" ||
+		ns.Labels[constants.ApplicationNameLabel] != d.Name || ns.Labels[constants.ApplicationInstallUserLabel] != owner ||
+		(ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue && ns.Name != d.Name+"-shared") ||
+		(ns.Labels[constants.AppSharedLabel] != constants.AppSharedTrue && ns.Name != d.Name+"-"+owner) ||
+		(ns.Annotations["linkerd.io/inject"] != "enabled" && d.Spec.Template.Annotations["linkerd.io/inject"] != "enabled") ||
+		ns.Labels[Group+"/network-uid"] != string(ns.UID) || ns.Annotations[Installation] == "" ||
+		d.Annotations["meta.helm.sh/release-name"] != d.Name || d.Annotations["meta.helm.sh/release-namespace"] != ns.Name ||
+		d.Labels["app.kubernetes.io/managed-by"] != "Helm" || d.Spec.Template.Annotations["linkerd.io/inject"] == "disabled" ||
+		!applicationPorts(&core.Pod{ObjectMeta: d.Spec.Template.ObjectMeta}, -1, 0, 0) {
+		return false, nil
+	}
+	key := app.AppResourceName(d.Name, ns.Name)
+	o, err := r.Dynamic.Resource(Applications).Get(ctx, key, metav1.GetOptions{})
+	if err != nil {
+		return false, absent(err, Applications.Group, Applications.Resource, key)
+	}
+	return o.GetUID() != "" && o.GetDeletionTimestamp() == nil && o.GetAnnotations()[WorkloadKey] == string(d.UID) &&
+		o.GetAnnotations()[AccountKey] == "" && o.GetAnnotations()[AccountNameKey] == "" &&
+		stringAt(o, "spec", "namespace") == ns.Name && stringAt(o, "spec", "deployment") == d.Name &&
+		stringAt(o, "spec", "name") == d.Name && stringAt(o, "spec", "owner") == owner &&
+		(i.InstallationUID == "" || i.InstallationUID == o.GetUID() && i.Owner == owner), nil
+}
+
 // Lookup the supported controller kinds. A duplicate name is ambiguous even if
 // only one of the controllers currently has ready Pods.
 func (r Registry) workload(ctx context.Context, i Instance, name string) (ReservedWorkload, error) {
@@ -50,7 +103,7 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 func (r Registry) resolveWorkload(ctx context.Context, i Instance, name string, ref *WorkloadRef) (ReservedWorkload, error) {
 	var out ReservedWorkload
 	k := r.Client
-	if name == "" || i.Account == "" || i.Account == "default" || i.NamespaceUID == "" {
+	if name == "" || i.Account == "" || i.Account == "default" && i.NamespaceType != "" || i.NamespaceUID == "" {
 		return out, nil
 	}
 	kind := ""
@@ -72,6 +125,10 @@ func (r Registry) resolveWorkload(ctx context.Context, i Instance, name string, 
 			}
 			name, kind = "files", "DaemonSet"
 		}
+	}
+	shared := i.Account == "default"
+	if shared && (!applicationAccount(i.Namespace, name) || kind != "" && kind != "Deployment") {
+		return out, nil
 	}
 	d, err := k.AppsV1().Deployments(i.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil && !MissingObject(err, "apps", "deployments", name) {
@@ -107,11 +164,20 @@ func (r Registry) resolveWorkload(ctx context.Context, i Instance, name string, 
 	default:
 		return out, nil
 	}
+	if shared {
+		if d == nil || d.UID == "" || d.UID != id {
+			return ReservedWorkload{}, nil
+		}
+		ok, err := r.primaryDeployment(ctx, i, d)
+		if err != nil || !ok {
+			return ReservedWorkload{}, err
+		}
+	}
 	if i.WorkloadUID != "" && i.WorkloadUID != id || selector == nil || len(selector.MatchLabels) == 0 || len(selector.MatchExpressions) > 0 || !labels.SelectorFromSet(selector.MatchLabels).Matches(labels.Set(spec.Labels)) ||
-		spec.Spec.HostNetwork || spec.Spec.ServiceAccountName != i.Account {
+		spec.Spec.HostNetwork || spec.Spec.ServiceAccountName != i.Account && !(shared && spec.Spec.ServiceAccountName == "") {
 		return ReservedWorkload{}, nil
 	}
-	if (ref != nil || i.NamespaceType == "Platform") && (spec.Annotations["linkerd.io/inject"] != "enabled" || bypassesTransport(i.Namespace, i.Account, spec.Annotations)) {
+	if !shared && (ref != nil || i.NamespaceType == "Platform") && (spec.Annotations["linkerd.io/inject"] != "enabled" || bypassesTransport(i.Namespace, i.Account, spec.Annotations)) {
 		return ReservedWorkload{}, nil
 	}
 	sa, err := k.CoreV1().ServiceAccounts(i.Namespace).Get(ctx, i.Account, metav1.GetOptions{})
@@ -145,7 +211,7 @@ func (r Registry) ResolveSource(ctx context.Context, ns string, uid types.UID, s
 	var zero ReservedWorkload
 	name, sa := source.Application, source.Account
 	system := source.NamespaceType == "UserSpace"
-	if name == "" || sa == "" || sa == "default" || uid == "" || (source.NamespaceType != "" && !system && source.NamespaceType != "Platform") ||
+	if name == "" || sa == "" || sa == "default" && (source.NamespaceType != "" || !applicationAccount(ns, name)) || uid == "" || (source.NamespaceType != "" && !system && source.NamespaceType != "Platform") ||
 		(system && !strings.HasPrefix(ns, "user-space-")) ||
 		(!system && ns != source.Namespace) {
 		return zero, nil
@@ -194,9 +260,9 @@ func (r Registry) ResolveSource(ctx context.Context, ns string, uid types.UID, s
 	isSystem, _, _ := unstructured.NestedBool(o.Object, "spec", "isSysApp")
 	work := types.UID(o.GetAnnotations()[WorkloadKey])
 	account := types.UID(o.GetAnnotations()[AccountKey])
-	if account == "" || work == "" || o.GetUID() == "" || o.GetDeletionTimestamp() != nil || o.GetName() != key || stringAt(o, "spec", "namespace") != ns || stringAt(o, "spec", "name") != name || owner == "" ||
+	if (account == "") != (sa == "default") || work == "" || o.GetUID() == "" || o.GetDeletionTimestamp() != nil || o.GetName() != key || stringAt(o, "spec", "namespace") != ns || stringAt(o, "spec", "name") != name || owner == "" ||
 		(system && (!isSystem || ns != "user-space-"+owner)) ||
-		(!system && (isSystem || sa == "default" || strings.HasPrefix(ns, "user-space-") || strings.HasPrefix(ns, "os-"))) {
+		(!system && (isSystem || strings.HasPrefix(ns, "user-space-") || strings.HasPrefix(ns, "os-"))) {
 		return zero, nil
 	}
 	i := Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: source.NamespaceType, Owner: owner, InstallationUID: o.GetUID(), Application: name, Account: sa, AccountUID: account, WorkloadUID: work}
@@ -255,6 +321,9 @@ func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, 
 	}
 	// Check the resolved port so an alias or a named target cannot attach
 	// an HTTP capability to the authenticated public key listener.
+	if !validApplicationPort(target) {
+		return zero, fmt.Errorf("reserved proxy port")
+	}
 	if ns == "os-framework" && w.Instance.Account == AppServiceAccount && target == AppServiceJWKSPort {
 		return zero, fmt.Errorf("reserved JWKS listener")
 	}

@@ -178,8 +178,11 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 				// Kubelet and mTLS grants may target the same exact HTTPRoute.
 				route := "HTTPRoute/" + value(o, "spec", "targetRef", "name")
 				auth := "MeshTLSAuthentication/" + o.GetName()
-				if want["NetworkAuthentication/"+o.GetName()] != nil {
-					auth = "NetworkAuthentication/" + o.GetName()
+				if network := "NetworkAuthentication/" + o.GetName(); want[network] != nil {
+					if want[auth] != nil {
+						stable = stable && sameMesh(live[auth], want[auth])
+					}
+					auth = network
 				}
 				stable = stable && sameMesh(live[route], want[route])
 				if stable && auth == "MeshTLSAuthentication/"+o.GetName() && route == "HTTPRoute/"+o.GetName() && addsIdentities(live[auth], want[auth]) {
