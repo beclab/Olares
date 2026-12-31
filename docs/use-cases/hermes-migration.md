@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Hermes Agent (Legacy), Lares, Olares CLI, data migration, chat history, backup, rollback
-app_version: "3.0.0"
+app_version: "3.0.1"
 doc_version: "1.0"
-doc_updated: "2026-12-28"
+doc_updated: "2026-12-31"
 ---
 
 # Migrate data from Hermes Agent (Legacy)
@@ -24,7 +24,7 @@ To continue using your existing data, you can migrate your chat history, attachm
 - You've [installed the new **Hermes Agent**](hermes.md#install-hermes-agent) (chart 3.x.x) and opened it at least once.
 - Both apps are installed on the same Olares device. Clones aren't supported.
 - Your Olares account can manage both apps and access their files and settings.
-- The legacy app's `Data/hermesagent/home/` folder, which the migration copies, has no more than 20,000 files and folders in total, and its size is no more than 1 GiB both before and after compression.
+- **Check free space.** Starting with Chart 3.0.1, the ZIP archive of `Data/hermesagent/home/` must be no larger than 5 GiB. The importer skips dependency caches and accepts up to 100,000 selected files totaling at most 5 GiB uncompressed. Caches can still count toward the ZIP size. Allow extra space for extraction and the rollback copy.
 
 ## Prepare for migration
 
@@ -152,8 +152,10 @@ If the migration doesn't finish, check the migration status to determine what to
 Ask Lares to check the migration status or run `python3 migrate.py hermes status` in the migration tool's `scripts` folder.
 
 - **The migration stopped during the initial checks.** No data was transferred. If you use Olares CLI, you may see `Stopped during preflight` in the terminal. Check your account permissions, app versions and sources, the script's SHA-256 checksum, and the legacy chat database.
-- **The migration was interrupted during data transfer.** Don't uninstall either app or delete any migration files until the issue is resolved. Check your network connection, available storage, and both apps' status in Market. Retry only after the previous attempt has ended and you've resolved the issue.
-- **The migration was rejected or the receipt didn't match.** If you see `REJECTED` or `Receipt mismatch`, stop retrying and keep all migration files. A receipt mismatch means the migration script couldn't verify that the result belongs to this migration. Contact support and share only the failed step and status. Keep archives, keys, and full logs private.
+- **Interruption or timeout.** The new app may still be importing data. Keep both apps and all migration files. Check connectivity, free space, and app status. Don't start a second migration in parallel. If you see `IMPORTED` with `pending: False`, verify the results. Wait for the previous command to end and the new app to finish starting. If the status is still `IMPORTED` with `pending: True`, repeat the same migration command to verify the receipt and finish cleanup. This does not import the data again.
+- **Import rejected (`REJECTED`).** Check `Data/hermesagent2/migration/result.json`. If validation fails, the new app tries to restore its pre-migration data. If you see `previousFailure: native`, check `failedReason` first. Restoring that data does not mean the migration succeeded.
+- **Starting over.** If the import was rejected before the new app switched profiles, fix the reported problem, upgrade the new app or restart it once, then check the status again. There is no automatic retry. Only when you see `FRESH` with `pending: False` should you back up both apps again and confirm a new migration in Lares or with the same CLI.
+- **Repeated rejection or `Receipt mismatch`.** Stop retrying and keep all migration files. Share only the failed step and status with support. Keep archives, keys, and full logs private.
 
 ## Switch back or roll back
 
