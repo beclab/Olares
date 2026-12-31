@@ -3,21 +3,23 @@ package projection
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	appsv1 "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -82,7 +84,7 @@ func BindReceivers(mgr ctrl.Manager, pin types.UID) error {
 		return append(keys, reconcile.Request{NamespacedName: client.ObjectKey{Name: name}})
 	})
 	return ctrl.NewControllerManagedBy(mgr).Named("mesh-receiver-binding").
-		Watches(CapabilitySet(), enqueue, builder.WithPredicates(predicate.GenerationChangedPredicate{})).Watches(&rbac.RoleBinding{}, enqueue).Complete(b)
+		Watches(CapabilitySet(), enqueue).Watches(&rbac.RoleBinding{}, enqueue).Complete(b)
 }
 
 type receiverBindings struct {
@@ -104,7 +106,7 @@ func (b receiverBindings) Reconcile(ctx context.Context, req reconcile.Request) 
 	if err := b.live.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
 		if apierrors.IsNotFound(err) {
 			// A release may precede its target. Only retry while nominated.
-			pending, err := b.nominated(ctx, name, caller, false)
+			pending, err := b.nominated(ctx, &ns, name, caller, false)
 			if err == nil && pending {
 				return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 			}
@@ -132,7 +134,7 @@ func (b receiverBindings) Reconcile(ctx context.Context, req reconcile.Request) 
 		current.Annotations[access.Installation] != string(b.pin) || current.Annotations[access.Group+"/namespace-uid"] != string(ns.UID) || len(current.OwnerReferences) != 0) {
 		return ctrl.Result{}, fmt.Errorf("foreign receiver binding in %s", name)
 	}
-	nominated, err := b.nominated(ctx, name, caller, false)
+	nominated, err := b.nominated(ctx, &ns, name, caller, false)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -144,6 +146,10 @@ func (b receiverBindings) Reconcile(ctx context.Context, req reconcile.Request) 
 			return ctrl.Result{}, fmt.Errorf("unverified application caller")
 		}
 		if exists {
+			if !caller && ns.Labels[constants.ApplicationNameLabel] != "" {
+				// Helm upgrades may restore the original proxy annotations.
+				return ctrl.Result{RequeueAfter: time.Minute}, nil
+			}
 			return ctrl.Result{}, nil
 		}
 		if caller {
@@ -160,17 +166,27 @@ func (b receiverBindings) Reconcile(ctx context.Context, req reconcile.Request) 
 		}
 		return ctrl.Result{}, b.Create(ctx, &wanted)
 	}
-	// Existing network-writer bindings retain list/delete for revocation.
+	// A stale cache miss must not remove a live binding.
 	if exists {
-		if keep, err := b.nominated(ctx, name, caller, true); err != nil || keep {
+		if keep, err := b.nominated(ctx, &ns, name, caller, true); err != nil || keep {
 			return ctrl.Result{}, err
+		}
+		if !caller && ns.Labels[constants.ApplicationNameLabel] != "" {
+			var d appsv1.Deployment
+			err := b.live.Get(ctx, client.ObjectKey{Namespace: name, Name: ns.Labels[constants.ApplicationNameLabel]}, &d)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return ctrl.Result{}, err
+			}
+			if err == nil && hasEntry(&d) {
+				return ctrl.Result{}, nil
+			}
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(b.Delete(ctx, &current, client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}))
 	}
 	return ctrl.Result{}, nil
 }
 
-func (b receiverBindings) nominated(ctx context.Context, name string, caller, confirmRemoval bool) (bool, error) {
+func (b receiverBindings) nominated(ctx context.Context, ns *core.Namespace, name string, caller, confirmRemoval bool) (bool, error) {
 	var sets unstructured.UnstructuredList
 	sets.SetAPIVersion(access.Group + "/" + access.Version)
 	sets.SetKind("AppCapabilitySetList")
@@ -186,10 +202,15 @@ func (b receiverBindings) nominated(ctx context.Context, name string, caller, co
 	if confirmRemoval && (sets.GetContinue() != "" || sets.GetRemainingItemCount() != nil && *sets.GetRemainingItemCount() != 0) {
 		return false, fmt.Errorf("incomplete receiver inventory")
 	}
+	found := false
 	for n := range sets.Items {
 		o := &sets.Items[n]
 		target, e := access.Target(o)
 		if e != nil || target.Workload == nil || !ownedDeclaration(o, "AppCapabilitySet", b.pin) || caller && !callerNamespaces(o)[name] || !caller && target.Namespace != name {
+			continue
+		}
+		guard := !caller && access.Standalone(o) && target.Workload.Kind == "Deployment" && target.Workload.Name == ns.Labels[constants.ApplicationNameLabel] && access.Published(o)
+		if found && !guard {
 			continue
 		}
 		live := CapabilitySet()
@@ -199,7 +220,79 @@ func (b receiverBindings) nominated(ctx context.Context, name string, caller, co
 		if !sameDeclaration(o, live, b.pin) {
 			return false, fmt.Errorf("receiver declaration changed")
 		}
-		return true, nil
+		found = true
+		if guard {
+			if err := b.guardApplication(ctx, ns, live, target); err != nil {
+				return false, err
+			}
+		}
+		if caller || ns.Labels[constants.ApplicationNameLabel] == "" {
+			break
+		}
 	}
-	return false, nil
+	return found, nil
+}
+
+// Enrollment changes only the proxy default and names its existing TCP port.
+// The release keeps its account, Service, application ports and image. Grants
+// can subsequently change without another rollout.
+func (b receiverBindings) guardApplication(ctx context.Context, ns *core.Namespace, set *unstructured.Unstructured, t access.TargetSpec) error {
+	r, e := access.PublishedReceiver(set)
+	if e != nil {
+		return nil
+	}
+	name := ns.Labels[constants.ApplicationNameLabel]
+	owner := ns.Labels["bytetrade.io/ns-owner"]
+	if ns.Name != t.Namespace || ns.Status.Phase != core.NamespaceActive || name == "" || owner == "" || ns.Labels[constants.ApplicationInstallUserLabel] != owner || name != t.Workload.Name || ns.UID != r.NamespaceUID || ns.DeletionTimestamp != nil ||
+		ns.Annotations[access.Installation] != string(b.pin) || ns.Labels[access.Group+"/network-uid"] != string(ns.UID) {
+		return nil
+	}
+	var d appsv1.Deployment
+	if err := b.live.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: name}, &d); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	tpl := &d.Spec.Template
+	if d.UID != r.WorkloadUID || d.DeletionTimestamp != nil || !helmOwned(&d, name, ns.Name) || d.Spec.Selector == nil || len(d.Spec.Selector.MatchExpressions) != 0 ||
+		!maps.Equal(d.Spec.Selector.MatchLabels, r.Selector) || !labels.SelectorFromSet(r.Selector).Matches(labels.Set(tpl.Labels)) || !canEnroll(ns, tpl) ||
+		tpl.Spec.ServiceAccountName != t.Account && !(t.Account == "default" && tpl.Spec.ServiceAccountName == "") {
+		return nil
+	}
+	before := d.DeepCopy()
+	if tpl.Annotations == nil {
+		tpl.Annotations = map[string]string{}
+	}
+	tpl.Annotations[inboundPolicy] = "deny"
+	tpl.Annotations[access.GatewayEntry] = string(d.UID)
+	c := &tpl.Spec.Containers[0]
+	c.Ports = append(c.Ports, core.ContainerPort{Name: "mesh-api-in", Protocol: core.ProtocolTCP, ContainerPort: 4143})
+	return b.Patch(ctx, &d, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+}
+
+func canEnroll(ns *core.Namespace, t *core.PodTemplateSpec) bool {
+	if t.Spec.HostNetwork || len(t.Spec.Containers) == 0 {
+		return false
+	}
+	get := func(k string) string {
+		if v, ok := t.Annotations[k]; ok {
+			return v
+		}
+		return ns.Annotations[k]
+	}
+	mode := get(inboundPolicy)
+	if get("linkerd.io/inject") != "enabled" || get("config.linkerd.io/skip-inbound-ports") != "" || get("config.linkerd.io/skip-subnets") != "" || mode != "all-authenticated" && mode != "cluster-authenticated" {
+		return false
+	}
+	for _, c := range slices.Concat(t.Spec.Containers, t.Spec.InitContainers) {
+		for _, p := range c.Ports {
+			if p.Name == "mesh-api-in" || p.ContainerPort == 4143 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func hasEntry(d *appsv1.Deployment) bool {
+	t := &d.Spec.Template
+	return d.UID != "" && d.DeletionTimestamp == nil && t.Annotations[access.GatewayEntry] == string(d.UID) && helmOwned(d, d.Name, d.Namespace) && access.GuardedReceiver(&t.ObjectMeta, &t.Spec)
 }

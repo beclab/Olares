@@ -13,6 +13,32 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
+const GatewayEntry = Group + "/gateway-entry"
+
+// GuardedReceiver requires the existing proxy to refuse every undeclared port.
+// The alias exposes no additional socket and must never resolve to a backend.
+func GuardedReceiver(m *metav1.ObjectMeta, spec *core.PodSpec) bool {
+	if spec.HostNetwork || m.Annotations["config.linkerd.io/default-inbound-policy"] != "deny" ||
+		m.Annotations["config.linkerd.io/skip-inbound-ports"] != "" || m.Annotations["config.linkerd.io/skip-subnets"] != "" {
+		return false
+	}
+	found := false
+	for _, containers := range [][]core.Container{spec.Containers, spec.InitContainers} {
+		for _, c := range containers {
+			for _, port := range c.Ports {
+				if port.Name != "mesh-api-in" {
+					continue
+				}
+				if found || port.ContainerPort != 4143 || port.Protocol != core.ProtocolTCP {
+					return false
+				}
+				found = true
+			}
+		}
+	}
+	return found
+}
+
 // Receiver pins the release-approved listener, including the selector used
 // by the network policy. A Service alone cannot attest pod identity.
 type Receiver struct {
@@ -115,7 +141,7 @@ func (r Receiver) Validate(set *unstructured.Unstructured, live Endpoints) error
 		}
 		found = true
 		for _, pod := range live.Pods {
-			if !r.accepts(pod, p.TargetPort, live) {
+			if !r.accepts(pod, p.TargetPort, live) || Standalone(set) && !GuardedReceiver(&pod.ObjectMeta, &pod.Spec) {
 				return fmt.Errorf("unverified service pod")
 			}
 		}

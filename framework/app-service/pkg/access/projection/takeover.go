@@ -106,7 +106,7 @@ func (s Store) PruneLegacy(ctx context.Context) error {
 			obj := &list.Items[i]
 			// The last declaration may have disappeared while there was no leader.
 			// Reuse the existing startup inventory, excluding retained deny servers.
-			if gvr != resources["Server"] && gvr != egressNetworks && obj.GetLabels()[ownerLabel] == access.Executor && s.keep(obj, wizard) {
+			if (gvr != resources["Server"] || obj.GetAnnotations()[entryServer] == "true") && gvr != egressNetworks && obj.GetLabels()[ownerLabel] == access.Executor && s.keep(obj, wizard) {
 				restore = true
 			}
 			if gvr.Group == gatewayGroup && !meshRoute(obj) || s.keep(obj, wizard) {

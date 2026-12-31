@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -167,6 +168,11 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 			}
 			for _, m := range matches {
 				g := caller.grant(l, m, managedReset)
+				if b.Approval != nil && access.Standalone(b.Set) && i.NamespaceType == "Platform" && !strings.HasPrefix(l.Namespace, "os-") {
+					// The downstream app may trust this header. Pin it to the
+					// platform identity already proven by mTLS on this route.
+					g.application = i.Application
+				}
 				grants = append(grants, g)
 				name := g.routeName()
 				result.routes[id] = append(result.routes[id], name)

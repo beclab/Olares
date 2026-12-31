@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -36,7 +37,7 @@ func sameDeclaration(pin, live *unstructured.Unstructured, installation types.UI
 }
 
 func (i *Installation) enroll(ctx context.Context, r access.Registry, installation types.UID) error {
-	if len(i.Pins) == 0 {
+	if len(i.Pins) == 0 && len(i.overlays) == 0 {
 		return nil
 	}
 	c := access.Catalog{Sets: map[string]*unstructured.Unstructured{}, Policies: map[string]*unstructured.Unstructured{}}
@@ -77,9 +78,43 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 				return err
 			}
 		}
+		if access.Standalone(set) {
+			var tpl core.PodTemplateSpec
+			l, e := inspectListener(ctx, r.Client, i.Namespace, set, &tpl)
+			if e == nil && published {
+				var live access.Receiver
+				live, e = r.Receiver(ctx, set, i.UID)
+				if e == nil && (live.AccountUID != receiver.AccountUID || live.ServiceUID != receiver.ServiceUID || live.WorkloadUID != receiver.WorkloadUID) {
+					e = fmt.Errorf("receiver replaced")
+				}
+			}
+			if e == nil && err == nil && receiver.WorkloadUID == l.Workload && receiver.NamespaceUID == i.UID && receiver.TargetPort == l.Port && maps.Equal(receiver.Selector, l.Selector) {
+				if e = c.CheckSources(set, receiver); e == nil {
+					e = i.protect(l, tpl)
+				}
+			} else if e == nil {
+				e = fmt.Errorf("invalid receiver")
+			}
+			if access.RetryableAPIError(e) {
+				return e
+			}
+			if e != nil {
+				i.pending = true
+				continue
+			}
+			if !published && !access.GuardedReceiver(&tpl.ObjectMeta, &tpl.Spec) {
+				// Publication triggers the proxy rollout. Wait until the original
+				// gateway and health probe grants have been read back.
+				i.publishAfterApply = append(i.publishAfterApply, func(ctx context.Context) error {
+					_, err := r.PublishSet(ctx, c, set, receiver)
+					return err
+				})
+				continue
+			}
+		}
 		// A missing or replaced receiver keeps its deny-only listener. Never
 		// discard unrelated verified grants in the same namespace.
-		if err != nil || receiver.NamespaceUID != i.UID || !slices.ContainsFunc(i.Listeners, func(l Listener) bool {
+		if err != nil || receiver.NamespaceUID != i.UID || !access.Standalone(set) && !slices.ContainsFunc(i.Listeners, func(l Listener) bool {
 			return l.Namespace == receiver.Namespace && l.Workload == receiver.WorkloadUID && l.Port == receiver.TargetPort && maps.Equal(l.Selector, receiver.Selector)
 		}) {
 			continue
@@ -102,6 +137,7 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 		}
 		i.probes = append(i.probes, probes...)
 	}
+	i.overlayListeners()
 	workloads := map[[6]string]access.ReservedWorkload{}
 	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
 		p := c.Policies[name]
