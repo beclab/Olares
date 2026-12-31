@@ -79,7 +79,8 @@ func privatePlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistr
 		if gateway.ResourceNameForEntranceApp(a.Spec.Appid, e.Name) != r.Name {
 			continue
 		}
-		if index != -1 || !declaredEntrance(declared, e) || e.AuthLevel != b.AuthLevel || e.Host != source.Name || e.Port != r.Spec.Upstream.Port {
+		if !declaredEntrance(declared, &a, e) || e.AuthLevel != b.AuthLevel ||
+			e.Host != source.Name || e.Port != r.Spec.Upstream.Port || r.Spec.Upstream.PortName != "" {
 			return reject()
 		}
 		index = i

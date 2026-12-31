@@ -98,8 +98,7 @@ func privateManager(ctx context.Context, c client.Reader, ns *core.Namespace) (*
 }
 
 func podReceiver(ctx context.Context, c client.Reader, ns *core.Namespace, m *app.ApplicationManager, cfg *appcfg.ApplicationConfig, pod *core.Pod) (*sharedreceiver.Deployment, *core.Service, error) {
-	private := func(e app.Entrance) bool { return e.AuthLevel != "public" && e.AuthLevel != "internal" }
-	if !slices.ContainsFunc(cfg.Entrances, private) {
+	if !slices.ContainsFunc(cfg.Entrances, needsPrivateReceiver) {
 		return nil, nil, nil
 	}
 	var source *core.Service
@@ -112,15 +111,15 @@ func podReceiver(ctx context.Context, c client.Reader, ns *core.Namespace, m *ap
 		if len(svc.Spec.Selector) == 0 || !labels.SelectorFromSet(svc.Spec.Selector).Matches(labels.Set(pod.Labels)) {
 			continue
 		}
-		if source != nil && !private(e) && !private(entrance) {
+		if source != nil && !needsPrivateReceiver(e) && !needsPrivateReceiver(entrance) {
 			continue
 		}
-		if source != nil || (private(e) && !releaseObject(&svc, m.Spec.AppName)) {
+		if source != nil || (needsPrivateReceiver(e) && !releaseObject(&svc, m.Spec.AppName)) {
 			return nil, nil, errPrivateRelease
 		}
 		source, entrance = &svc, e
 	}
-	if source == nil || !private(entrance) {
+	if source == nil || !needsPrivateReceiver(entrance) {
 		return nil, nil, nil
 	}
 	if entrance.AuthLevel != "" && entrance.AuthLevel != "private" {

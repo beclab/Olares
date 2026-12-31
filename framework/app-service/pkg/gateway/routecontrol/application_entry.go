@@ -45,7 +45,8 @@ func applicationRoute(ns *core.Namespace, a *app.Application, m *app.Application
 		if r.Name != gateway.ResourceNameForEntranceApp(strings.ToLower(a.Spec.Appid), e.Name) {
 			continue
 		}
-		if !declaredEntrance(&cfg, e) || e.Host == "" || e.Host != r.Spec.Upstream.ServiceName || e.Port < 1 || e.Port > 65535 || e.Port != r.Spec.Upstream.Port {
+		if !declaredEntrance(&cfg, a, e) ||
+			e.Host != r.Spec.Upstream.ServiceName || e.Port != r.Spec.Upstream.Port {
 			return bad()
 		}
 		hosts, err := gateway.ApplicationAuthorities(a, i, b.Zone)

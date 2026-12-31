@@ -136,7 +136,7 @@ func StagePrivate(ctx context.Context, c client.Client, cm *core.ConfigMap, pin 
 	}
 	var pending error
 	for _, e := range a.Spec.Entrances {
-		if !declaredEntrance(cfg, e) {
+		if !declaredEntrance(cfg, &a, e) {
 			pending = errors.Join(pending, errPrivateRelease)
 			continue
 		}
@@ -153,29 +153,46 @@ func StagePrivate(ctx context.Context, c client.Client, cm *core.ConfigMap, pin 
 	return pending
 }
 
-func declaredEntrance(cfg *appcfg.ApplicationConfig, e app.Entrance) bool {
+func needsPrivateReceiver(e app.Entrance) bool {
+	return e.AuthLevel != "public" && e.AuthLevel != "internal"
+}
+
+// Match the registry name and the exact declared listener. A Service may
+// expose multiple ports, but a private Shared receiver binds only one backend.
+func declaredEntrance(cfg *appcfg.ApplicationConfig, a *app.Application, e app.Entrance) bool {
+	if strings.TrimSpace(e.Name) == "" || e.Host == "" || e.Port < 1 || e.Port > 65535 {
+		return false
+	}
 	switch e.AuthLevel {
 	case "private", "", "public", "internal":
 	default:
 		return false
 	}
-	found := false
-	for _, item := range cfg.Entrances {
-		if item.Name != e.Name && item.Host != e.Host {
-			continue
+	for _, entries := range [][]app.Entrance{cfg.Entrances, a.Spec.Entrances} {
+		found := false
+		for _, item := range entries {
+			if !strings.EqualFold(strings.TrimSpace(item.Name), strings.TrimSpace(e.Name)) {
+				if item.Host == e.Host && (item.Port == e.Port || cfg.IsShared() && (needsPrivateReceiver(item) || needsPrivateReceiver(e))) {
+					return false
+				}
+				continue
+			}
+			if found || item.Name != e.Name || item.Host != e.Host || item.Port != e.Port || item.AuthLevel != e.AuthLevel {
+				return false
+			}
+			found = true
 		}
-		if found || item.Name != e.Name || item.Host != e.Host || item.Port != e.Port || item.AuthLevel != e.AuthLevel {
+		if !found {
 			return false
 		}
-		found = true
 	}
-	return found
+	return true
 }
 
 func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app.Application, cm *core.ConfigMap, r *srr.SharedRouteRegistry, e app.Entrance, b EntryBinding) error {
 	if r.UID == "" || r.Generation < 1 || r.DeletionTimestamp != nil || !meta.IsControlledBy(r, a) || len(r.OwnerReferences) != 1 ||
 		r.Spec.RouteMode != srr.RouteModeGateway || r.Spec.EntranceClass != srr.EntranceClassApplication ||
-		r.Spec.Upstream.ServiceName != e.Host || r.Spec.Upstream.Port != e.Port ||
+		r.Spec.Upstream.ServiceName != e.Host || r.Spec.Upstream.Port != e.Port || r.Spec.Upstream.PortName != "" ||
 		r.Spec.Upstream.ServiceNamespace != "" && r.Spec.Upstream.ServiceNamespace != ns.Name {
 		return errPrivateRelease
 	}
