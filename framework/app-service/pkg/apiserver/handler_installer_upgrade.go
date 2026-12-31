@@ -21,7 +21,7 @@ type upgradeHelperIntf interface {
 	getAdminUsers() (admin []string, isAdmin bool, err error)
 	getAppConfig(prevCfg *appcfg.ApplicationConfig, adminUsers []string, marketSource string, isAdmin bool) (appConfig *appcfg.ApplicationConfig, err error)
 	validate() error
-	lintChart() error
+	lintChart(env *apputils.AppEnvPlan) error
 	loadedChartPath() string
 	encodeUpgradeConfig(prevCfg *appcfg.ApplicationConfig) (string, error)
 }
@@ -141,15 +141,13 @@ func (h *upgradeHandlerHelper) validate() error {
 // container resource limits, Chart.yaml <-> manifest version match) are
 // caught before the upgrade is kicked off on the ApplicationManager.
 //
-// Owner / admin reflect the actual scenario this upgrade will run under, so
-// helm-render-dependent checks exercise the same template branches the real
-// upgrade will take.
-func (h *upgradeHandlerHelper) lintChart() error {
+// Environment values come from the same read-only plan used by admission.
+func (h *upgradeHandlerHelper) lintChart(env *apputils.AppEnvPlan) error {
 	if h.chartPath == "" {
 		return nil
 	}
 	// ignore v2
-	err := oac.Lint(h.chartPath)
+	err := oac.Lint(h.chartPath, oac.WithValues(lintEnvironmentValues(env)))
 	if err != nil {
 		klog.Errorf("Failed to lint chart at %s err=%v", h.chartPath, err)
 		api.HandleBadRequest(h.resp, h.req, err)

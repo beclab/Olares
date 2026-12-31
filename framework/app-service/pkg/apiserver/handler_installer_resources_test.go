@@ -15,13 +15,19 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func TestPrepareResourceConfigReadsCurrentAppEnv(t *testing.T) {
+func TestPrepareResourceConfigUsesPlannedAppEnv(t *testing.T) {
 	cfg := &appcfg.ApplicationConfig{AppName: "model", OwnerName: "alice", Namespace: "model-alice", Envs: []sys.AppEnvVar{{EnvVarSpec: sys.EnvVarSpec{EnvName: "MEM", Default: "1Gi"}}}}
 	env := &sys.AppEnv{ObjectMeta: metav1.ObjectMeta{Namespace: cfg.Namespace, Name: apputils.FormatAppEnvName(cfg.AppName, cfg.OwnerName)}, AppName: cfg.AppName, AppOwner: cfg.OwnerName, Envs: []sys.AppEnvVar{{EnvVarSpec: sys.EnvVarSpec{EnvName: "MEM", Value: "4Gi"}}}}
 	stale := env.DeepCopy()
 	stale.Envs[0].Value = "2Gi"
 	h := Handler{apiReader: testutil.NewFakeClient(env), ctrlClient: testutil.NewFakeClient(stale)}
-	plan, _, err := h.prepareResourceConfig(t.Context(), cfg, "", cfg)
+	planned, err := apputils.PlanAppEnv(t.Context(), h.apiReader, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A later read must not replace the environment already passed to OAC.
+	h.apiReader = h.ctrlClient
+	plan, _, err := h.prepareResourceConfig(t.Context(), cfg, "", cfg, planned)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,5 +82,38 @@ spec:
 				t.Fatalf("surge = %d; want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLintEnvironmentUsesPlannedEffectiveValues(t *testing.T) {
+	for _, existingValue := range []string{"", "false"} {
+		t.Run("existing="+existingValue, func(t *testing.T) {
+			cfg := &appcfg.ApplicationConfig{AppName: "wings", OwnerName: "alice", Namespace: "wings-alice", Envs: []sys.AppEnvVar{
+				{EnvVarSpec: sys.EnvVarSpec{EnvName: "ENABLE_WINGS", Default: "true"}},
+				{EnvVarSpec: sys.EnvVarSpec{EnvName: "OTHER", Default: "default"}},
+			}}
+			saved := &sys.AppEnv{ObjectMeta: metav1.ObjectMeta{Name: apputils.FormatAppEnvName(cfg.AppName, cfg.OwnerName), Namespace: cfg.Namespace}, Envs: []sys.AppEnvVar{{EnvVarSpec: sys.EnvVarSpec{EnvName: "ENABLE_WINGS", Value: existingValue}}}}
+			reader := testutil.NewFakeClient(saved)
+			plan, err := apputils.PlanAppEnv(t.Context(), reader, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := lintEnvironmentValues(plan)["olaresEnv"].(map[string]interface{})
+			want := "true"
+			if existingValue != "" {
+				want = existingValue
+			}
+			if got["ENABLE_WINGS"] != want || got["OTHER"] != "default" {
+				t.Fatalf("lint environment: %#v", got)
+			}
+			if cfg.Envs[0].Value != "" {
+				t.Fatal("lint mutated config")
+			}
+		})
+	}
+	for _, plan := range []*apputils.AppEnvPlan{nil, {}} {
+		if env := lintEnvironmentValues(plan)["olaresEnv"].(map[string]interface{}); len(env) != 0 {
+			t.Fatalf("unexpected env: %v", env)
+		}
 	}
 }

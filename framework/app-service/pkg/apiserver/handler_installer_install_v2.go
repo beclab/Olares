@@ -159,11 +159,6 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	if err = helper.lintChart(); err != nil {
-		klog.Errorf("Failed to lint chart err=%v", err)
-		return
-	}
-
 	if !appCfg.AllowMultipleInstall && insReq.RawAppName != "" ||
 		(appCfg.AllowMultipleInstall && apiVersion == appcfg.V2) {
 		api.HandleBadRequest(resp, req, fmt.Errorf("app %s can not be clone", app))
@@ -220,7 +215,16 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 	}
 
 	ctx := req.Request.Context()
-	envPlan, templates, err := h.prepareResourceConfig(ctx, appCfg, helper.loadedChartPath(), nil)
+	envPlan, err := apputils.PlanAppEnv(ctx, h.apiReader, appCfg)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+	if err = helper.lintChart(envPlan); err != nil {
+		klog.Errorf("Failed to lint chart err=%v", err)
+		return
+	}
+	envPlan, templates, err := h.prepareResourceConfig(ctx, appCfg, helper.loadedChartPath(), nil, envPlan)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return

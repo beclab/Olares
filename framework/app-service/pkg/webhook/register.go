@@ -14,6 +14,9 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
+// Retain the old name only to remove configurations left by earlier versions.
+const retiredAppNamespaceWebhookName = "appns-validating-webhook"
+
 type registration struct {
 	name, path string
 	mutating   bool
@@ -23,7 +26,6 @@ type registration struct {
 func (wh *Webhook) registrations() []registration {
 	return []registration{
 		{sandboxWebhookName, "/sandbox/inject", true, wh.CreateOrUpdateSandboxMutatingWebhook},
-		{appNsWebhookName, "/appns/validate", false, wh.CreateOrUpdateAppNamespaceValidatingWebhook},
 		{tlsReplicaMountWebhookName, "/tls-replica-mount/validate", false, wh.CreateOrUpdateTLSReplicaMountValidatingWebhook},
 		{gpuLimitWebhookName, "/gpulimit/inject", true, wh.CreateOrUpdateGpuLimitMutatingWebhook},
 		{providerRegistryWebhookName, "/provider-registry/validate", false, wh.CreateOrUpdateProviderRegistryValidatingWebhook},
@@ -57,6 +59,10 @@ func (wh *Webhook) Register(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := wh.cleanupRetiredNamespaceWebhook(ctx); err != nil {
+		return err
+	}
+
 	for _, item := range wh.registrations() {
 		err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 			needed, err := wh.registrationNeeded(ctx, item, ca)
@@ -189,4 +195,18 @@ func (wh *Webhook) repairRegistration(ctx context.Context, item registration, ca
 	}
 	_, err = resources.Update(ctx, current, metav1.UpdateOptions{})
 	return err
+}
+
+// cleanupRetiredNamespaceWebhook removes only the retired guard. Read first so
+// repeated startup registration does not write when the guard is already absent.
+func (wh *Webhook) cleanupRetiredNamespaceWebhook(ctx context.Context) error {
+	validating := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations()
+	if _, err := validating.Get(ctx, retiredAppNamespaceWebhookName, metav1.GetOptions{}); err == nil {
+		if err := validating.Delete(ctx, retiredAppNamespaceWebhookName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("remove retired %s: %w", retiredAppNamespaceWebhookName, err)
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return fmt.Errorf("read retired %s: %w", retiredAppNamespaceWebhookName, err)
+	}
+	return nil
 }

@@ -10,7 +10,7 @@ import (
 
 // TestFromComposeHoldsInvariantsAcrossComposeFeatures runs the compose features
 // that make kompose emit an object with a reference — env_file and configs
-// ConfigMaps, secrets, PVCs, an Ingress, a DaemonSet — through the invariants, so
+// ConfigMaps, secrets, PVCs, an exposed service, a DaemonSet — through the invariants, so
 // the answer to "are all the references still consistent" comes from the code
 // rather than from whichever one a reviewer thought to look at.
 func TestFromComposeHoldsInvariantsAcrossComposeFeatures(t *testing.T) {
@@ -154,6 +154,7 @@ volumes:
 				t.Fatalf("FromCompose() error: %v", err)
 			}
 
+			assertNoIngressTemplates(t, chartDir)
 			assertChartInvariants(t, chartDir)
 			if err := oac.Lint(chartDir, oac.WithAutoOwnerScenarios()); err != nil {
 				t.Fatalf("chart must pass lint: %v", err)

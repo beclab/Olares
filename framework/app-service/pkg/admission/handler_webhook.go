@@ -16,7 +16,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/provider"
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
-	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
@@ -186,81 +185,6 @@ func patchSharedEntranceLabel(req *admissionv1.AdmissionRequest, pod *corev1.Pod
 	}
 	patchResp := admission.PatchResponseFromRaw(req.Object.Raw, current)
 	return json.Marshal(patchResp.Patches)
-}
-
-func (h *Handler) appNamespaceValidate(req *restful.Request, resp *restful.Response) {
-	klog.Infof("Received validate webhook request: Method=%v, URL=%v", req.Request.Method, req.Request.URL)
-	admissionReqBody, ok := h.sidecarWebhook.GetAdmissionRequestBody(req, resp)
-	if !ok {
-		return
-	}
-	//owner := req.Attribute(constants.UserContextAttribute)
-	var admissionReq, admissionResp admissionv1.AdmissionReview
-	proxyUUID := uuid.New()
-	if _, _, err := webhook.Deserializer.Decode(admissionReqBody, nil, &admissionReq); err != nil {
-		klog.Errorf("Failed to decode admission request body err=%v", err)
-		admissionResp.Response = h.sidecarWebhook.AdmissionError("", err)
-	} else {
-		admissionResp.Response = h.validate(req.Request.Context(), admissionReq.Request, proxyUUID)
-	}
-	admissionResp.TypeMeta = admissionReq.TypeMeta
-	admissionResp.Kind = admissionReq.Kind
-
-	requestForNamespace := "unknown"
-	if admissionReq.Request != nil {
-		requestForNamespace = admissionReq.Request.Namespace
-	}
-	err := resp.WriteAsJson(&admissionResp)
-	if err != nil {
-		klog.Errorf("Failed to write response validate review in namespace=%s err=%v", requestForNamespace, err)
-		return
-	}
-	klog.Infof("Done responding to admission[validate app namespace] request with uuid=%s namespace=%s", proxyUUID, requestForNamespace)
-}
-
-func (h *Handler) validate(ctx context.Context, req *admissionv1.AdmissionRequest, proxyUUID uuid.UUID) *admissionv1.AdmissionResponse {
-	if req == nil {
-		klog.Error("Failed to get admission request err=admission request is nil")
-		return h.sidecarWebhook.AdmissionError("", errNilAdmissionRequest)
-	}
-	klog.Infof("Enter validate logic namespace=%s name=%s, kind=%s", req.Namespace, req.Name, req.Kind.Kind)
-	resp := &admissionv1.AdmissionResponse{
-		Allowed: true,
-		UID:     req.UID,
-	}
-
-	// fast path to return if req.Namespace is not in private namespaces.
-	if !isInPrivateNamespace(req.Namespace) {
-		klog.Infof("Skip validate namespace=%s", req.Namespace)
-		return resp
-	}
-
-	// Decode the Object spec from the request.
-	object := struct {
-		metav1.ObjectMeta `json:"metadata,omitempty"`
-	}{}
-	raw := req.Object.Raw
-	err := json.Unmarshal(raw, &object)
-	if err != nil {
-		klog.Errorf("Failed to unmarshal request object raw with uuid=%s namespace=%s", proxyUUID, req.Namespace)
-		return h.sidecarWebhook.AdmissionError(req.UID, err)
-	}
-
-	if userspace.IsGeneratedApp(object.GetName()) {
-		klog.Infof("Generated deployment validated success")
-		return resp
-	}
-
-	labels := object.GetLabels()
-	author := labels[constants.ApplicationAuthorLabel]
-	if author != constants.ByteTradeAuthor {
-		resp.Allowed = false
-		klog.Errorf("You don't have permission to deploy with UID=%s in protected namespace, that's DENIED", object.GetUID())
-		resp.Result = &metav1.Status{Message: fmt.Sprintf("You don't have permission to deploy in namespace=%s", object.Namespace)}
-		return resp
-	}
-	klog.Infof("Done validate with UID=%s in protected namespace, that's APPROVE", object.GetUID())
-	return resp
 }
 
 // tlsReplicaMountValidate is the validating admission entrypoint that blocks
@@ -1583,10 +1507,6 @@ func (h *Handler) validateUser(ctx context.Context, req *admissionv1.AdmissionRe
 
 	klog.Infof("User validation passed for user=%s with UID=%s", user.Name, user.UID)
 	return resp
-}
-
-func isInPrivateNamespace(namespace string) bool {
-	return strings.HasPrefix(namespace, "user-space-") || strings.HasPrefix(namespace, "user-system-")
 }
 
 func (h *Handler) applicationManagerValidate(req *restful.Request, resp *restful.Response) {

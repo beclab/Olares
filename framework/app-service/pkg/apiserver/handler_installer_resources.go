@@ -23,14 +23,10 @@ import (
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 )
 
-// prepareResourceConfig renders dynamic requests with the environment that will be
-// persisted after admission. Both install and upgrade pass the incoming chart version.
-func (h *Handler) prepareResourceConfig(ctx context.Context, cfg *appcfg.ApplicationConfig, chartPath string, previous *appcfg.ApplicationConfig) (*apputils.AppEnvPlan, []utils.WorkloadPodTemplate, error) {
+// prepareResourceConfig renders with the same environment plan already checked by OAC.
+func (h *Handler) prepareResourceConfig(ctx context.Context, cfg *appcfg.ApplicationConfig, chartPath string, previous *appcfg.ApplicationConfig, env *apputils.AppEnvPlan) (*apputils.AppEnvPlan, []utils.WorkloadPodTemplate, error) {
 	checkPods := previous == nil
-	env, err := apputils.PlanAppEnv(ctx, h.apiReader, cfg)
-	if err != nil {
-		return nil, nil, err
-	}
+	var err error
 	resolveResources := cfg.HasAutoResource()
 	inspectPlacement := cfg.UsesAccelerator()
 	if !resolveResources && !inspectPlacement && !checkPods {
@@ -245,4 +241,15 @@ func consumerDeployments(cfg *appcfg.ApplicationConfig, resources kube.ResourceL
 		out[d.Name] = &d
 	}
 	return out, nil
+}
+
+// lintEnvironmentValues uses the effective values already resolved for admission.
+func lintEnvironmentValues(plan *apputils.AppEnvPlan) map[string]interface{} {
+	envs := map[string]interface{}{}
+	if plan != nil && plan.Desired != nil {
+		for _, env := range plan.Desired.Envs {
+			envs[env.EnvName] = env.GetEffectiveValue()
+		}
+	}
+	return map[string]interface{}{"olaresEnv": envs}
 }
