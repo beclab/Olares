@@ -12,12 +12,7 @@ import (
 // Only installer-labelled candidates for this receiver are examined. Each
 // candidate still requires fresh approval, workload and issuance reads.
 func (i *Installation) attachRequests(ctx context.Context, r access.Registry, installation types.UID, live client.Reader) error {
-	pinned := map[types.UID]bool{}
-	for _, g := range i.Registrations {
-		if g.Request == nil && g.Set != nil {
-			pinned[g.Set.GetUID()] = true
-		}
-	}
+	pinned := i.receivers
 	if len(pinned) == 0 {
 		return nil
 	}

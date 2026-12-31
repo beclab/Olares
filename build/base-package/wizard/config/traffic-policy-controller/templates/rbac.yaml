@@ -154,6 +154,34 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
+metadata: {name: olares-mesh-receiver}
+# Supplemental permissions for an enrolled receiver only. The existing
+# network writer already lists and prunes policies in these namespaces.
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets, daemonsets]
+    verbs: [get]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]
+  - apiGroups: [policy.linkerd.io]
+    resources: [servers, meshtlsauthentications]
+    verbs: [get, create, update]
+  - apiGroups: [policy.linkerd.io]
+    resources: [networkauthentications, authorizationpolicies]
+    verbs: [get, create]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
 metadata: {name: olares-mesh-writer}
 rules:
   - apiGroups: [policy.linkerd.io]

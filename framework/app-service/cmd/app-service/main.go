@@ -12,6 +12,8 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
 	"github.com/beclab/Olares/framework/app-service/controllers"
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/admission/bootstrap"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -43,6 +45,7 @@ import (
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
+	"k8s.io/apimachinery/pkg/types"
 
 	kbappsv1 "github.com/apecloud/kubeblocks/apis/apps/v1"
 	kbopv1alphav1 "github.com/apecloud/kubeblocks/apis/operations/v1alpha1"
@@ -118,11 +121,15 @@ func main() {
 
 	config := ctrl.GetConfigOrDie()
 
+	scoped := map[client.Object]cache.ByObject{
+		&corev1.Secret{}: {Namespaces: map[string]cache.Config{"os-gateway": {}}},
+	}
+	trafficUID := types.UID(os.Getenv("TRAFFIC_ENTRY_UID"))
+	if trafficUID != "" {
+		scoped[projection.CapabilitySet()] = cache.ByObject{Namespaces: map[string]cache.Config{access.Namespace: {}}}
+	}
 	mgr, err := ctrl.NewManager(config, ctrl.Options{
-		// Only the gateway TLS listener needs an informer for Secrets.
-		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-			&corev1.Secret{}: {Namespaces: map[string]cache.Config{"os-gateway": {}}},
-		}},
+		Cache:                  cache.Options{ByObject: scoped},
 		Client:                 client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Scheme:                 scheme,
 		HealthProbeBindAddress: probeAddr,
@@ -219,6 +226,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	if trafficUID != "" {
+		if err := projection.BindReceivers(mgr, trafficUID); err != nil {
+			setupLog.Error(err, "Unable to register receiver bindings")
+			os.Exit(1)
+		}
+	}
 	if err = (&controllers.SecurityReconciler{
 		Client:        mgr.GetClient(),
 		Scheme:        mgr.GetScheme(),

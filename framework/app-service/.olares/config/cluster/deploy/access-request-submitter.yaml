@@ -8,7 +8,7 @@ rules:
   - {apiGroups: [access.olares.io], resources: [appaccessrequests], verbs: [get]}
   # The entry reconciler reads the enrolled release before publishing routes.
   - {apiGroups: [access.olares.io], resources: [appcapabilitysets, appaccesspolicies], verbs: [get]}
-  - {apiGroups: [access.olares.io], resources: [appcapabilitysets], verbs: [list]}
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets], verbs: [list, watch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -27,6 +27,9 @@ type Tenant struct {
 
 // Installation only contains enrollment data from the protected registry.
 type Installation struct {
+	pending       bool
+	owner         string
+	receivers     map[types.UID]bool
 	tenants       map[string]Tenant
 	probes        []Grant
 	projection    string

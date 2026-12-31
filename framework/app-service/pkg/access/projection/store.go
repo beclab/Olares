@@ -42,6 +42,7 @@ type Store struct {
 	// Check is a live read of namespace, executor and enrollment, also
 	// performed on read-only passes before reporting convergence.
 	Check    func(context.Context) error
+	Restore  func() error
 	takeover bool
 	startup  map[string]bool
 	// Inspect the verified inventory before any grants can be withdrawn.
