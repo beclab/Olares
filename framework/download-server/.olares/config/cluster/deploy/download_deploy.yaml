@@ -90,7 +90,9 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: download-token, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: download-token
+  namespace: {{ .Release.Namespace }}
 rules:
   - apiGroups: [""]
     resources: [serviceaccounts/token]
@@ -99,10 +101,14 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: download-token, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: download-token
+  namespace: {{ .Release.Namespace }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: download-token}
 subjects:
-  - {kind: ServiceAccount, name: download-cluster-view, namespace: {{ .Release.Namespace }}}
+  - kind: ServiceAccount
+    name: download-cluster-view
+    namespace: {{ .Release.Namespace }}
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
