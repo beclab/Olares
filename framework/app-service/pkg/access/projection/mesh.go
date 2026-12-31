@@ -17,20 +17,21 @@ import (
 const gatewayGroup = "gateway.networking.k8s.io"
 
 type Grant struct {
-	resetRole          string
-	application        string
-	addresses          map[string]bool
-	Listener           Listener
-	Match              access.HTTPMatch
-	Namespace, Account string
+	resetRole            string
+	application, service string
+	addresses            map[string]bool
+	Listener             Listener
+	Match                access.HTTPMatch
+	Namespace, Account   string
 }
 
 type routeGroup struct {
-	listener   Listener
-	match      object
-	identities map[string]object
-	bound      map[string]Grant
-	tenant     string
+	listener             Listener
+	service, application string
+	match                object
+	identities           map[string]object
+	bound                map[string]Grant
+	tenant               string
 }
 
 func (g Grant) canonical() Grant {
@@ -71,8 +72,8 @@ const tenantAnnotation = access.Group + "/route-tenant"
 
 func (g Grant) routeName() string {
 	base := objectName("route", []any{g.Listener.name(), g.canonical().Match})
-	if g.application != "" {
-		return objectName("route", []string{base, g.application})
+	if g.service != "" {
+		return objectName("route", []string{base, "service", g.service, g.application})
 	}
 	if owner := g.tenant(); owner != "" {
 		return tenantRoute(base, owner)
@@ -136,7 +137,10 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 			if value == marketCancel && g.Match.Method == "POST" {
 				match["queryParams"] = []any{object{"type": "Exact", "name": "type", "value": "operate"}}
 			}
-			groups[key] = &routeGroup{l, match, map[string]object{}, map[string]Grant{}, g.tenant()}
+			groups[key] = &routeGroup{
+				listener: l, service: g.service, application: g.application,
+				match: match, tenant: g.tenant(), identities: map[string]object{}, bound: map[string]Grant{},
+			}
 		}
 		if g.Account == "default" {
 			groups[key].bound[g.Namespace] = g
@@ -182,7 +186,15 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		group := groups[key]
 		ns := group.listener.Namespace
 		parent := object{"group": policyGroup, "kind": "Server", "name": group.listener.name()}
-		route := resource(gatewayGroup+"/v1", "HTTPRoute", ns, key, object{"parentRefs": []any{parent}, "rules": []any{object{"matches": []any{group.match}}}})
+		rule := object{"matches": []any{group.match}}
+		spec := object{"parentRefs": []any{parent}, "rules": []any{rule}}
+		if group.service != "" {
+			// Keep the gateway's verified identity headers on its own hosts.
+			host := group.service + "." + ns
+			spec["hostnames"] = []any{host, host + ".svc", host + ".svc.cluster.local"}
+			rule["filters"] = directFilters(group.application)
+		}
+		route := resource(gatewayGroup+"/v1", "HTTPRoute", ns, key, spec)
 		// Separate policies on one route keep each default identity paired
 		// with its own observed Pod IPs. Combining them forms a cross product.
 		for _, namespace := range slices.Sorted(maps.Keys(group.bound)) {
@@ -214,6 +226,24 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		result = append(result, route, authn, authz)
 	}
 	return result, nil
+}
+
+// Direct calls authenticate by mTLS. Only an exact AppID match can keep
+// that header. Normalize it to one value even if the client sent duplicates.
+func directFilters(application string) []any {
+	remove := []any{
+		"X-Bfl-User", "X-Caller-User", "X-Olares-User-Assertion", "X-Olares-Caller-Jwt",
+		"Remote-User", "Remote-Groups", "Remote-Session-Id", "X-Olares-Client-Auth", "X-Olares-Tenant", "X-Olares-Auth-Tenant",
+		"X-HTTP-Method-Override", "X-Method-Override", "X-Original-URL", "X-Rewrite-URL",
+	}
+	modifier := object{}
+	if application == "" {
+		remove = append(remove, "X-Caller-Appid")
+	} else {
+		modifier["set"] = []any{object{"name": "X-Caller-Appid", "value": application}}
+	}
+	modifier["remove"] = remove
+	return []any{object{"type": "RequestHeaderModifier", "requestHeaderModifier": modifier}}
 }
 
 func authorization(ns, key string) unstructured.Unstructured {
