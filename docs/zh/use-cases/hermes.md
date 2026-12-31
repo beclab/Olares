@@ -230,6 +230,24 @@ hermes chat --resume SESSION_ID
 
 5. 查看推荐的行程，确认 Hermes 是否考虑了你之前保存的旅行偏好。
 
+### 在终端中安装技能和启用插件
+
+在 **Terminal** 中运行 `hermes skills list` 查看已安装的技能。要查找其他技能，将 `TOPIC` 替换为关键词，再将 `SKILL_ID` 替换为搜索结果中的技能 ID。先查看技能内容，确认可信后再安装。
+
+```bash
+hermes skills search TOPIC
+hermes skills inspect SKILL_ID
+hermes skills install SKILL_ID
+```
+
+全新安装时，Google Gemini、Hermes Mobile、QQ Bot 和 Weixin 默认禁用。以 QQ Bot 为例，运行 `hermes plugins install qqbot --enable` 安装并启用插件，再运行 `hermes plugins list` 确认状态。你还需要单独配置机器人账号。
+
+:::details 检查模型和沙盒配置
+运行 `hermes config get model.default` 和 `hermes config get terminal.backend`，默认值分别为 `default-chat` 和 `ssh`。保留 `ssh`，让助手在沙盒中执行命令。网页终端和沙盒是两个独立的环境。要检查沙盒里的 Homebrew，请让助手执行 `brew --version`。
+
+运行 `hermes config path` 查看配置文件路径，运行 `hermes config check` 检查配置。使用 `hermes config edit` 编辑前，请先备份配置文件。
+:::
+
 ## 将 Hermes Agent 接入其他应用
 
 Hermes Agent 提供兼容 OpenAI 的 Gateway API，让你可以在其他应用里与 Hermes 对话。

@@ -227,6 +227,24 @@ In the [previous example](#complete-complex-tasks-with-subagents), Hermes compar
 
 5. Review the recommendation and see how Hermes applied your saved preferences.
 
+### Install skills and enable plugins in Terminal
+
+In **Terminal**, run `hermes skills list` to check which skills are installed. To find another skill, replace `TOPIC` with a search term and `SKILL_ID` with an ID from the results. Review the skill before installing it.
+
+```bash
+hermes skills search TOPIC
+hermes skills inspect SKILL_ID
+hermes skills install SKILL_ID
+```
+
+On a fresh installation, Google Gemini, Hermes Mobile, QQ Bot and Weixin are disabled by default. To use QQ Bot, run `hermes plugins install qqbot --enable`, then check `hermes plugins list`. You still need to configure the bot account.
+
+:::details Check the model and sandbox settings
+Run `hermes config get model.default` and `hermes config get terminal.backend`. The defaults are `default-chat` and `ssh`. Keep `ssh` so the assistant runs commands in the sandbox. To check Homebrew there, ask the assistant to run `brew --version`. The web terminal runs in a separate environment.
+
+Use `hermes config path` to locate the configuration file and `hermes config check` to validate it. Back it up before running `hermes config edit`.
+:::
+
 ## Connect Hermes Agent to other applications
 
 Hermes Agent provides an OpenAI-compatible Gateway API so you can chat with Hermes from other applications.

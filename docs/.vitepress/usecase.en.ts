@@ -96,6 +96,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "OpenClaw (new app)",
+                  link: "/use-cases/openclaw-2",
+                },
+                {
                   text: "Hermes Agent",
                   link: "/use-cases/hermes",
                   collapsed: true,
