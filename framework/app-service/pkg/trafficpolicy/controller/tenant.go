@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
@@ -181,7 +182,7 @@ func (c *Controller) meshTenants(ctx context.Context) (map[string]projection.Ten
 func (c *Controller) runtimeTenants(ctx context.Context, visit func(string, string, projection.Tenant)) error {
 	var records core.ConfigMapList
 	if err := c.List(ctx, &records, client.InNamespace(Control), client.MatchingLabels{RuntimeTenant: string(c.Installation)}); err != nil {
-		return err
+		return access.InventoryError("tenant registrations", err)
 	}
 	for i := range records.Items {
 		r := &records.Items[i]
@@ -273,6 +274,9 @@ func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target 
 		case "os-framework":
 			if ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue {
 				grants = []string{"allow-shared-observer"}
+				if v.State == network.Complete && network.SharedProviderCaller(&ns) {
+					grants = append(grants, "mesh-inbound")
+				}
 			}
 		case "os-platform":
 			if name == "user-system-"+v.Owner {

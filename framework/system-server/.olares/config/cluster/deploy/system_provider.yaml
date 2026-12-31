@@ -40,6 +40,10 @@ spec:
             - "6"
           ports:
             - containerPort: 28080
+            # NetworkPolicy alias for this Pod's Linkerd inbound proxy.
+            - name: provider-in
+              containerPort: 4143
+              protocol: TCP
           resources:
             requests:
               cpu: 10m
