@@ -21,10 +21,8 @@ import (
 const (
 	sandboxWebhookName                    = "sandbox-webhook"
 	mutatingWebhookName                   = "sandbox-inject-webhook.bytetrade.io"
-	appNsWebhookName                      = "appns-validating-webhook"
 	providerRegistryWebhookName           = "provider-validating-webhook"
 	providerRegistryValidatingWebhookName = "provider-registry-validating-webhook.bytetrade.io"
-	validatingWebhookName                 = "appns-validating-webhook.bytetrade.io"
 	gpuLimitWebhookName                   = "gpu-limit-webhook"
 	appPodLabelWebhookName                = "app-label-webhook"
 	runAsUserWebhookName                  = "run-as-user-webhook"
@@ -179,111 +177,6 @@ func (wh *Webhook) CreateOrUpdateSandboxMutatingWebhook() error {
 	}
 
 	klog.Info("Finished creating MutatingWebhookConfiguration")
-	return nil
-}
-
-// CreateOrUpdateAppNamespaceValidatingWebhook creates or updates app namespace validating webhook.
-func (wh *Webhook) CreateOrUpdateAppNamespaceValidatingWebhook() error {
-	webhookPath := "/app-service/v1/appns/validate"
-	port, err := strconv.Atoi(strings.Split(constants.WebhookServerListenAddress, ":")[1])
-	if err != nil {
-		return err
-	}
-	webhookPort := int32(port)
-	failurePolicy := admissionregv1.Fail
-	matchPolicy := admissionregv1.Exact
-	webhookTimeout := int32(30)
-	mwcLabels := map[string]string{}
-
-	caBundle, err := ioutil.ReadFile(wh.caPath())
-	if err != nil {
-		return err
-	}
-	mwc := admissionregv1.ValidatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   appNsWebhookName,
-			Labels: mwcLabels,
-		},
-		Webhooks: []admissionregv1.ValidatingWebhook{
-			{
-				Name: validatingWebhookName,
-				ClientConfig: admissionregv1.WebhookClientConfig{
-					CABundle: caBundle,
-					Service: &admissionregv1.ServiceReference{
-						Namespace: webhookServiceNamespace,
-						Name:      webhookServiceName,
-						Path:      &webhookPath,
-						Port:      &webhookPort,
-					},
-				},
-				FailurePolicy: &failurePolicy,
-				MatchPolicy:   &matchPolicy,
-				NamespaceSelector: &metav1.LabelSelector{
-					MatchExpressions: []metav1.LabelSelectorRequirement{
-						{
-							Key:      "kubernetes.io/metadata.name",
-							Operator: metav1.LabelSelectorOpNotIn,
-							Values:   security.UnderLayerNamespaces,
-						},
-						{
-							Key:      "kubernetes.io/metadata.name",
-							Operator: metav1.LabelSelectorOpNotIn,
-							Values:   security.OSSystemNamespaces,
-						},
-						{
-							Key:      "kubernetes.io/metadata.name",
-							Operator: metav1.LabelSelectorOpNotIn,
-							Values:   security.OSNetworkNamespaces,
-						},
-						{
-							Key:      "kubernetes.io/metadata.name",
-							Operator: metav1.LabelSelectorOpNotIn,
-							Values:   security.GPUSystemNamespaces,
-						},
-					},
-				},
-				Rules: []admissionregv1.RuleWithOperations{
-					{
-						Operations: []admissionregv1.OperationType{admissionregv1.Create},
-						Rule: admissionregv1.Rule{
-							APIGroups:   []string{"*"},
-							APIVersions: []string{"v1"},
-							Resources:   []string{"deployments", "statefulsets", "daemonsets"},
-						},
-					},
-				},
-				SideEffects: func() *admissionregv1.SideEffectClass {
-					sideEffect := admissionregv1.SideEffectClassNoneOnDryRun
-					return &sideEffect
-				}(),
-				TimeoutSeconds:          &webhookTimeout,
-				AdmissionReviewVersions: []string{"v1"}}},
-	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-		Create(wh.registrationCtx(), &mwc, metav1.CreateOptions{}); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Get(wh.registrationCtx(), mwc.Name, metav1.GetOptions{})
-			if err != nil {
-				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", mwc.Name, err)
-				return err
-			}
-			mwc.ObjectMeta = existing.ObjectMeta
-			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Update(wh.registrationCtx(), &mwc, metav1.UpdateOptions{}); err != nil {
-				if !apierrors.IsConflict(err) {
-					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", mwc.Name, err)
-					return err
-				}
-
-			}
-		} else {
-			klog.Errorf("Failed to create ValidatingWebhookConfiguration name=%s err=%v", mwc.Name, err)
-			return err
-		}
-	}
-	klog.Info("Finished creating ValidatingWebhookConfiguration")
-
 	return nil
 }
 

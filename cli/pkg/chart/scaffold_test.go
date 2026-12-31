@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	oac "github.com/beclab/oac"
 	"github.com/beclab/api/manifest"
+	oac "github.com/beclab/oac"
 	"sigs.k8s.io/yaml"
 )
 
@@ -342,7 +342,7 @@ func TestFromComposeKeepsRenamedReferences(t *testing.T) {
 	}
 	composePath := filepath.Join(root, "compose.yaml")
 	// web.ui exercises the Service and container names kompose leaves dotted while
-	// labeling the pods (and the Ingress backend) with web-ui; PGData, my.data and
+	// labeling the pods with web-ui; PGData, my.data and
 	// Prod.env exercise the volume and env-file names it never fully normalizes.
 	compose := []byte(`services:
   web.ui:
@@ -384,7 +384,7 @@ volumes:
 		rendered.WriteString(readTemplate(t, chartDir, entry.Name()))
 	}
 	for _, want := range []string{
-		"service-web-ui.yaml", "ingress-web-ui.yaml", "persistentvolumeclaim-pgdata.yaml",
+		"service-web-ui.yaml", "persistentvolumeclaim-pgdata.yaml",
 		"persistentvolumeclaim-my.data.yaml", "configmap-prod-env.yaml",
 	} {
 		if !names[want] {
@@ -412,9 +412,7 @@ volumes:
 	if strings.Contains(workload, "name: my.data") {
 		t.Fatalf("a volume and its mounts must be a DNS label, without dots:\n%s", workload)
 	}
-	if body := readTemplate(t, chartDir, "ingress-web-ui.yaml"); !strings.Contains(body, "name: web-ui") {
-		t.Fatalf("ingress must point at the rendered service name:\n%s", body)
-	}
+	assertNoIngressTemplates(t, chartDir)
 
 	assertChartInvariants(t, chartDir)
 	if err := oac.Lint(chartDir, oac.WithAutoOwnerScenarios()); err != nil {
@@ -698,11 +696,9 @@ func TestFromComposeDoesNotNameAWorkloadKomposeSkipped(t *testing.T) {
 	assertChartInvariants(t, chartDir, "Service/odd: spec.selector")
 }
 
-// TestFromComposeNormalizesServiceReferencesOutsidePods pins the two Service
-// references that live outside a pod template: a StatefulSet's governing service
-// and an Ingress backend. kompose writes the first with the raw compose name and
-// the second with its own normalized one, so renaming the Service to a valid name
-// leaves one of them dangling unless both are rewritten with it.
+// TestFromComposeNormalizesServiceReferencesOutsidePods checks that a StatefulSet
+// still names its governing Service after Compose names are normalized and the
+// generated Ingress is removed in favor of Olares manifest entrances.
 func TestFromComposeNormalizesServiceReferencesOutsidePods(t *testing.T) {
 	root := t.TempDir()
 	composePath := filepath.Join(root, "compose.yaml")
@@ -740,9 +736,7 @@ func TestFromComposeNormalizesServiceReferencesOutsidePods(t *testing.T) {
 	if sts := readTemplate(t, chartDir, "statefulset-web-app.yaml"); !strings.Contains(sts, "serviceName: web-app") {
 		t.Fatalf("serviceName must name the Service as it is now called:\n%s", sts)
 	}
-	if ing := readTemplate(t, chartDir, "ingress-web-app.yaml"); !strings.Contains(ing, "name: web-app") {
-		t.Fatalf("the Ingress backend must name the Service as it is now called:\n%s", ing)
-	}
+	assertNoIngressTemplates(t, chartDir)
 
 	assertChartInvariants(t, chartDir)
 	if err := oac.Lint(chartDir, oac.WithAutoOwnerScenarios()); err != nil {
@@ -751,8 +745,8 @@ func TestFromComposeNormalizesServiceReferencesOutsidePods(t *testing.T) {
 }
 
 // TestFromComposeRepairsTrimmedNameAndReportsSelector covers a compose name that
-// needs trimming to be a valid Kubernetes name (_web): the Ingress backend has to
-// follow the Service to the trimmed name, and the selector kompose derived from
+// needs trimming to be a valid Kubernetes name (_web): the Service keeps the
+// trimmed name, and the selector kompose derived from
 // the same compose name (-web) is not a valid label value at all — which nothing
 // here can repair and lint cannot see, so it has to be reported.
 func TestFromComposeRepairsTrimmedNameAndReportsSelector(t *testing.T) {
@@ -786,9 +780,7 @@ func TestFromComposeRepairsTrimmedNameAndReportsSelector(t *testing.T) {
 		t.Fatalf("FromCompose() error: %v", err)
 	}
 
-	if ing := readTemplate(t, chartDir, "ingress-web.yaml"); !strings.Contains(ing, "name: web") || strings.Contains(ing, "name: -web") {
-		t.Fatalf("the Ingress backend must follow the Service to the trimmed name:\n%s", ing)
-	}
+	assertNoIngressTemplates(t, chartDir)
 	if svc := readTemplate(t, chartDir, "service-web.yaml"); !strings.Contains(svc, "name: web") {
 		t.Fatalf("the Service must be renamed to a valid name:\n%s", svc)
 	}

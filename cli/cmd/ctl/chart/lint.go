@@ -13,6 +13,7 @@ import (
 
 type lintOpts struct {
 	Output string
+	Stage  string
 
 	Owner     string
 	Admin     string
@@ -45,14 +46,18 @@ ingest a chart:
   - container-level resource-limit checks
   - Chart.yaml <-> OlaresManifest.yaml version consistency
 
+The default policy stage is listing. Use --stage installation to check
+installation policy instead.
+
 By default the chart is rendered under both owner==admin and owner!=admin
 install scenarios; use --owner / --admin (with --auto-owner=false) to pin
 a specific scenario instead.
 
 Examples:
   olares-cli chart lint ./my-app
+  olares-cli chart lint ./my-app --stage installation
   olares-cli chart lint ./my-app-1.0.0.tgz
-  olares-cli chart lint ./my-app --skip-resource --with-rbac
+  olares-cli chart lint ./my-app --skip-resource
   olares-cli chart lint ./my-app --auto-owner=false --owner alice --admin root`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -60,6 +65,7 @@ Examples:
 		},
 	}
 	fs := cmd.Flags()
+	fs.StringVar(&o.Stage, "stage", string(oac.StageListing), "policy stage: listing, installation (listing by default)")
 	fs.StringVarP(&o.Output, "output", "o", "text", "output format: text, json (a failure under json is the error envelope on stderr)")
 	fs.StringVar(&o.Owner, "owner", "", "set .Values.bfl.username for the helm dry-run (overridden by --auto-owner)")
 	fs.StringVar(&o.Admin, "admin", "", "set .Values.admin for the helm dry-run (overridden by --auto-owner)")
@@ -69,17 +75,24 @@ Examples:
 	fs.BoolVar(&o.SkipManifest, "skip-manifest", false, "skip OlaresManifest.yaml structural validation")
 	fs.BoolVar(&o.SkipResource, "skip-resource", false, "skip container-level resource-limit checks")
 	fs.BoolVar(&o.SkipHostPath, "skip-host-path", false, "skip hostPath + rolling-update incompatibility check")
-	fs.BoolVar(&o.SkipNamespace, "skip-namespace", false, "skip rendered-resource namespace check")
+	fs.BoolVar(&o.SkipNamespace, "skip-namespace", false, "deprecated: namespace checks are controlled by OAC policy")
 	fs.BoolVar(&o.SkipAppData, "skip-app-data", false, "skip .Values.userspace.appdata cross-check")
 	fs.BoolVar(&o.SkipSameVersion, "skip-same-version", false, "skip Chart.yaml <-> OlaresManifest.yaml version match")
 
-	fs.BoolVar(&o.WithRBAC, "with-rbac", false, "enable ServiceAccount RBAC forbidden-rules check (off by default)")
-	fs.BoolVar(&o.WithSecurityContext, "with-security-context", false, "explicitly enable non-beclab privileged securityContext check (already on by default)")
+	fs.BoolVar(&o.WithRBAC, "with-rbac", false, "deprecated: RBAC checks are controlled by OAC policy")
+	fs.BoolVar(&o.WithSecurityContext, "with-security-context", false, "deprecated: security-context checks are controlled by OAC policy")
+
+	_ = fs.MarkDeprecated("skip-namespace", "namespace checks are controlled by OAC policy")
+	_ = fs.MarkDeprecated("with-rbac", "RBAC checks are controlled by OAC policy")
+	_ = fs.MarkDeprecated("with-security-context", "security-context checks are controlled by OAC policy")
 
 	return cmd
 }
 
 func runLint(input string, o *lintOpts) error {
+	if stage := lintStage(o); stage != oac.StageListing && stage != oac.StageInstallation {
+		return fmt.Errorf("invalid stage %q: expected listing or installation", stage)
+	}
 	chartDir, cleanup, err := pkgchart.ResolveDir(input)
 	if err != nil {
 		return err
@@ -100,7 +113,7 @@ func runLint(input string, o *lintOpts) error {
 }
 
 func buildOACOptions(o *lintOpts) []oac.Option {
-	opts := []oac.Option{}
+	opts := []oac.Option{oac.WithStage(lintStage(o))}
 	if o.AutoOwner {
 		opts = append(opts, oac.WithAutoOwnerScenarios())
 	} else {
@@ -123,20 +136,19 @@ func buildOACOptions(o *lintOpts) []oac.Option {
 	if o.SkipHostPath {
 		opts = append(opts, oac.SkipHostPathCheck())
 	}
-	if o.SkipNamespace {
-		opts = append(opts, oac.SkipResourceNamespaceCheck())
-	}
 	if o.SkipAppData {
 		opts = append(opts, oac.SkipAppDataCheck())
 	}
 	if o.SkipSameVersion {
 		opts = append(opts, oac.SkipSameVersionCheck())
 	}
-	if o.WithRBAC {
-		opts = append(opts, oac.WithServiceAccountRulesCheck())
-	}
-	if o.WithSecurityContext {
-		opts = append(opts, oac.WithSecurityContextCheck())
-	}
 	return opts
+}
+
+// lintStage also defaults programmatic callers to listing policy.
+func lintStage(o *lintOpts) oac.Stage {
+	if o.Stage == "" {
+		return oac.StageListing
+	}
+	return oac.Stage(o.Stage)
 }

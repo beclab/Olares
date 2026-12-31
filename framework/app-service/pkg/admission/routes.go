@@ -20,12 +20,6 @@ func Routes(handler *Handler) *restful.Container {
 		Consumes(restful.MIME_JSON)
 
 	ws.Route(ws.POST("/access/validate").To(handler.accessValidate).Consumes(restful.MIME_JSON))
-	ws.Route(ws.POST("/appns/validate").
-		To(handler.appNamespaceValidate).
-		Doc("validating webhook for validate app install namespace").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "App namespace validated success", nil)).
-		Consumes(restful.MIME_JSON)
 
 	ws.Route(ws.POST("/tls-replica-mount/validate").
 		To(handler.tlsReplicaMountValidate).

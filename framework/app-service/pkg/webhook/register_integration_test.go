@@ -84,7 +84,7 @@ func TestRegistrationWithAPIServer(t *testing.T) {
 		t.Fatal("repair lost target, CA or existing policy")
 	}
 	// Two rolling replicas must safely recreate a deleted managed configuration.
-	if err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(ctx, appNsWebhookName, metav1.DeleteOptions{}); err != nil {
+	if err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(ctx, providerRegistryWebhookName, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var group sync.WaitGroup
@@ -100,7 +100,7 @@ func TestRegistrationWithAPIServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, appNsWebhookName, metav1.GetOptions{}); err != nil {
+	if _, err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, providerRegistryWebhookName, metav1.GetOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }

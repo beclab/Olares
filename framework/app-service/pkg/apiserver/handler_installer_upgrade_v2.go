@@ -183,10 +183,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		klog.Errorf("Failed to validate app config err=%v", err)
 		return
 	}
-	if err = helper.lintChart(); err != nil {
-		klog.Errorf("Failed to lint chart err=%v", err)
-		return
-	}
 
 	req.Request = req.Request.WithContext(h.withLiveMemory(req.Request.Context()))
 	if nextCfg.HasGPUConsumers() {
@@ -199,11 +195,21 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		api.HandleError(resp, req, err)
 		return
 	}
-	envPlan, _, err := h.prepareResourceConfig(req.Request.Context(), nextCfg, helper.loadedChartPath(), deployedCfg)
+	envPlan, err := apputils.PlanAppEnv(req.Request.Context(), h.apiReader, nextCfg)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
+	if err = helper.lintChart(envPlan); err != nil {
+		klog.Errorf("Failed to lint chart err=%v", err)
+		return
+	}
+	envPlan, _, err = h.prepareResourceConfig(req.Request.Context(), nextCfg, helper.loadedChartPath(), deployedCfg, envPlan)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+
 	binding, err := compute.IncompatibleUpgradeBinding(req.Request.Context(), h.ctrlClient, nextCfg)
 	if err != nil {
 		api.HandleError(resp, req, err)

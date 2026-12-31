@@ -50,7 +50,7 @@ type installHelperIntf interface {
 	getAppConfig(adminUsers []string, marketSource string, isAdmin, appInstalled bool, installedApps []*v1alpha1.Application, chartVersion, selectedGpuType, originOwner string) (appConfig *appcfg.ApplicationConfig, err error)
 	setAppConfig(req *api.InstallRequest, appName string)
 	validate(bool, []*v1alpha1.Application) error
-	lintChart() error
+	lintChart(env *apputils.AppEnvPlan) error
 	setAppEnv(overrides []sysv1alpha1.AppEnvVar) error
 	loadedChartPath() string
 	applyApplicationManager(marketSource string) (opID string, err error)
@@ -254,15 +254,13 @@ func (h *installHandlerHelper) validate(isAdmin bool, installedApps []*v1alpha1.
 // resource limits, Chart.yaml <-> manifest version match) are caught before
 // the ApplicationManager object is created.
 //
-// Owner / admin reflect the actual scenario this install will run under, so
-// helm-render-dependent checks exercise the same template branches the real
-// install will take.
-func (h *installHandlerHelper) lintChart() (err error) {
+// Environment values come from the same read-only plan used by admission.
+func (h *installHandlerHelper) lintChart(env *apputils.AppEnvPlan) (err error) {
 	if h.chartPath == "" {
 		return nil
 	}
 	// ignore v2
-	err = oac.Lint(h.chartPath)
+	err = oac.Lint(h.chartPath, oac.WithValues(lintEnvironmentValues(env)))
 	if err != nil {
 		klog.Errorf("Failed to lint chart at %s err=%v", h.chartPath, err)
 		api.HandleBadRequest(h.resp, h.req, err)

@@ -3,16 +3,21 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/version"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 func TestRegistrationTargetsAdmissionAndIsIdempotent(t *testing.T) {
@@ -59,8 +64,8 @@ func TestRegistrationTargetsAdmissionAndIsIdempotent(t *testing.T) {
 			check(entry.ClientConfig)
 		}
 	}
-	if count != 15 {
-		t.Fatalf("registered %d webhooks, want 15", count)
+	if count != 14 {
+		t.Fatalf("registered %d webhooks, want 14", count)
 	}
 }
 
@@ -175,13 +180,106 @@ func TestRegistrationRepairsOnlyManagedDriftAndPreservesPolicy(t *testing.T) {
 	if *fixed.Webhooks[0].FailurePolicy != policy {
 		t.Fatal("repair changed existing failurePolicy")
 	}
-	if err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(ctx, appNsWebhookName, metav1.DeleteOptions{}); err != nil {
+	if err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(ctx, providerRegistryWebhookName, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := wh.Register(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, appNsWebhookName, metav1.GetOptions{}); err != nil {
+	if _, err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, providerRegistryWebhookName, metav1.GetOptions{}); err != nil {
 		t.Fatal("deleted managed config was not recreated:", err)
+	}
+}
+
+func TestRegistrationRemovesRetiredNamespaceWebhook(t *testing.T) {
+	t.Setenv("TRAFFIC_ACCESS_MODE", "manual")
+	ctx := context.Background()
+	retired := &admissionregv1.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: retiredAppNamespaceWebhookName}}
+	unrelated := &admissionregv1.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: "third-party-validating"}}
+	kube := fake.NewSimpleClientset(retired, unrelated)
+	kube.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.30.0"}
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(path, []byte("CA"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wh := &Webhook{kubeClient: kube, caFile: path}
+	for i := 0; i < 2; i++ {
+		if err := wh.Register(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, retiredAppNamespaceWebhookName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("retired webhook remains: %v", err)
+		}
+		if _, err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, "requests.access.olares.io", metav1.GetOptions{}); err != nil {
+			t.Fatalf("access webhook missing: %v", err)
+		}
+	}
+	deletes := 0
+	for _, a := range kube.Actions() {
+		if a.GetVerb() == "delete" && a.GetResource().Resource == "validatingwebhookconfigurations" {
+			if a.(clienttesting.DeleteAction).GetName() != retiredAppNamespaceWebhookName {
+				t.Fatal("deleted an unrelated webhook")
+			}
+			deletes++
+		}
+		if a.GetVerb() == "create" && a.GetResource().Resource == "validatingwebhookconfigurations" && a.(clienttesting.CreateAction).GetObject().(*admissionregv1.ValidatingWebhookConfiguration).Name == retiredAppNamespaceWebhookName {
+			t.Fatal("recreated retired webhook")
+		}
+	}
+	if deletes != 1 {
+		t.Fatalf("retired webhook deleted %d times", deletes)
+	}
+	if _, err := kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, unrelated.Name, metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetiredNamespaceWebhookCleanupErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, verb string
+		gone       bool
+	}{
+		{name: "read failure", verb: "get"},
+		{name: "delete failure", verb: "delete"},
+		{name: "concurrent deletion", verb: "delete", gone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			retired := &admissionregv1.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: retiredAppNamespaceWebhookName}}
+			kube := fake.NewSimpleClientset(retired)
+			kube.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.30.0"}
+			path := filepath.Join(t.TempDir(), "ca.crt")
+			if err := os.WriteFile(path, []byte("CA"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			failure := errors.New("cleanup failed")
+			kube.PrependReactor(tc.verb, "validatingwebhookconfigurations", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				name := ""
+				if tc.verb == "get" {
+					name = a.(clienttesting.GetAction).GetName()
+				} else {
+					name = a.(clienttesting.DeleteAction).GetName()
+				}
+				if name != retiredAppNamespaceWebhookName {
+					return false, nil, nil
+				}
+				if tc.gone {
+					resource := admissionregv1.SchemeGroupVersion.WithResource("validatingwebhookconfigurations")
+					if err := kube.Tracker().Delete(resource, "", name); err != nil {
+						t.Fatal(err)
+					}
+					return true, nil, apierrors.NewNotFound(schema.GroupResource{Group: admissionregv1.GroupName, Resource: resource.Resource}, name)
+				}
+				return true, nil, failure
+			})
+			wh := &Webhook{kubeClient: kube, caFile: path}
+			err := wh.Register(context.Background())
+			if tc.gone {
+				if err != nil {
+					t.Fatalf("concurrent cleanup failed: %v", err)
+				}
+			} else if !errors.Is(err, failure) {
+				t.Fatalf("cleanup error lost: %v", err)
+			}
+		})
 	}
 }
