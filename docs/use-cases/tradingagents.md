@@ -2,21 +2,21 @@
 connectionVersion: "1.12.7"
 connectionLatestPath: /use-cases/tradingagents
 outline: [2, 3]
-description: Run TradingAgents on Olares to simulate a multi-agent trading firm. Configure local models, analyze financial markets, and generate strategies.
+description: Connect TradingAgents to local Glimmer 1.5 NVFP4 (Basalt) through Olares Router, compare historical prices and export a PDF report or a Markdown transcript.
 head:
   - - meta
     - name: keywords
-      content: Olares, TradingAgents, AI trading, multi-agent, local LLM, Ollama, market analysis, financial research
-app_version: "1.0.7"
-doc_version: "2.1"
-doc_updated: "2026-11-18"
+      content: Olares, TradingAgents, AI trading, multi-agent, local LLM, Glimmer 1.5, Basalt, market analysis, financial research
+app_version: "1.0.14"
+doc_version: "3.0"
+doc_updated: "2026-12-31"
 ---
 
 # Analyze financial markets with TradingAgents
 
 <VersionRouteSelect />
 
-TradingAgents is a multi-agent financial trading framework that simulates a real-world trading firm. It deploys specialized AI agents to assess market conditions, debate strategies, and provide trading decisions. These agents include fundamental analysts, sentiment experts, technical analysts, traders, and risk managers. 
+TradingAgents brings AI agents and financial data tools into the web terminal. Ask a question in plain language, review the sources behind the answer and continue the research in the same session.
 
 :::warning Disclaimer
 TradingAgents is an open-source AI trading and market analysis aid. It does not provide certified financial investment advice or any guarantee of returns.
@@ -28,124 +28,91 @@ Financial markets carry high risk, and market volatility can lead to partial or 
 The TradingAgents project developers, contributors, and Olares are not responsible for any direct or indirect losses resulting from the use of this project.
 :::
 
-## Learning objectives
+## Before you begin
 
-In this guide, you will learn how to:
-- Install TradingAgents on Olares.
-- Connect local AI models to power your trading agents.
-- Run a multi-agent market analysis via the interactive terminal.
-- Access and review the generated analysis reports.
+This guide uses TradingAgents 1.0.4 from Olares app package 1.0.14. You'll compare two securities using historical prices and export the result as a PDF.
 
-## Prerequisites
+This example runs Glimmer 1.5 NVFP4 on your device through the `default-chat` route in [Olares Router](./olares-router.md). Inference runs locally. TradingAgents still needs internet access to retrieve historical prices from Yahoo.
 
-Before you begin, you need:
+| Model type | Model | How to get it |
+| :--- | :--- | :--- |
+| Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
-- The following model:
-
-  | Model type | Model | How to get it |
-  | :--- | :--- | :--- |
-  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
+1. Check the [Basalt hardware requirements](./llm-base-apps.md#basalt). You need an NVIDIA Blackwell GPU with 24 GB of VRAM and driver R580 or later. In exclusive GPU mode, pause any other model using the GPU first.
+2. In Market, search for and install **Glimmer 1.5 NVFP4 (Basalt)**. Open its model console from Launchpad. Wait for the model download to finish and **Engine** to show **Running**.
 
 ## Install TradingAgents
 
-1. Open Market, and search for "TradingAgents".
+1. Open Market and search for **TradingAgents**.
+2. Click **Get**, then **Install**. You can install the app without entering a model name or API key.
 
-   ![TradingAgents in Market](/images/manual/use-cases/trading-agents.png#bordered)
+:::warning Upgrading from an earlier version
+Before upgrading, keep a secure copy of any connection details saved only in the installation form or `Data/tradingagents/.env`. Your reports and settings saved in the app are preserved. The launcher ignores the old file and model settings or keys set with `export`.
 
-2. Click **Get**, and then click **Install**. Wait for the installation to finish.
+Re-enter missing settings during setup or use `/model` and `/login`. After verifying the new configuration, you can delete the old `.env` file, which may contain plaintext keys. If you added skills under `~/.agents/skills` in an older container, back them up before upgrading and restore them afterward.
+:::
 
-## Connect a local model
+## Connect to Glimmer through Router {#connect-a-local-model}
 
-To power your AI agents, connect TradingAgents to a local model.
+### Check the model and address
 
-### Get model connection details
-
-1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
-2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
+1. Open **Router** from Launchpad and find `default-chat` under **Default models**. Note its current setting. Changing this route affects other apps that use it.
+2. If the route points elsewhere, click **Edit route**. Under **Target model**, select the local `jesdga/Muse-Glimmer-1.5-Basalt:NVFP4` and click **Save**. Verify that the route points to this model and shows **Callable**.
+3. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Configure TradingAgents
 
-1. Open Settings, and then go to **Applications** > **TradingAgents** > **Manage environment variables**.
-2. Click <i class="material-symbols-outlined">edit_square</i> next to `OLLAMA_BASE_URL`.
+1. Open **TradingAgents** from Launchpad. On first launch, select **OpenAI-compatible server** in the setup wizard and skip to step 3.
+2. If you already see the chat prompt, choose the command below that fits your situation, then select **OpenAI-compatible server**.
 
-3. Enter the **Base URL** copied from Router including the trailing `/v1`.
+   | When to use it | Command |
+   | --- | --- |
+   | Connect to an OpenAI-compatible server for the first time or switch to a saved model | `/model` |
+   | Change the saved server address, model ID or key, for example when moving from a direct Muse connection to Router | `/login` |
 
-   <!-- ![Configure environment variables](/images/manual/use-cases/tradingagents-env-vars1.png#bordered){width=70%} -->
+   If `/model` lists only the old model, press **Esc** to return to the chat prompt and enter `/login` to replace the connection.
 
-4. Click **Confirm**, and then click **Apply**.
+3. Enter each value and press **Enter**.
 
-   :::tip Connect a cloud model
-   To use a cloud model instead of a local model, edit the corresponding API key variable, such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Enter your key, click **Confirm**, and then click **Apply**.
-   :::
+   | Prompt | What to enter |
+   | --- | --- |
+   | Server address | The Router URL ending in `/v1` |
+   | Model | `default-chat` |
+   | Server API key | Press **Enter** to skip. Olares supplies the identity of the app running on your device. |
+   | Tauric API key, if prompted | Press **Enter** to skip for this example. To add it later, enter `/login` and select **Tauric**. |
 
-5. (Optional) To set advanced environment variables that are not listed in the UI, open Files, go to **Data** > **tradingagents**, and then open the `.env` file to add your custom configuration directly.
+4. Enter `/status` and check that the model is `default-chat (openai-compatible)`. With no Tauric key, **Yahoo prices only** is sufficient for this example.
 
-   ![Edit environment file](/images/manual/use-cases/tradingagents-env-file1.png#bordered)
+In this example, TradingAgents may report an estimated context window of 131,072 tokens (128K). If `/status` shows **131k tokens**, you can start asking questions.
 
 ## Run a market analysis
 
-With your local model configured, start a market analysis session using the app's interactive command-line interface (CLI).
+Enter the following question at the chat prompt and press **Enter**.
 
-1. Open TradingAgents from the Launchpad.
-2. In the terminal window, run the following command to start the framework:
+```text
+Use historical price data to compare AAPL and SPY from January 5 to January 30, 2026. Show the dates, closing prices and percentage changes in a table. Cite the data source. If data is unavailable, say so and do not invent prices.
+```
 
-   ```bash
-   tradingagents
-   ```
+Watch for `price_history` calls for both symbols. Check the dates and data sources in the response. For example, the price series may use closes adjusted for splits and dividends. Check whether each percentage is a daily change or a change over the full period.
 
-   ![Configure CLI parameters](/images/manual/use-cases/tradingagents-cli-parameters1.png#bordered)
+To refine the result, ask a follow-up question in the same session. For example, ask which security had the larger percentage change over the full period. Use `/new` to start a separate session or `/resume` to return to an earlier one.
 
-3. Follow the on-screen prompts to configure your analysis parameters step by step:
-   
-   a. **Ticker Symbol**: Enter the exact ticker code for the asset you want to analyze. For example, `SPY`.
-   
-   b. **Analysis Date**: Enter the target date for the analysis in the `YYYY-MM-DD` format. For example, `2026-05-20`.
-   
-   c. **Select Output Language**: Select the language for the generated reports.
-   
-   d. **Select Your [Analysts Team]**: Select the specific AI analysts to include in the research, such as market, sentiment, news, and fundamental analysts.
-   
-      :::tip Start with core analysts
-      News and sentiment analysts rely on live external data streams, which might fail or return inaccurate results if the sources are temporarily unavailable. For your first test run, select the market and fundamental analysts to familiarize yourself with the workflow.
-      :::
-   
-   e. **Select Your [Research Depth]**: Choose how thoroughly the agents should research and debate the strategy.
-   
-      :::tip Start with the shallow depth
-      Deeper research requires significantly more time to process. Select the lowest depth for your initial run to understand the workflow before starting a comprehensive analysis.
-      :::
-      
-   f. **Select Your LLM Provider**: Select **Ollama**, the app's local OpenAI-compatible connection option.
+## Export and find the report {#review-analysis-reports}
 
-   g. **Select Your [Quick-Thinking LLM Engine]**: Choose the model for quick analysis. If your local model is not listed, select **Custom model ID**, and then enter `default-chat`.
+1. With the answer you want to save still the latest response, enter `/export`.
+2. Under **Export what?**, select **PDF report** for the latest answer. **Markdown** saves the entire conversation. **Both** creates two files.
+3. At **Save to**, press **Enter** to accept the suggested path. In a newly opened web terminal, the default is `/app/data/reports/tradingagents-<session-id>.pdf`.
+4. Wait for the save confirmation. In Files, open **Data** > **tradingagents** > **reports** and open the PDF. Check the question, table and sources.
 
-   h. **Select Your [Deep-Thinking LLM Engine]**: Choose the model for deep analysis. If your local model is not listed, select **Custom model ID**, and then enter `default-chat`.
+To restore your previous model after the walkthrough, edit the route again and select its original target or **Automatic**.
 
-## Review analysis reports
+## Troubleshooting
 
-After you submit the configuration, the agents research, debate, and make decisions.
+### A question exceeds the context window {#context-window}
 
-1. Monitor the live progress, tool usage, and internal agent debates directly in the terminal window.
+1. Enter `/status` and check that the active model is `default-chat (openai-compatible)`. If you see the previous model, enter `/login`, select **OpenAI-compatible server** and enter the Router URL and `default-chat` again.
+2. In **Router** > **Default models**, verify that `default-chat` points to the local Glimmer model and shows **Callable**. Return to TradingAgents, enter `/new` and ask again.
 
-   ![Analysis progress](/images/manual/use-cases/tradingagents-analysis-progress1.png#bordered)
+### The terminal shows Process exited
 
-2. When the analysis finishes, the terminal displays an executive summary and prompts you to save the comprehensive report.
-
-   ![Analysis complete](/images/manual/use-cases/tradingagents-analysis-complete.png#bordered)
-
-3. To save the report:
-
-   a. Type `y`, and then press **Enter**.
-
-   b. Press **Enter** again to confirm the default directory.
-
-4. To display the full report on screen, type `y`, and then press **Enter**.
-5. To view the detailed reports later:
-
-   a. Open Files, and then go to **Data** > **tradingagents** > **reports**.
-
-   ![Analysis detail reports in Files](/images/manual/use-cases/tradingagents-reports.png#bordered)
-
-   b. Open the specific analysis folder to access the markdown files generated by each analyst team and the final portfolio decision.
-
-   c. Download the markdown files and open them in an editor that supports markdown viewing to see the detailed analysis.
+Click **Restart bash** or open a new terminal tab. If you see a Bash prompt, run `tradingagents`. Use `/resume` to reopen an earlier session.
