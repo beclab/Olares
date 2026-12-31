@@ -72,11 +72,8 @@ func (s Store) inventory(ctx context.Context) (meshObjects, error) {
 	live := meshObjects{}
 	for _, kind := range slices.Sorted(maps.Keys(resources)) {
 		list, err := s.api(kind).List(ctx, meta.ListOptions{LabelSelector: ownerLabel + "=" + access.Executor})
-		if err != nil {
-			return nil, err
-		}
-		if list.GetResourceVersion() == "" || list.GetContinue() != "" || list.GetRemainingItemCount() != nil && *list.GetRemainingItemCount() != 0 {
-			return nil, fmt.Errorf("incomplete mesh inventory")
+		if err != nil || !access.CompleteList(list) {
+			return nil, access.InventoryError("mesh inventory", err)
 		}
 		for i := range list.Items {
 			o := &list.Items[i]

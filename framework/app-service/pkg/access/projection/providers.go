@@ -2,7 +2,6 @@ package projection
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -27,10 +26,10 @@ func (i *Installation) attachRequests(ctx context.Context, r access.Registry, in
 	list.SetAPIVersion(access.Group + "/" + access.Version)
 	list.SetKind("AppAccessRequestList")
 	if err := live.List(ctx, list, client.InNamespace(access.Namespace), client.MatchingLabels{access.ReceiverNamespaceKey: i.Namespace}); err != nil {
-		return err
+		return access.InventoryError("provider candidates", err)
 	}
 	if remaining := list.GetRemainingItemCount(); list.GetContinue() != "" || remaining != nil && *remaining != 0 {
-		return fmt.Errorf("incomplete provider candidates")
+		return access.InventoryError("provider candidates", nil)
 	}
 	for n := range list.Items {
 		req := &list.Items[n]
@@ -46,6 +45,9 @@ func (i *Installation) attachRequests(ctx context.Context, r access.Registry, in
 			continue
 		}
 		app, err := r.ResolveApplication(ctx, req, installation)
+		if access.RetryableAPIError(err) {
+			return err
+		}
 		if err != nil || app.Target.Namespace != i.Namespace || app.Target.NamespaceUID != i.UID || !pinned[app.Set.GetUID()] {
 			continue
 		}

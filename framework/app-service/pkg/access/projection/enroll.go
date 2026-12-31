@@ -69,6 +69,9 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 			receiver, err = access.PublishedReceiver(set)
 		} else {
 			receiver, err = r.Receiver(ctx, set, i.UID)
+			if access.RetryableAPIError(err) {
+				return err
+			}
 		}
 		// A missing or replaced receiver keeps its deny-only listener. Never
 		// discard unrelated verified grants in the same namespace.
@@ -79,6 +82,9 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 		}
 		if !published {
 			updated, e := r.PublishSet(ctx, c, set, receiver)
+			if access.RetryableAPIError(e) {
+				return e
+			}
 			if e != nil {
 				continue
 			}
@@ -113,6 +119,9 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 				w, ok := workloads[key]
 				if !ok {
 					w, err = r.ResolveSource(ctx, ns, uid, source)
+					if access.RetryableAPIError(err) {
+						return err
+					}
 					if err != nil {
 						continue
 					}
@@ -130,6 +139,9 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 			}
 			if source.NamespaceType != "Platform" || len(g.Callers) == 1 {
 				g.Policy, err = r.PublishSystem(ctx, set, p, principal)
+				if access.RetryableAPIError(err) {
+					return err
+				}
 				if err != nil {
 					continue
 				}

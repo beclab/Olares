@@ -20,8 +20,8 @@ func (w Worker) provider(ctx context.Context, plan *Installation, mesh *Output) 
 		return nil, err
 	}
 	nodes, err := w.Registry.Client.CoreV1().Nodes().List(ctx, meta.ListOptions{})
-	if err != nil {
-		return nil, err
+	if err != nil || nodes.Continue != "" || nodes.RemainingItemCount != nil && *nodes.RemainingItemCount != 0 {
+		return nil, access.InventoryError("provider node inventory", err)
 	}
 	mesh.addProbes(plan.probes, nodeNetworks(nodes))
 	out := providerRoutes(control, nodes)

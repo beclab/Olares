@@ -122,6 +122,11 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		observeErr = e
 		out.Mesh = append(out.Mesh, provider...)
 	}
+	// Apply treats every missing grant as withdrawn. Retry an incomplete
+	// observation without publishing, invalidating or pruning a partial plan.
+	if access.RetryableAPIError(observeErr) {
+		return reconcile.Result{}, observeErr
+	}
 	var err error
 	if observeErr != nil {
 		out = Output{}
@@ -139,7 +144,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	}
 	done, err := store.Apply(ctx, out.Mesh)
 	if err != nil || statusErr != nil {
-		if plan.ready == nil && check(ctx) == nil {
+		if plan.ready == nil && (observeErr != nil || !access.RetryableAPIError(err)) && check(ctx) == nil {
 			statusErr = plan.invalidate(ctx, w.Registry, Output{})
 		}
 		return reconcile.Result{}, errors.Join(err, observeErr, statusErr)

@@ -189,11 +189,8 @@ func (i Instance) observe(ctx context.Context, k kubernetes.Interface, selector 
 		return live, false, nil
 	}
 	pods, err := k.CoreV1().Pods(i.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return live, false, err
-	}
-	if pods.Continue != "" || pods.ResourceVersion == "" {
-		return live, false, fmt.Errorf("incomplete pod inventory")
+	if err != nil || !CompleteList(pods) {
+		return live, false, InventoryError("pod inventory", err)
 	}
 	live.Namespace, live.Account = *ns, *sa
 	live.MeshPods = map[types.UID]bool{}
@@ -239,11 +236,8 @@ func (r Receiver) Observe(ctx context.Context, k kubernetes.Interface, e Evidenc
 		return Endpoints{}, false, nil
 	}
 	slices, err := k.DiscoveryV1().EndpointSlices(r.Namespace).List(ctx, metav1.ListOptions{LabelSelector: labels.Set{discovery.LabelServiceName: r.Service}.String()})
-	if err != nil {
-		return Endpoints{}, false, err
-	}
-	if slices.Continue != "" || slices.ResourceVersion == "" {
-		return Endpoints{}, false, fmt.Errorf("incomplete endpoint inventory")
+	if err != nil || !CompleteList(slices) {
+		return Endpoints{}, false, InventoryError("endpoint inventory", err)
 	}
 	live.Service, live.Slices = *svc, slices.Items
 	return live, true, nil
