@@ -54,9 +54,21 @@ func (a Application) validate() error {
 }
 
 func (a Application) requestMatches(names []string) ([]HTTPMatch, error) {
-	// A request cannot opt into the platform's system grant path.
-	return resolveFor(a.Set, names, &sourceRule{kind: "AppInstance", namespace: a.Source.Namespace,
-		application: a.Source.Application, account: a.Source.Account})
+	rule := a.requestSource()
+	if rule.kind == "Platform" && (!Standalone(a.Request) || !requestPlatform(rule.namespace, rule.application, rule.account) || a.Source.Owner != "platform" || rule.account == "default") {
+		return nil, ErrSourceNotAllowed
+	}
+	return resolveFor(a.Set, names, &rule)
+}
+
+func (a Application) requestSource() sourceRule {
+	rule := sourceRule{kind: "AppInstance", namespace: a.Source.Namespace, application: a.Source.Application, account: a.Source.Account}
+	if a.Source.NamespaceType == "Platform" {
+		rule.kind = "Platform"
+	} else if Standalone(a.Request) && a.Source.NamespaceType == "UserSpace" {
+		rule.kind, rule.namespace = "SystemApp", ""
+	}
+	return rule
 }
 
 func (a Application) Scope() ([sha256.Size]byte, error) {

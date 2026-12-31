@@ -26,7 +26,7 @@ type capability struct {
 	sources map[sourceRule]struct{}
 }
 
-func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
+func allowedSources(def map[string]any, standalone bool) (map[sourceRule]struct{}, error) {
 	raw, present := def["allowedSources"]
 	if !present {
 		return nil, nil
@@ -51,7 +51,8 @@ func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
 			valid = len(validation.IsDNS1123Subdomain(rule.application)) == 0 &&
 				len(validation.IsDNS1123Subdomain(rule.account)) == 0 && rule.account != "default"
 			if rule.kind == "Platform" {
-				valid = valid && len(fields) == 4 && platformIdentity(rule.namespace, rule.application, rule.account)
+				valid = valid && len(fields) == 4 && len(validation.IsDNS1123Label(rule.namespace)) == 0 &&
+					(platformIdentity(rule.namespace, rule.application, rule.account) || standalone && requestPlatform(rule.namespace, rule.application, rule.account))
 			} else if rule.kind == "SystemApp" {
 				valid = valid && len(fields) == 3
 			} else {
@@ -75,12 +76,12 @@ func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
 
 func (c capability) allows(source sourceRule) bool {
 	if c.sources == nil {
-		return source.kind != "Platform"
+		return source.kind != "Platform" && source.account != "default"
 	}
 	_, exact := c.sources[source]
 	_, system := c.sources[sourceRule{kind: "AnySystemApp"}]
 	_, user := c.sources[sourceRule{kind: "AnyUserApp"}]
-	return exact || system && source.kind == "SystemApp" || user && source.kind == "AppInstance"
+	return exact || source.account != "default" && (system && source.kind == "SystemApp" || user && source.kind == "AppInstance")
 }
 
 // Multiple capability names or catalogs can feed one mesh listener. Do not
