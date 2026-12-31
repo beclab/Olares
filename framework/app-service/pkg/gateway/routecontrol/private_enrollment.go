@@ -21,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	strict "sigs.k8s.io/json"
 )
 
 func ownedTransport(p *net.NetworkPolicy, uid types.UID, pin string) bool {
@@ -155,7 +154,7 @@ func StagePrivate(ctx context.Context, c client.Client, cm *core.ConfigMap, pin 
 		key := client.ObjectKey{Namespace: ns.Name, Name: gateway.ResourceNameForEntranceApp(strings.ToLower(a.Spec.Appid), e.Name)}
 		if err = c.Get(ctx, key, &r); err == nil {
 			err = pinPrivate(ctx, c, &ns, &a, cm, &r, e, base)
-			if err == nil && (e.AuthLevel == "" || e.AuthLevel == "private") {
+			if err == nil && entranceAuthLevel(e.AuthLevel) == constants.AuthorizationLevelOfPrivate {
 				_, err = privatePlan(ctx, c, &r, pin, keys, true)
 			}
 		}
@@ -173,18 +172,14 @@ func sharedBrowserService(svc *core.Service) bool {
 		!svc.Spec.PublishNotReadyAddresses && len(svc.Spec.ExternalIPs) == 0 && len(svc.Spec.Selector) > 0
 }
 
-// Match the registry name and the exact declared listener. A Service may
-// expose multiple ports, but a private Shared receiver binds only one backend.
+// Auth evaluates the current policy for each request. For ordinary apps an
+// authLevel change does not change the listener. For shared apps the installed
+// level also selects the receiver, independently of each viewer's settings.
 func declaredEntrance(cfg *appcfg.ApplicationConfig, a *app.Application, e app.Entrance) bool {
 	if strings.TrimSpace(e.Name) == "" || e.Host == "" || e.Port < 1 || e.Port > 65535 {
 		return false
 	}
-	switch e.AuthLevel {
-	case "private", "", "public", "internal":
-	default:
-		return false
-	}
-	for _, entries := range [][]app.Entrance{cfg.Entrances, a.Spec.Entrances} {
+	matches := func(entries []app.Entrance, matchLevel bool) bool {
 		found := false
 		for _, item := range entries {
 			if !strings.EqualFold(strings.TrimSpace(item.Name), strings.TrimSpace(e.Name)) {
@@ -193,16 +188,23 @@ func declaredEntrance(cfg *appcfg.ApplicationConfig, a *app.Application, e app.E
 				}
 				continue
 			}
-			if found || item.Name != e.Name || item.Host != e.Host || item.Port != e.Port || item.AuthLevel != e.AuthLevel {
+			if found || item.Name != e.Name || item.Host != e.Host || item.Port != e.Port {
+				return false
+			}
+			level := entranceAuthLevel(item.AuthLevel)
+			switch level {
+			case constants.AuthorizationLevelOfPrivate, constants.AuthorizationLevelOfPublic, constants.AuthorizationLevelOfInternal:
+			default:
+				return false
+			}
+			if matchLevel && level != entranceAuthLevel(e.AuthLevel) {
 				return false
 			}
 			found = true
 		}
-		if !found {
-			return false
-		}
+		return found
 	}
-	return true
+	return matches(cfg.Entrances, cfg.IsShared()) && matches(a.Spec.Entrances, true)
 }
 
 func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app.Application, cm *core.ConfigMap, r *srr.SharedRouteRegistry, e app.Entrance, b EntryBinding) error {
@@ -217,7 +219,7 @@ func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app
 	if previous := cm.Data[index]; previous != "" && (previous != id || cm.Data[id] == "") {
 		return errPrivateRelease
 	}
-	b.Registry, b.Generation, b.AuthLevel = r.Name, r.Generation, e.AuthLevel
+	b.Registry, b.Generation, b.AuthLevel = r.Name, r.Generation, entranceAuthLevel(e.AuthLevel)
 	var svc core.Service
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: e.Host}, &svc); err != nil {
 		return err
@@ -226,12 +228,12 @@ func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app
 		return errPrivateRelease
 	}
 	b.ServiceUID = svc.UID
-	var prior EntryBinding
 	if raw := cm.Data[id]; raw != "" {
 		if cm.Data[index] != id {
 			return errPrivateRelease
 		}
-		if issues, err := strict.UnmarshalStrict([]byte(raw), &prior); err != nil || len(issues) != 0 || prior.Generation > b.Generation {
+		prior, err := decodePrivateBinding(raw)
+		if err != nil || prior.Generation > b.Generation {
 			return errPrivateRelease
 		}
 		b.AccountName, b.Backend.Account = prior.AccountName, prior.Backend.Account

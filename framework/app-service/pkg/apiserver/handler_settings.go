@@ -755,28 +755,16 @@ func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response
 		// reconciler reprojecting chart truth into Spec.Entrances. The base
 		// Spec.Entrances[*].AuthLevel stays the install-time default;
 		// EffectiveEntrances layers the override at read time.
-		perEntranceLevel := make(map[string]string)
-		if raw := appCopy.EffectiveSettings(caller)["authLevel"]; raw != "" {
+		settings := appCopy.EffectiveSettings(caller)
+		var perEntranceLevel map[string]string
+		if raw := settings["authLevel"]; raw != "" {
 			if err := json.Unmarshal([]byte(raw), &perEntranceLevel); err != nil {
-				klog.Warningf("corrupt authLevel override for app %s, resetting: %v", appCopy.Name, err)
 				return err
 			}
 		}
-
-		// Baseline auth used to decide whether default_policy needs to flip
-		// back from "public" to "system" on a public→private transition. Use
-		// the entrance's current *effective* authLevel: EffectiveEntrances
-		// layers the (not-yet-mutated) authLevel overlay over the base, so this
-		// also covers overlay-only entrances (e.g. proxylistener "dev-<port>"
-		// entries) that never appear in Spec.Entrances.
-		baselineAuth := ""
-		for _, e := range appCopy.EffectiveEntrances(caller) {
-			if e.Name == entranceName {
-				baselineAuth = e.AuthLevel
-				break
-			}
+		if perEntranceLevel == nil {
+			perEntranceLevel = make(map[string]string)
 		}
-
 		perEntranceLevel[entranceName] = authLevel
 		lvlBytes, err := json.Marshal(perEntranceLevel)
 		if err != nil {
@@ -786,22 +774,27 @@ func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response
 		// Seed the policy blob from the caller's effective view so existing
 		// per-entrance policies (chart base or prior overlay) are preserved
 		// even before the one-time migration has run.
-		policy := make(map[string]map[string]interface{})
-		if raw := appCopy.EffectiveSettings(caller)["policy"]; raw != "" {
+		var policy map[string]map[string]interface{}
+		if raw := settings["policy"]; raw != "" {
 			if err := json.Unmarshal([]byte(raw), &policy); err != nil {
-				klog.Warningf("corrupt policy for app %s, resetting: %v", appCopy.Name, err)
-				policy = make(map[string]map[string]interface{})
+				return err
 			}
 		}
-		if _, ok := policy[entranceName]; !ok {
+		if policy == nil {
+			policy = make(map[string]map[string]interface{})
+		}
+		if policy[entranceName] == nil {
 			policy[entranceName] = make(map[string]interface{})
 		}
-		switch {
-		case authLevel == constants.AuthorizationLevelOfPublic:
+		// Auth denies an empty default and treats a stale public default as
+		// anonymous access, even after public -> internal -> private.
+		if authLevel == constants.AuthorizationLevelOfPublic {
 			policy[entranceName]["default_policy"] = constants.AuthorizationLevelOfPublic
-		case authLevel == constants.AuthorizationLevelOfPrivate &&
-			baselineAuth == constants.AuthorizationLevelOfPublic:
-			policy[entranceName]["default_policy"] = "system"
+		} else {
+			switch policy[entranceName]["default_policy"] {
+			case nil, "", constants.AuthorizationLevelOfPublic, "bypass":
+				policy[entranceName]["default_policy"] = "system"
+			}
 		}
 		policyStr, err := json.Marshal(policy)
 		if err != nil {

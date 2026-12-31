@@ -138,7 +138,7 @@ func podReceiver(ctx context.Context, c client.Reader, ns *core.Namespace, m *ap
 	if _, err := backendController(ctx, c, pod, ns, m.Spec.AppName, &selector); err != nil {
 		return nil, nil, err
 	}
-	if !browser && entrance.AuthLevel != "" && entrance.AuthLevel != "private" {
+	if !browser && entranceAuthLevel(entrance.AuthLevel) != constants.AuthorizationLevelOfPrivate {
 		return nil, nil, errPrivateRelease
 	}
 	var backend int32
