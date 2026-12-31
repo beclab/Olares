@@ -37,11 +37,11 @@ Preparation depends on your starting point. Find yours in the following table.
 3. Keep the default write permission, or choose read-only or full access.
 4. Check that the Muse Glimmer 1.5 model is selected.
 
-    ![Lares chat interface](/images/one/lares-chat1.png#bordered)
+    ![Lares chat interface](/images/one/lares-chat2.png#bordered)
 
 5. Send your first `Hello`. Once the message goes through, you are ready to manage Olares by chatting with Lares.
 
-    ![Lares chat response](/images/one/lares-chat-response1.png#bordered)
+    ![Lares chat response](/images/one/lares-chat-response2.png#bordered)
 
 ## Step 3: Try common tasks
 
@@ -55,7 +55,7 @@ Start with a basic question:
 I'm new to Olares. Check this device's configuration first.
 ```
 
-![Check device configuration in Lares](/images/one/onboard-scenario-question2.png#bordered)
+![Check device configuration in Lares](/images/one/onboard-scenario-question3.png#bordered)
 
 ### Install an app from Market
 
@@ -65,7 +65,7 @@ Ask Lares to install an app for you:
 Install NocoDB from the Olares Market and tell me when it's ready.
 ```
 
-![Install an app in Lares](/images/one/onboard-scenario-install4.png#bordered)
+![Install an app in Lares](/images/one/onboard-scenario-install5.png#bordered)
 
 ### Deploy an app to Olares
 
@@ -78,7 +78,7 @@ and make sure it has a desktop icon.
 
 Lares will inspect the source app, prepare the Olares app chart, and update the required manifest files. Depending on the app, this might take a few minutes. When it finishes, Lares will tell you how to verify the result.
 
-![Deploy an app in Lares](/images/one/onboard-scenario-porting3.png#bordered)
+![Deploy an app in Lares](/images/one/onboard-scenario-porting4.png#bordered)
 
 You can then find the app on the Launchpad and in My Olares.
 
