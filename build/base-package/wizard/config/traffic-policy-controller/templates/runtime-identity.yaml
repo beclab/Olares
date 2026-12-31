@@ -153,7 +153,11 @@ spec:
         object.roleRef.kind != 'ClusterRole' ||
         !(object.roleRef.name in ['olares-network-writer','olares-mesh-observer','olares-shared-listener']) ||
         (request.resource.resource == 'rolebindings' && namespaceObject != null &&
-         object.metadata.name == object.roleRef.name &&
+         (object.metadata.name == object.roleRef.name ||
+          (object.roleRef.name == 'olares-mesh-observer' && object.metadata.name == 'olares-mesh-caller' &&
+           !request.namespace.matches('^(os-|kube-|kubesphere-|user-|default$|kubekey-system$)') &&
+           namespaceObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') == dyn(namespaceObject.metadata)['uid'] &&
+           namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}')) &&
          object.metadata.annotations['access.olares.io/namespace-uid'] == dyn(namespaceObject.metadata)['uid'] &&
          (object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' ||
           (object.roleRef.name != 'olares-network-writer' &&
