@@ -32,7 +32,7 @@ MemPalace 是面向 AI Agent 的本地记忆服务。它按原文保存笔记和
 如需借助 AI Agent 整理和查找项目信息，请在阅读相应章节前配置好以下应用：
 
 - **Hermes Agent**：在 Olares 1.12.8 或更高版本上[配置 Hermes Agent](hermes.md)，选择 Router 的 `default-chat` 模型。
-- **OpenClaw：** 按照 [OpenClaw 配置指南](openclaw.md#初始化-openclaw)完成配置，使用 OpenClaw 2026.10.5 或更高版本，并选择 Router 的 `default-chat` 模型。
+- **[OpenClaw (Legacy)](openclaw-legacy/openclaw.md#初始化-openclaw)**：使用 OpenClaw 2026.10.5 或更高版本，并选择 Router 的 `default-chat` 模型。
 
 ## MemPalace 如何组织记忆
 
@@ -176,7 +176,7 @@ MemPalace 将保存的文本分为三个层级：
 
 ## 从 OpenClaw 使用这份记忆
 
-OpenClaw 可以连接同一个 MemPalace 服务，找回 Hermes 保存的会议笔记。
+**OpenClaw (Legacy)** 可以连接同一个 MemPalace 服务，找回 Hermes 保存的会议笔记。
 
 1. 打开 OpenClaw CLI，注册 MemPalace MCP Endpoint。将 `<mempalace-endpoint-url>` 替换为[复制 MCP Endpoint](#复制-mcp-endpoint)中获得的完整 URL：
 
@@ -188,7 +188,7 @@ OpenClaw 可以连接同一个 MemPalace 服务，找回 Hermes 保存的会议�
    ```
 
 2. 运行 `openclaw mcp probe`，输出中应显示 `mempalace` 有五个工具。
-3. 在 Market 中打开 **My Olares**，找到 OpenClaw。打开操作菜单，选择 **Stop**，然后选择 **Resume**。等待 OpenClaw 恢复运行。
+3. 在 Market 中打开 **My Olares**，找到 **OpenClaw (Legacy)**。打开操作菜单，选择 **Stop**，然后选择 **Resume**。等待 OpenClaw 恢复运行。
 4. 从启动台打开 Control UI，选择 **New Session**。
 5. 向 OpenClaw 提问：
 

@@ -1,6 +1,4 @@
 ---
-connectionVersion: "1.12.6"
-connectionLatestPath: /use-cases/openclaw
 noindex: true
 search: false
 outline: [2, 3]
@@ -17,7 +15,9 @@ doc_updated: "2026-09-04"
 
 # Run OpenClaw as your self-hosted personal AI agent — Olares 1.12.6
 
-<VersionRouteSelect />
+:::info
+This guide covers the original OpenClaw app (`clawdbot`) on Olares 1.12.6. For later versions of Olares, see [OpenClaw (Legacy)](openclaw-legacy/openclaw.md) or [Get started with OpenClaw on Olares](openclaw.md) for the new app.
+:::
 
 OpenClaw is a personal AI assistant that is designed to run on your local device. It connects directly to messaging apps like Discord and Slack, and allows you to interact with it right in the app.
 
@@ -282,13 +282,13 @@ This process establishes the agent's identity, behavioral boundaries, and long-t
 
 ## Next steps
 
-1. [Integrate with Discord](openclaw-integration.md) to chat with your agent remotely.
-2. [Enable web search](openclaw-web-access.md) to give your agent access to the live internet information.
-3. [Install skills and plugins](openclaw-skills.md) to enhance your agent's capabilities.
+1. [Integrate with Discord](openclaw-legacy/openclaw-integration.md) to chat with your agent remotely.
+2. [Enable web search](openclaw-legacy/openclaw-web-access.md) to give your agent access to the live internet information.
+3. [Install skills and plugins](openclaw-legacy/openclaw-skills.md) to enhance your agent's capabilities.
 
 ## Troubleshooting and FAQs
 
-Find solutions to common errors and behavioral issues in [Common issues](openclaw-common-issues.md).
+Find solutions to common errors and behavioral issues in [Common issues](openclaw-legacy/openclaw-common-issues.md).
 
 ## Learn more
 

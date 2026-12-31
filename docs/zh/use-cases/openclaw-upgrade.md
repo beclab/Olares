@@ -16,6 +16,10 @@ doc_updated: "2026-09-04"
 
 # 升级 OpenClaw
 
+:::info
+本文适用于 **OpenClaw (Legacy)**（chart 1.x.x 或 2.x.x）。如需切换到新版 OpenClaw（chart 3.x.x），请参阅[从旧版 OpenClaw 迁移数据](openclaw-migration.md)。
+:::
+
 升级 OpenClaw 前，建议先查看本页面的版本变更内容和故障排除步骤，确保升级顺利。
 
 ## 升级到 v2026.9.1

@@ -1,230 +1,156 @@
 ---
 outline: [2, 3]
-description: Learn how to manage, install, and troubleshoot skills and plugins for OpenClaw.
+title: Manage skills and plugins in OpenClaw
+description: Check which skills OpenClaw can use, install a skill from ClawHub or upload your own, and configure plugins on Olares.
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenClaw, OpenClaw tutorial, OpenClaw learning, install skills, install plugins
-app_version: "1.0.36"
-doc_version: "1.3"
-doc_updated: "2026-09-04"
+      content: Olares, OpenClaw, skills, ClawHub, plugins, meeting notes, grocery list, SKILL.md
+app_version: "3.0.5"
+doc_version: "1.0"
+doc_updated: "2026-12-31"
 ---
 
-# Manage OpenClaw skills and plugins
+<script setup>
+import { withBase } from 'vitepress'
+</script>
 
-OpenClaw can be extended using skills and plugins:
-- Skills add new capabilities to the AI. For example, managing Model Context Protocol servers.
-- Plugins extend the system to support additional channels or community features. For example, adding iMessage via BlueBubbles.
+# Manage skills and plugins in OpenClaw
 
-:::info Why manual installation required
-To protect your device, OpenClaw runs in a restricted, non-root environment without administrative privileges. This prevents the agent from modifying your system or self-installing software.
-:::
+A skill gives OpenClaw instructions for a recurring task, such as turning meeting notes into a list of decisions and action items. A plugin connects OpenClaw to a tool or service, such as SearXNG for web search.
 
 ## Learning objectives
 
-In this guide, you will learn how to:
-- Understand where skills are loaded from and why some are blocked in Olares.
-- Install skills using the configuration wizard, ClawHub, or manual upload.
-- Identify and install missing dependencies for a skill.
-- Install and enable plugins to extend OpenClaw with new channels or features.
+- Check which skills are available and identify missing requirements.
+- Install a skill from ClawHub or upload your own skill.
+- Use a skill in chat.
+- Check plugin status and change plugin settings.
 
-## Understanding skills
+## Prerequisites
 
-Understanding where skills come from and how they are loaded helps you manage them effectively.
+- Olares 1.12.8 or later.
+- [OpenClaw](openclaw.md#install-openclaw) installed and ready for [browser chat](openclaw.md#chat-with-openclaw) with a model that supports tool calls.
 
-### Locations and precedence
+## Check available skills
 
-Skills are loaded from three locations. If a skill with the same name exists in multiple locations, OpenClaw uses the one with the highest precedence, allowing you to easily customize or override built-in skills.
+OpenClaw comes with a set of skills. Before installing another one, check whether you already have a skill for the task.
 
-The order of precedence from highest to lowest is as follows:
-1. Workspace skills (`Data/clawdbot/config/workspace/skills`): Per-agent skills that override all others.
-2. Managed/local skills (`Data/clawdbot/config/skills`): Shared skills available to all agents on the same machine.
-3. Bundled skills: Default skills shipped with your OpenClaw installation.
+1. Open **OpenClaw CLI (SSH)** from Launchpad.
+2. List the installed skills and their descriptions.
 
-:::tip View all available skills
-To see the complete list of skills available to your agent, including the bundled, shared, and workspace skills, run the `openclaw skills list` command in the OpenClaw CLI.
-:::
+   ```bash
+   openclaw skills list
+   ```
 
-### Compatibility on Olares
+3. Find a skill that matches your task and check its **Status**.
 
-Not all skills can run in the Olares environment. OpenClaw actively blocks skills that cannot function correctly based on their declared requirements.
+   - `ready` means the skill meets its requirements.
+   - For skills marked `needs setup`, run the following command and look under **Missing requirements**.
 
-A skill might be blocked for the following reasons:
-- Incompatible OS: The skill requires a different operating system (e.g., darwin for macOS), whereas Olares runs on Linux. For example, Apple ecosystem skills like apple-reminders cannot be used in Olares.
-- Missing executables (`bins`): The environment lacks a required command-line tool, such as `gh` for managing GitHub issues.
-- Missing configuration (`config`): A required setting in `openclaw.json` is not enabled.
-- Missing environment variables (`env`): A required API key or authentication token has not been provided.
+     ```bash
+     openclaw skills check
+     ```
 
-## Install skills
+4. For details about a specific skill, run the following command. Replace `blogwatcher` with the name from the **Skill** column.
 
-There are three ways to add new skills to your OpenClaw:
-- Install skills via the `openclaw config` wizard.
-- Install skills from ClawHub, the package manager for OpenClaw.
-- Install skills manually via local upload.
+   ```bash
+   openclaw skills info blogwatcher
+   ```
 
-### Install via `openclaw config`
+5. Check the command output.
 
-You can use the built-in configuration wizard to install default or officially supported skills and their missing dependencies.
+   - **Visible to model**: `yes` means OpenClaw can find the skill in chat.
+   - **Requirements**: Look for missing requirements marked with `✗`. For example, `Binaries: ✗ blogwatcher` means you need to install the `blogwatcher` command-line tool.
 
-1. Open the OpenClaw CLI.
-2. Enter the following command to start the wizard:
+If a skill needs a command to run in chat, [install it in the SSH sandbox](openclaw-sandbox-tools.md#install-dependencies-in-the-sandbox).
 
-    ```bash
-    openclaw config
-    ```
-3. Follow the prompts to configure your installation. Use the arrow keys to navigate and press **Enter** to confirm.
+## Install a skill
 
-    | Settings | Option |
-    |:---------|:-------|
-    | <nobr>Where will the Gateway run</nobr> | Local (this machine) |
-    | <nobr>What do you want to configure</nobr> | Skills | 
-    | <nobr>Install missing skill dependencies</nobr> | Select as needed |
+If you already have a skill folder, [upload it through Files](#upload-a-skill-manually). Otherwise, search [ClawHub](https://clawhub.ai/) for a skill that fits your task.
 
-4. Wait for the installation to finish and review the installed summary.
-5. When prompted **What do you want to configure**, select **Done**.
+### Install a skill from ClawHub
 
-    The message `Configuration updated` appears, indicating the setup is finished.
+This example uses `meeting-notes-to-actions` to organize notes from a picnic planning meeting.
 
-### Install from ClawHub
+1. In **OpenClaw CLI (SSH)**, search for a skill by task.
 
-Use the ClawHub CLI to search and install skills from [ClawHub](https://clawhub.ai/). Installing skills via ClawHub automatically handles the necessary package dependencies.
+   ```bash
+   openclaw skills search "meeting notes"
+   ```
 
-:::tip Prerequisite
-Ensure that the [clawhub skill is installed](#install-via-openclaw-config). This skill enables the openclaw skills commands like `list`, `search`, and `install`, which allows you to install more ClawHub-backed skills.
-:::
+2. Review the descriptions and check the publisher. Several skills can have the same name. Use the full identifier at the start of the result, including the publisher, to install the one you want.
 
-1. Open the OpenClaw CLI.
-2. To view the list of officially preset skills, run the following command:
+   ```bash
+   openclaw skills install @manteclaw/meeting-notes-to-actions
+   ```
 
-    ```bash
-    openclaw skills list
-    ```
-3. To search for a specific skill, use the `search` command.
+3. Review the **ClawHub Security Audit**. If you trust the skill and want to install it, type `y` at **Proceed with installation?** and press **Enter**.
+4. When the terminal shows `Installed`, check that the skill is **Ready** and **Visible to model** is `yes`.
 
-    For example, to search for a calendar skill, run the following command:
-    ```bash
-    openclaw skills search Caldav Calendar
-    ```
+   ```bash
+   openclaw skills info meeting-notes-to-actions
+   ```
 
-    The terminal returns the search results, displaying the skill ID at the beginning, followed by its description. In this case, the skill ID is `caldav-calendar`.
+### Upload a skill manually
 
-    ![Skill ID in clawhub](/images/manual/use-cases/openclaw-skill-id.png#bordered)
+OpenClaw looks for a `SKILL.md` file inside each skill folder in its workspace. This example uses `grocery-aisles` to group groceries by supermarket section so you can pick up chilled and frozen items last.
 
-4. Install the target skill using its skill ID.
-    
-    For example, to install this calendar skill, run the following command:
+1. On your computer, prepare your skill folder. To try the example, create a folder named `grocery-aisles` and save <a :href="withBase('/examples/openclaw/grocery-aisles/SKILL.md.txt')" download="SKILL.md">SKILL.md</a> directly inside it.
+2. Open Files from Launchpad and go to **Data** > **openclaw** > **agent** > **live** > **workspace** > **skills**. If the `skills` folder doesn't exist, create it under `workspace` and open it.
+3. Drag the entire skill folder from your computer into Files. For this example, you should see `grocery-aisles/SKILL.md` inside `skills`.
+4. In **OpenClaw CLI (SSH)**, run the following command to check that the skill is **Ready** and **Visible to model** is `yes`. Replace `grocery-aisles` with the name of your skill if you uploaded your own.
 
-    ```bash
-    openclaw skills install caldav-calendar
-    ```
+   ```bash
+   openclaw skills info grocery-aisles
+   ```
 
-    The terminal displays a security audit report for the skill.
+## Use a skill in chat
 
-5. Review the security audit results, and then type `y` and press **Enter** to proceed.
-6. Wait for the terminal to indicate that the skill is installed, and then verify by running the following command:
+OpenClaw can select a skill based on your request. You can describe what you need without naming the skill.
 
-    ```bash
-    openclaw skills list
-    ```
+1. Open **OpenClaw** from Launchpad and click **New session**.
+2. Describe your task. Try the example for the skill you installed.
 
-    The status of **caldav-calendar** is **ready**, indicating the installation is successful.
+   - For `meeting-notes-to-actions`, ask for a recap of the picnic planning meeting.
 
-7. Open the **Control UI**, click the user account in the lower left, and then select **Settings**.
-8. Select **Agents** from the left sidebar, and then click the **Skills** tab.
-9. Search the skill you just installed, and you will see it is enabled.
+     ```text
+     Can you turn these meeting notes into a short recap for our picnic team?
 
-### Upload skills
+     We agreed on Saturday at noon in Riverside Park. Maya will book the
+     picnic tables by Tuesday. Ben will order lunch by Friday. We still
+     need a rain plan. Someone suggested the community center, but we
+     haven't decided yet.
+     ```
 
-1. Open the Files app from the Launchpad, and then go to **Data** > **clawdbot** > **config**.
-2. Create a new folder named `skills`.
-3. Upload your skill package, such as an extracted zip file, into this `skills` folder.
-4. Install required package dependencies if any are missing.
+   - For `grocery-aisles`, ask OpenClaw to organize your shopping list.
 
-## Install missing dependencies
+     ```text
+     Can you organize my grocery list so I don't have to keep walking
+     back and forth at the supermarket?
 
-If a skill is blocked or unusable, you need to identify and install its missing dependencies.
+     Ice cream, 2 apples, dish soap, a loaf of bread, yogurt, a bag
+     of rice, 3 more apples, and frozen peas.
+     ```
 
-1. Open the OpenClaw CLI and run the following command:
+3. Look for `Read skill` followed by the skill name in the chat to see which skill OpenClaw used.
+4. Review the reply. In the meeting recap, the rain plan should still be an open question. In the shopping list, look for a single entry for five apples and a separate section for frozen items at the end.
 
-    ```bash
-    openclaw skills check
-    ```
-    
-    The terminal lists all unavailable skills and shows their missing requirements in parentheses.
+## Review and update plugin settings
 
-2. Use `npm` or `brew` to install the dependency manually. For detailed information about the installation requirements, see the `skills.md` file.
+If a service moves to a new address or you replace an API key, update the plugin so OpenClaw can reconnect. The following example shows how to change the address of a SearXNG instance you already use for web search.
 
-    - Example: The `gh-issues` skill requires `gh` to be installed. 
-    - Run the following command to install it:
-        ```bash
-        npm i -g gh
-        ```
-3. When the installation of missing components is completed, restart the OpenClaw container for the changes to take effect:
+1. In **OpenClaw CLI (SSH)**, list the plugins.
 
-    a. Open Control Hub from the Launchpad.
-    
-    b. Click **clawdbot** under **Deployments**, and then click **Restart**.
+   ```bash
+   openclaw plugins list
+   ```
 
-4. Verify the installation:
+2. Find the plugin by its **ID**, such as `searxng`, and check its **Status** to see whether it's enabled.
+3. Open the plugin configuration wizard.
 
-    a. Open the Control UI, click the user account in the lower left, and then select **Settings**.
-    
-    b. Select **Agents** from the left sidebar, and then click the **Skills** tab. 
-    
-    c. Search the skill. It should now be tagged with **eligible**. 
-    
-    d. Configure required API keys if any are required, and then the agent will be able to use the skill.
+   ```bash
+   openclaw configure --section plugins
+   ```
 
-## Install plugins
-
-1. In the OpenClaw CLI, check the list of compatible plugins by entering the following command:
-
-    ```bash
-    openclaw plugins list
-    ```
-
-2. Find the target plugin name in the **Name** column, and then install it by entering the following command:
-
-    ```bash
-    openclaw plugins install {Name}
-    ```
-    For example, to install LLM Task, enter the following command:
-
-    ```bash
-    openclaw plugins install @openclaw/llm-task
-    ```
-
-    :::warning Blocked plugin installation
-    If your installation fails with a `Plugin "{Name}" installation blocked` error, you can bypass this security restriction by appending `--dangerously-force-unsafe-install` to your command. Only bypass this protection if you are certain the plugin is safe and comes from a trusted source.
-    
-    For example:
-    ```bash
-    openclaw plugins install @openclaw/nextcloud-talk --dangerously-force-unsafe-install
-    ```
-    :::
-
-3. When the installation is completed, restart the gateway to load the new plugin.
-4. Verify by checking the plugin status:
-
-    ```bash
-    openclaw plugins list
-    ```
-
-    Now the status of the plugin is **enabled**.
-
-5. Open the Control UI, click the user account in the lower left, and then select **Settings**.
-6. Select **Automation** from the left sidebar, and then click the **Plugins** tab.
-7. Find **LLM Task** and click it to expand its panel:
-
-    - If it is enabled, turn off the toggle switch, and then turn it on again to force the system to explicitly save the configuration.
-    - If it is disabled, turn on the toggle switch.
-
-    The system validates the config and applies the change automatically.
-
-    :::tip Manual restart
-    If you need to restart OpenClaw manually, do not use the OpenClaw CLI. Use one of the following methods:
-    - **Restart the app from Settings or Market**:
-        - Open **Settings**, go to **Applications** > **OpenClaw**, click **Stop**, and then click **Resume**.
-        - Open **Market**, go to **My Olares**, find **OpenClaw**, click <i class="material-symbols-outlined">keyboard_arrow_down</i> next to the operation button, select **Stop**, and then select **Resume**.
-    - **Restart the container**: Open **Control Hub**, click `clawdbot` under **Deployments**, and then click **Restart**.
-    :::
+4. At **Select plugin to configure**, type part of the plugin name, select the plugin, and press **Enter**. For SearXNG, select `@openclaw/searxng-plugin`.
+5. Follow the prompts to update the connection settings. For SearXNG, [copy the new endpoint](openclaw-web-access.md#get-the-searxng-endpoint) and paste it in place of the current **SearXNG Base URL**.

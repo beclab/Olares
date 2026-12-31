@@ -12,6 +12,10 @@ doc_updated: "2026-05-28"
 
 # Integrate OpenClaw with WhatsApp
 
+:::info
+This guide covers **OpenClaw (Legacy)** with chart 1.x.x or 2.x.x. For the new OpenClaw (chart 3.x.x), see [Run OpenClaw on Olares](openclaw.md).
+:::
+
 Connect your OpenClaw agent to WhatsApp to interact with it remotely.
 
 Choose one of the following account setups to get started:
@@ -129,5 +133,5 @@ To fully disconnect WhatsApp from OpenClaw, you must remove the configuration fr
 
 ## Next steps
 
-- [Optional: Enable web search](openclaw-web-access.md)
-- [Manage skills and plugins](openclaw-skills.md)
+- [Optional: Enable web search](openclaw-legacy/openclaw-web-access.md)
+- [Manage skills and plugins](openclaw-legacy/openclaw-skills.md)

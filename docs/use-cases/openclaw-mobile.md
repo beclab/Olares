@@ -15,7 +15,7 @@ Use the OpenClaw mobile app to chat with the agent running on Olares. Pair the p
 
 ## Prerequisites
 
-- Complete [OpenClaw setup](openclaw.md) on Olares, including configuring a model for chat.
+- Complete [OpenClaw (Legacy) setup](openclaw-legacy/openclaw.md) on Olares, including configuring a model for chat.
 - Install LarePass on the phone and sign in with the Olares account that owns this OpenClaw instance.
 - Upgrade OpenClaw to Chart version **1.0.47 or later**.
 

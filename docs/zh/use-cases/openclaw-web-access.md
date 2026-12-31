@@ -1,84 +1,72 @@
 ---
 outline: [2, 3]
-description: 学习如何在 OpenClaw 中启用 SearXNG 网页搜索，让 AI 助手获取实时互联网信息。
+title: 在 OpenClaw 中启用网页搜索
+description: 将 OpenClaw 连接到 Olares 上的 SearXNG，搜索最新信息并在对话中核对来源。
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenClaw, OpenClaw 教程, OpenClaw 学习, OpenClaw 网页搜索
-app_version: "1.0.36"
-doc_version: "2.5"
-doc_updated: "2026-11-18"
+      content: Olares, OpenClaw, 网页搜索, SearXNG, web_search, web_fetch
+app_version: "3.0.5"
+doc_version: "1.0"
+doc_updated: "2026-12-31"
 ---
 
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/openclaw-web-access.md)为准。
 :::
 
-# 可选：在 OpenClaw 中启用网页搜索
+# 在 OpenClaw 中启用网页搜索
 
-默认情况下，OpenClaw 仅使用训练数据回答问题，无法获取时事新闻、实时资讯或在线网页内容。如需让助手具备联网搜索能力，可以为其接入网页搜索服务。
-
-本指南以 SearXNG 为例。这是一款注重隐私的元搜索引擎，能够聚合多个来源的搜索结果，且不会追踪用户。你可以从 Olares 应用市场安装自托管的 SearXNG 实例。
+启用网页搜索后，OpenClaw 可以查找最新信息，并在回复中附上来源链接。本文使用 SearXNG，这项搜索服务可以在 Olares 上运行，无需 API 密钥。
 
 ## 学习目标
 
-在本指南中，你将学习如何：
-- 从 Olares 应用市场安装 SearXNG。
-- 获取 SearXNG 的 Endpoint。
-- 配置 OpenClaw 使用 SearXNG 进行网页搜索并获取搜索结果。
-- 验证网页搜索工具是否正常工作。
+- 将 OpenClaw 连接到 SearXNG，启用网页搜索。
+- 确认 OpenClaw 使用了网页搜索，并核对信息来源。
 
-## 步骤 1：安装 SearXNG
+## 前提条件
 
-从应用市场安装 SearXNG。
+- Olares 1.12.8 或更高版本。
+- 已安装 [OpenClaw](openclaw.md#安装-openclaw)，并能使用支持工具调用的模型[在浏览器中对话](openclaw.md#与-openclaw-对话)。
 
-1. 打开应用市场，搜索 "SearXNG"。
+## 获取 SearXNG 端点地址
 
-   ![SearXNG](/images/zh/manual/use-cases/searxng.png#bordered)
+OpenClaw 需要通过端点地址连接 Olares 设备上的 SearXNG。如果已经安装了 SearXNG，可以跳过第 1 步。
 
-2. 点击**获取**，然后点击**安装**。等待安装完成。
+1. 以管理员身份打开应用市场，搜索“SearXNG”，点击**获取**，再点击**安装**，等待安装完成。
+2. 打开 Olares 设置，进入**应用** > **SearXNG** > **入口** > **SearXNG**，复制 **Endpoint** 下的 HTTPS 地址。
 
-## 步骤 2：获取 SearXNG Endpoint
+## 将 OpenClaw 连接到 SearXNG
 
-OpenClaw 需要使用 SearXNG Endpoint 连接其搜索服务。
+在 OpenClaw 配置向导中选择 SearXNG 作为搜索服务，并填入刚才复制的地址。
 
-1. 前往 Olares **设置** > **应用** > **SearXNG** > **入口**。
-2. 选择 **SearXNG**，然后复制 **Endpoint** URL。
-
-## 步骤 3：连接 OpenClaw 与 SearXNG
-
-将 OpenClaw 连接到 SearXNG。
-
-1. 打开 OpenClaw CLI。
-2. 运行以下命令启动配置向导：
+1. 从启动台打开 **OpenClaw CLI (SSH)**。
+2. 运行以下命令配置网页工具。
 
    ```bash
    openclaw configure --section web
    ```
 
-3. 按如下方式配置：
+3. 按下表完成设置。每次选择或输入后，按回车确认。
 
-   | 设置 | 选项 |
-   |:---------|:-------|
-   | <nobr>Enable the web_search tool</nobr> | 是 |
-   | <nobr>Search provider</nobr> | SearXNG Search |
-   | <nobr>SearXNG Base URL</nobr> | 粘贴步骤 2 中复制的 SearXNG Endpoint URL。 |
-   | <nobr>Install SearXNG plugin</nobr> | 从 npm 下载（@openclaw/searxng-plugin） |
-   | Enable the web_fetch tool (keyless HTTP fetch) | 是 |
+   | 提示 | 操作 |
+   | :--- | :--- |
+   | **Enable the web_search tool?** | 选择 **Yes**。 |
+   | **Search provider** | 输入 `searx`，找到并选择 **SearXNG Search**。 |
+   | **SearXNG Base URL** | 粘贴刚才复制的端点地址。 |
+   | **Install SearXNG plugin?** | 选择 **Download from npm (@openclaw/searxng-plugin)**，等待出现 **Installed SearXNG plugin**。 |
+   | **Enable the web_fetch tool?** | 选择 **Yes**，允许 OpenClaw 直接读取指定网页。 |
 
-## 步骤 4：验证网页搜索
+## 验证网页搜索
 
-测试助手是否能够从互联网获取实时信息。
+OpenClaw 即使不通过 SearXNG 也能直接读取网页。要确认搜索服务已接通，需要查看 OpenClaw 实际调用了哪个工具。
 
-1. 打开 Control UI，与助手开始对话。
-2. 提出一个需要最新信息的问题。例如：
+1. 从启动台打开 **OpenClaw**，点击 **New session**。
+2. 让 OpenClaw 搜索网页，并附上来源链接。例如：
 
    ```text
-   Tell me the latest top 3 news on this web page
-   https://news.ycombinator.com/newest using your web search tool
+   帮我上网查一下 Firefox 桌面版最新的稳定版本。
+   版本号是多少？什么时候发布的？请附上 Mozilla 的发行说明链接。
    ```
-3. 检查回复。如助手返回了最新信息，说明网页搜索集成已正常工作。
 
-:::tip 全文检索
-SearXNG 仅返回标题、URL 和摘要，不会返回完整页面内容。获取完整文本可能受反爬取机制限制。如需让助手读取网页完整内容，建议使用在线网页服务。推荐 Firecrawl 和 Tavily，二者可返回完整文本或答案摘要，并提供免费搜索额度。
-:::
+3. 在对话中确认 OpenClaw 调用了 `web_search`，再打开链接核对版本号和发布日期。

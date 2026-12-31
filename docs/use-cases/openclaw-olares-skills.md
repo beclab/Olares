@@ -1,86 +1,68 @@
 ---
 outline: [2, 3]
-description: Use the Olares CLI skills in OpenClaw so your agent can manage files and apps on your Olares device.
+title: Manage Olares with OpenClaw
+description: Authorize OpenClaw to manage your Olares device, check app memory usage in chat, and revoke access to your account.
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenClaw, Olares CLI skills, ClawHub, agent
-app_version: "1.0.17"
-doc_version: "1.1"
-doc_updated: "2026-07-31"
+      content: Olares, OpenClaw, Olares CLI, Olares skills, device management, memory usage
+app_version: "3.0.5"
+doc_version: "1.0"
+doc_updated: "2026-12-31"
 ---
 
-# Manage Olares with your OpenClaw agent
+# Manage Olares with OpenClaw
 
-OpenClaw comes with Olares CLI [Agent Skills](/developer/cli-agent-skills.md) built in, so your agent can manage files and applications on your Olares device out of the box. For example, ask it to list files, read logs, or install apps from Olares Market.
+You can manage your Olares device directly in chat. OpenClaw uses the built-in Olares skills and Olares CLI to carry out your requests, such as managing files, checking app status, or monitoring resource usage.
 
 ## Learning objectives
 
-In this guide, you will learn how to:
-- Authenticate the Olares CLI with your Olares ID.
-- Chat with your agent in natural language to perform actions on your Olares device, such as installing apps from Market.
+- Authorize OpenClaw to manage your Olares device.
+- Revoke access when you no longer need it.
 
 ## Prerequisites
 
-- OpenClaw installed and running on Olares.
-- Your Olares ID and login password.
+- Olares 1.12.8 or later.
+- [OpenClaw](openclaw.md#install-openclaw) installed and ready for [browser chat](openclaw.md#chat-with-openclaw) with a model that supports tool calls.
+- Your Olares ID and password.
 
-## Step 1: Authenticate with the Olares CLI
+## Authorize OpenClaw to manage Olares
 
-Before your agent can run Olares CLI Agent Skills on your behalf, authenticate the Olares CLI with your Olares ID.
+You can chat with OpenClaw without signing in to Olares CLI. To let OpenClaw manage your device, sign in from its terminal. You stay signed in when OpenClaw restarts.
 
-1. Open the OpenClaw CLI from the Launchpad.
-2. Run the following command to confirm that both `olares-cli` and its skills are properly installed and enabled:
-
-   ```bash
-   olares-cli -v
-   ```
-
-   Example output:
-
-   ```
-   olares-cli version 1.12.6
-   Git commit: d30eca705df2fb614bf2bbea95daa2e6998adeeb
-   Build time: 2026-07-06T06:33:00Z
-   ```
-
-3. Run the following command to log in to your Olares account. Replace `<your-olares-id>` with your actual Olares ID.
-
-   ```bash
-   olares-cli profile login --olares-id <your-olares-id>
-   ```
-
-   Example:
+1. Open **OpenClaw CLI (SSH)** from Launchpad.
+2. Log in using the following command. Replace `laresprime@olares.com` with your Olares ID.
 
    ```bash
    olares-cli profile login --olares-id laresprime@olares.com
    ```
 
-4. When prompted, enter your Olares login password. The password is hidden as you type.
-5. If two-factor authentication is enabled on your Olares, the CLI prompts you for a two-factor code for this Olares ID. Enter the 6-digit code from LarePass, and then press **Enter**.
-6. Run the following command to verify that the profile is created and logged in:
+   :::warning
+   OpenClaw and scripts in its sandbox can use your account's permissions. Sign in with an account that has only the permissions needed for your tasks.
+   :::
+
+3. Enter your password in the terminal. If prompted, enter your verification code there too.
+4. Run the following command and verify that the Olares ID and role match the account you want OpenClaw to use.
 
    ```bash
-   olares-cli profile list
+   olares-cli profile whoami
    ```
 
-   Example output (`*` marks the current profile):
+5. Open **OpenClaw** from Launchpad, click **New session**, and tell OpenClaw what you need. For example, you can ask which apps are using the most memory.
 
    ```text
-      NAME                   OLARES-ID              STATUS     VERSION
-   *  laresprime@olares.com  laresprime@olares.com  logged-in  1.12.6
+   Which apps are running on my Olares device right now, and how much
+   memory is each one using? List them from highest to lowest.
    ```
 
-## Step 2: Direct your agent to execute tasks
+## Revoke OpenClaw's access to your Olares account
 
-Open the Control UI,  start a new session, and send your request to the agent in natural language.
+In **OpenClaw CLI (SSH)**, run the following command to remove the profile and its stored token from the sandbox. Replace `laresprime@olares.com` with the Olares ID you used to log in.
 
-For example, ask it to install an app from Olares Market:
-
-```text
-Install Firefox from Olares Market and tell me when it is ready
+```bash
+olares-cli profile remove laresprime@olares.com
 ```
 
 ## Learn more
 
-- [Manage skills and plugins](openclaw-skills.md): Install and manage other OpenClaw skills.
+- [Olares CLI overview](../developer/cli-overview.md): Learn how AI agents can manage your Olares device.
