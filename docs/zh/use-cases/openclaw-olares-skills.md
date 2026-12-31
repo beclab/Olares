@@ -6,7 +6,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, Olares CLI, Olares 技能, 设备管理, 内存占用, 账号授权
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.0"
 doc_updated: "2026-12-31"
 ---

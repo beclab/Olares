@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, OpenClaw (Legacy), Lares, Olares CLI, data migration, chat history, backup, rollback
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.0"
 doc_updated: "2026-12-31"
 ---
@@ -26,10 +26,10 @@ The two apps store their data separately. Migrate your data to continue using yo
 
 - Olares 1.12.8 or later.
 - The legacy app contains the data you want to migrate and has a chat history. In Market, check **Chart version** on the app's details page. **OpenClaw (Legacy)** uses chart 2.x.x. Earlier releases (chart 1.x.x) might still appear as **OpenClaw**.
-- You've [installed the new OpenClaw](openclaw.md#install-openclaw) (chart 3.x.x) and opened it at least once.
+- You've [installed the new OpenClaw](openclaw.md#install-openclaw) (chart 3.x.x) and opened it at least once. Before migrating, update the new OpenClaw app to the latest version.
 - Both apps are installed on the same Olares device. Clones aren't supported.
 - Your Olares account can manage both apps and access their files and settings.
-- The legacy app's `Data/clawdbot/config/` folder contains no more than 20,000 files and folders in total and is no larger than 1 GiB both before and after compression.
+- The ZIP archive of the legacy app's `Data/clawdbot/config/` folder must be no larger than 5 GiB. The new app skips dependency caches during import, but they still count toward the ZIP size if included. The new app can import up to 100,000 files totaling no more than 5 GiB after extraction. Leave extra space for extraction and the rollback copy.
 
 ## Prepare for migration
 
@@ -99,7 +99,7 @@ Both methods show a preview first with the source and destination apps. Review t
    python3 migrate.py openclaw status
    ```
 
-   For a first migration, look for `Status: FRESH pending: False`. If you see `pending: True`, wait for the previous command to finish. If it stopped unexpectedly, [check the migration status before retrying](#recover-from-an-interrupted-migration).
+   For a first migration, look for `Status: FRESH pending: False`. If you see `pending: True`, wait for the previous command to finish. If the command was interrupted or timed out, [check the migration status](#recover-from-an-interrupted-migration) before proceeding.
 
 4. Run the following command to preview the migration. The tool waits for your confirmation.
 
@@ -138,7 +138,16 @@ After migration, the new app starts and the legacy app stays stopped to avoid du
 
 1. In Market, open **My Olares** and check that the new app is running and the legacy app is stopped.
 2. In Files, open `Data/openclaw/migration/result.json`. Check the session count (`session_nodes`) and event count (`transcript_events`) under `history`. Look under `review` for conflicts, missing permissions, or settings that need attention.
-3. Open the new OpenClaw app and check the features you normally use, such as chat, file access, memory, and custom skills.
+3. In the new OpenClaw app, open a familiar chat from the legacy app and send a test message without sensitive information. Check the features you normally use, such as file access, memory, and custom skills.
+
+:::details Check attachments in old chats
+If you've already migrated your data, you don't need to migrate again after updating OpenClaw to the latest version.
+
+Open a chat where OpenClaw previously read an attachment and ask it to analyze the file again. If OpenClaw can't read the file, follow these steps.
+
+1. In Files, open `Data/openclaw/agent/live/workspace/` and find the file in a folder whose name starts with `imported-attachments`.
+2. In the same chat, send the file path relative to the workspace, such as `imported-attachments/report.pdf`. Use the exact folder name shown in Files, including any suffix.
+:::
 
 :::details Check models, messaging channels, and tools
 - Check that the expected model responds. Compatible provider settings, API keys, and active sessions managed by OpenClaw can transfer. Sign in again if your session expired or you signed in only through an external CLI.
@@ -156,8 +165,13 @@ If the migration doesn't finish, check the migration status to determine what to
 Ask Lares to check the migration status or run `python3 migrate.py openclaw status` in the migration tool's `scripts` folder.
 
 - **The migration stopped during the initial checks.** No data was transferred. If you use Olares CLI, you may see `Stopped during preflight` in the terminal. Check your account permissions, app versions and sources, the script's SHA-256 checksum, and the legacy chat database.
-- **The migration was interrupted during data transfer.** Don't uninstall either app or delete any migration files until the issue is resolved. Check your network connection, available storage, and both apps' status in Market. Retry only after the previous attempt has ended and you've resolved the issue.
-- **The migration was rejected or the receipt didn't match.** If you see `REJECTED` or `Receipt mismatch`, stop retrying and keep all migration files. A receipt mismatch means the migration script couldn't verify that the result belongs to this migration. Contact support and share only the failed step and status. Keep archives, keys, and full logs private.
+- **The migration was interrupted or timed out.** The new app may still be importing data. Keep both apps and all migration files. Check your network connection, available storage, and both apps' status in Market. Don't start another migration while the first one is running.
+  - If you see `IMPORTED` with `pending: False`, [check your data in the new app](#check-your-data-in-openclaw).
+  - If you see `IMPORTED` with `pending: True`, wait for the previous command to finish and the new app to finish starting. Check the status again. If it still shows `IMPORTED` with `pending: True`, run the same migration command again to verify the receipt and finish cleanup. This won't import the data again.
+- **The new app rejected the import (`REJECTED`).** Open `Data/openclaw/migration/result.json` in Files. If you see `previousFailure: native`, check `failedReason` first. If validation fails, the new app tries to restore its pre-migration data. A successful restore doesn't mean the migration succeeded.
+
+  If the new app rejected the import before switching to the imported data, fix the reported problem, then upgrade the new app or restart it once. Check the status again. The app won't retry automatically. Only when you see `FRESH` with `pending: False` should you back up both apps again, then start and confirm a new migration with Lares or Olares CLI.
+- **The import is rejected again or you see `Receipt mismatch`.** Stop retrying and keep all migration files. A receipt mismatch means the migration script couldn't verify that the result belongs to this migration. Contact support and share only the failed step and status. Keep archives, keys, and full logs private.
 
 ## Switch back or roll back
 

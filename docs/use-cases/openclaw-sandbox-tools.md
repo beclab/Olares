@@ -6,7 +6,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, SSH sandbox, tool permissions, PDF, skills, dependencies
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.0"
 doc_updated: "2026-12-31"
 ---

@@ -6,7 +6,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, 文件分析, 上传, 下载, 外部存储, CSV, 文件访问权限
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.0"
 doc_updated: "2026-12-31"
 ---
@@ -49,10 +49,10 @@ OpenClaw 可以回答有关文件内容的问题、总结要点或分析数据�
    需要多少份素餐和多少份不含乳制品的餐食？
    只统计已确认参加的家庭。
 
-   /home/sandbox/workspace/exchange/picnic-rsvp.csv
+   exchange/picnic-rsvp.csv
    ```
 
-5. 在对话中查看结果。如果 OpenClaw 仍在处理任务时显示 `Couldn't read`，请等待最终回复。OpenClaw 可能会尝试用其他方式读取文件。
+5. 在对话中查看结果。
 
 6. 继续提问，查看各家的订餐明细，了解还有哪些家庭没有回复。
 
@@ -73,7 +73,7 @@ OpenClaw 可以回答有关文件内容的问题、总结要点或分析数据�
 
 8. 文件保存后，打开 **Attachments**，在 **Retrieve a generated file** 下只输入文件名，例如 `picnic-meals.csv`，点击 **Download**。
 
-同一个 OpenClaw 实例中的所有对话都能访问 `/home/sandbox/workspace/exchange/` 下的文件。要在其他对话中使用已上传或生成的文件，点击 **New session**，在消息中附上文件路径即可。
+同一个 OpenClaw 实例中的所有对话都能访问 `exchange/` 下的文件。要在其他对话中使用已上传或生成的文件，点击 **New session**，在消息中附上文件路径即可。
 
 ## 访问 Olares 上已有的文件
 

@@ -6,7 +6,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, 网页搜索, SearXNG, web_search, web_fetch
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.0"
 doc_updated: "2026-12-31"
 ---

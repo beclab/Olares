@@ -6,7 +6,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, 个人 AI 助手, Olares Router, 浏览器对话, 个性化设置, 记忆
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.0"
 doc_updated: "2026-12-31"
 ---

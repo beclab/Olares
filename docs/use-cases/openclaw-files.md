@@ -6,7 +6,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, file analysis, file upload, CSV, download, external storage, file permissions
-app_version: "3.0.2"
+app_version: "3.0.5"
 doc_version: "1.0"
 doc_updated: "2026-12-31"
 ---
@@ -45,10 +45,10 @@ Use your own file or download <a :href="withBase('/examples/openclaw/picnic-rsvp
    are coming, and how many vegetarian and dairy-free meals do we need?
    Only count families who said yes.
 
-   /home/sandbox/workspace/exchange/picnic-rsvp.csv
+   exchange/picnic-rsvp.csv
    ```
 
-5. Review the results in the chat. If you see `Couldn't read` while OpenClaw is still working, wait for the final reply. OpenClaw might try another way to read the file.
+5. Review the results in the chat.
 
 6. Ask a follow-up question to see the breakdown by family and find out who still needs to reply.
 
@@ -71,7 +71,7 @@ Use your own file or download <a :href="withBase('/examples/openclaw/picnic-rsvp
 
 8. Once OpenClaw saves the file, open **Attachments**. Under **Retrieve a generated file**, enter just the file name, such as `picnic-meals.csv`, and click **Download**.
 
-All chats in the same OpenClaw instance share the files in `/home/sandbox/workspace/exchange/`. To reuse an uploaded or generated file, click **New session** and include its path in your message.
+All chats in the same OpenClaw instance share the files in `exchange/`. To reuse an uploaded or generated file, click **New session** and include its path in your message.
 
 ## Access local files on Olares
 
