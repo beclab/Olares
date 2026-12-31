@@ -12,6 +12,10 @@ doc_updated: "2026-08-11"
 
 # Enable the OpenClaw sandbox
 
+:::info
+This guide covers **OpenClaw (Legacy)** with chart 1.x.x or 2.x.x. The new OpenClaw (chart 3.x.x) uses an SSH sandbox by default. See [Manage sandbox tools in OpenClaw](openclaw-sandbox-tools.md).
+:::
+
 By default, OpenClaw executes commands and code directly within its primary container. While this is generally safe for everyday tasks, granting your agent the ability to run arbitrary code or install external dependencies carries inherent risks. 
 
 To maximize security and isolate potentially dangerous operations, you can enable the OpenClaw sandbox. The sandbox provides an isolated, disposable environment specifically for code execution, ensuring your core system remains protected at all times.

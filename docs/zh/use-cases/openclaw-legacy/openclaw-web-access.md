@@ -16,6 +16,10 @@ doc_updated: "2026-11-18"
 
 # 可选：在 OpenClaw 中启用网页搜索
 
+:::info
+本文适用于 **OpenClaw (Legacy)**（chart 1.x.x 或 2.x.x）。如果你使用的是新版 OpenClaw（chart 3.x.x），请参阅[在 OpenClaw 中启用网页搜索](../openclaw-web-access.md)。
+:::
+
 默认情况下，OpenClaw 仅使用训练数据回答问题，无法获取时事新闻、实时资讯或在线网页内容。如需让助手具备联网搜索能力，可以为其接入网页搜索服务。
 
 本指南以 SearXNG 为例。这是一款注重隐私的元搜索引擎，能够聚合多个来源的搜索结果，且不会追踪用户。你可以从 Olares 应用市场安装自托管的 SearXNG 实例。

@@ -16,6 +16,10 @@ doc_updated: "2026-08-11"
 
 # 启用 OpenClaw 沙盒
 
+:::info
+本文适用于 **OpenClaw (Legacy)**（chart 1.x.x 或 2.x.x）。新版 OpenClaw（chart 3.x.x）默认启用 SSH 沙盒，详见[管理 OpenClaw 沙盒工具](openclaw-sandbox-tools.md)。
+:::
+
 默认情况下，OpenClaw 在其主容器内直接执行命令和代码。虽然这对于日常任务通常是安全的，但赋予智能体运行任意代码或安装外部依赖的能力仍存在固有风险。
 
 为了最大程度地提升安全性并隔离潜在的危险操作，你可以启用 OpenClaw 沙盒。沙盒提供了一个专门用于代码执行的隔离的、临时的环境，确保你的核心系统始终受到保护。

@@ -12,6 +12,10 @@ doc_updated: "2026-07-31"
 
 # Manage Olares with your OpenClaw agent
 
+:::info
+This guide covers **OpenClaw (Legacy)** with chart 1.x.x or 2.x.x. For the new OpenClaw (chart 3.x.x), see [Manage Olares with OpenClaw](../openclaw-olares-skills.md).
+:::
+
 OpenClaw comes with Olares CLI [Agent Skills](/developer/cli-agent-skills.md) built in, so your agent can manage files and applications on your Olares device out of the box. For example, ask it to list files, read logs, or install apps from Olares Market.
 
 ## Learning objectives

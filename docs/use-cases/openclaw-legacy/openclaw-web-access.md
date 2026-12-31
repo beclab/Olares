@@ -12,6 +12,10 @@ doc_updated: "2026-11-18"
 
 # Optional: Enable web search in OpenClaw
 
+:::info
+This guide covers **OpenClaw (Legacy)** with chart 1.x.x or 2.x.x. For the new OpenClaw (chart 3.x.x), see [Enable web search in OpenClaw](../openclaw-web-access.md).
+:::
+
 By default, OpenClaw answers questions using only its training data. It cannot access current events, real-time news, or live web content. To give your agent internet access, connect it to a web search provider.
 
 This guide uses SearXNG, a privacy-focused meta-search engine that aggregates results from multiple sources without tracking users. You can install SearXNG as a self-hosted instance from the Olares Market.

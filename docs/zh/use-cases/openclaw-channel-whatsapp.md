@@ -16,6 +16,10 @@ doc_updated: "2026-06-09"
 
 # 将 OpenClaw 与 WhatsApp 集成
 
+:::info
+本文适用于 **OpenClaw (Legacy)**（chart 1.x.x 或 2.x.x）。如果你使用的是新版 OpenClaw（chart 3.x.x），请参阅[在 Olares 上使用 OpenClaw](openclaw.md)。
+:::
+
 将 OpenClaw 智能体连接到 WhatsApp，实现远程交互。
 
 选择以下任一账号设置方式开始：

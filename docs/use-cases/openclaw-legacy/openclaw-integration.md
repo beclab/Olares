@@ -12,6 +12,10 @@ doc_updated: "2026-09-04"
 
 # Integrate OpenClaw with Discord
 
+:::info
+This guide covers **OpenClaw (Legacy)** with chart 1.x.x or 2.x.x. For the new OpenClaw (chart 3.x.x), see [Connect OpenClaw to Discord](../openclaw-integration.md).
+:::
+
 Connect your agent to a Discord bot to chat with it remotely.
 
 ## Learning objectives

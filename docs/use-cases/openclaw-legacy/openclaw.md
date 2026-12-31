@@ -53,7 +53,7 @@ If you are upgrading an existing OpenClaw installation, review the version-speci
 
 ## Install OpenClaw
 
-1. From the Olares Market, search for "OpenClaw".
+1. Open Market, search for "OpenClaw", and select **OpenClaw (Legacy)**.
 
     ![Search for OpenClaw from Market](/images/manual/use-cases/find-openclaw1.png#bordered){width=90%}
 

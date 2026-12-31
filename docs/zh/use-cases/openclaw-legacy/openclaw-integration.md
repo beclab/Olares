@@ -16,6 +16,10 @@ doc_updated: "2026-08-03"
 
 # 将 OpenClaw 与 Discord 集成
 
+:::info
+本文适用于 **OpenClaw (Legacy)**（chart 1.x.x 或 2.x.x）。如果你使用的是新版 OpenClaw（chart 3.x.x），请参阅[将 OpenClaw 接入 Discord](../openclaw-integration.md)。
+:::
+
 将 OpenClaw 智能体连接到 Discord 机器人，实现远程对话。
 
 ## 学习目标

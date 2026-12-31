@@ -12,6 +12,10 @@ doc_updated: "2026-09-04"
 
 # Manage OpenClaw skills and plugins
 
+:::info
+This guide covers **OpenClaw (Legacy)** with chart 1.x.x or 2.x.x. For the new OpenClaw (chart 3.x.x), see [Manage skills and plugins in OpenClaw](../openclaw-skills.md).
+:::
+
 OpenClaw can be extended using skills and plugins:
 - Skills add new capabilities to the AI. For example, managing Model Context Protocol servers.
 - Plugins extend the system to support additional channels or community features. For example, adding iMessage via BlueBubbles.

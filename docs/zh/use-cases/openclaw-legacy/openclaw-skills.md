@@ -16,6 +16,10 @@ doc_updated: "2026-09-04"
 
 # 管理 OpenClaw 技能和插件
 
+:::info
+本文适用于 **OpenClaw (Legacy)**（chart 1.x.x 或 2.x.x）。如果你使用的是新版 OpenClaw（chart 3.x.x），请参阅[管理 OpenClaw 技能和插件](../openclaw-skills.md)。
+:::
+
 OpenClaw 可以通过技能和插件进行扩展：
 - 技能为 AI 添加新能力。例如，管理模型上下文协议（MCP）服务器。
 - 插件可扩展系统以支持额外的通道或社区功能。例如，通过 BlueBubbles 添加 iMessage。

@@ -12,6 +12,10 @@ doc_updated: "2026-09-04"
 
 # Upgrade OpenClaw
 
+:::info
+This guide covers **OpenClaw (Legacy)** with chart 1.x.x or 2.x.x. To switch to the new OpenClaw (chart 3.x.x), see [Migrate data from OpenClaw (Legacy)](openclaw-migration.md).
+:::
+
 Before upgrading an existing OpenClaw installation, review the version-specific changes and troubleshooting steps on this page to ensure a smooth transition.
 
 ## Upgrade to v2026.9.1

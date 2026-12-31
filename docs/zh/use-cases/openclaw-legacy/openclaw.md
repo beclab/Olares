@@ -57,7 +57,7 @@ OpenClaw 是一款专为本地设备设计的个人 AI 助手。它可以直接�
 
 ## 安装 OpenClaw
 
-1. 在 Olares Market 中搜索 "OpenClaw"。
+1. 打开应用市场，搜索“OpenClaw”，选择 **OpenClaw (Legacy)**。
 
     ![在应用市场中搜索 OpenClaw](/images/zh/manual/use-cases/find-openclaw1.png#bordered){width=90%}
 
