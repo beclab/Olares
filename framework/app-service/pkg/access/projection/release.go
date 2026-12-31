@@ -30,8 +30,7 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 		var list unstructured.UnstructuredList
 		list.SetAPIVersion(access.Group + "/" + access.Version)
 		list.SetKind(kind + "List")
-		if err := w.declarations.List(ctx, &list, client.InNamespace(access.Namespace),
-			client.MatchingLabels{"app.kubernetes.io/managed-by": "Helm"}); err != nil {
+		if err := w.declarations.List(ctx, &list, client.InNamespace(access.Namespace)); err != nil {
 			return access.InventoryError(kind+" list", err)
 		}
 		for n := range list.Items {

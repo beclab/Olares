@@ -29,7 +29,7 @@ func (app Application) review(executor types.UID) (map[string]any, error) {
 // Every requested capability must explicitly allow the registered instance.
 // An omitted allow-list permits review only, even in an otherwise eligible batch.
 func (app Application) autoEligible() bool {
-	if app.Set == nil || app.Request == nil || app.Source.NamespaceType != "" {
+	if app.Set == nil || app.Request == nil || app.Source.NamespaceType != "" && app.Source.NamespaceType != "Platform" && !(Standalone(app.Request) && app.Source.NamespaceType == "UserSpace") {
 		return false
 	}
 	defs, err := capabilityIndex(app.Set)
@@ -37,7 +37,7 @@ func (app Application) autoEligible() bool {
 	if err != nil || e != nil || len(names) == 0 {
 		return false
 	}
-	src := sourceRule{kind: "AppInstance", namespace: app.Source.Namespace, application: app.Source.Application, account: app.Source.Account}
+	src := app.requestSource()
 	for _, name := range names {
 		c := defs[name]
 		if _, exact := c.sources[src]; !exact {

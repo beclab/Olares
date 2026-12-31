@@ -119,7 +119,7 @@ func (w Worker) targets(ctx context.Context, obj client.Object) []reconcile.Requ
 	case *unstructured.Unstructured:
 		switch o.GetKind() {
 		case "AppCapabilitySet":
-			if helmOwned(o, "os-framework", "os-framework") {
+			if access.Standalone(o) || helmOwned(o, "os-framework", "os-framework") {
 				return one(value(o, "spec", "target", "namespace"))
 			}
 		case "AppAccessRequest", "AppAccessPolicy":

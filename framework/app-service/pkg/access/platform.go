@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -23,6 +24,15 @@ func (i Instance) Digest() string {
 func platformIdentity(ns, app, sa string) bool {
 	return ns == "os-framework" || ns == "os-gateway" && app == "app-gateway" && sa == "app-gateway-proxy" ||
 		ns == "os-protected" && app == "integration-api" && sa == "integration"
+}
+
+// Requests may name an installed platform service. System release
+// policies retain their original allow-list. ResolveApplication verifies
+// network handoff and the destination tenant before resolving the caller.
+func requestPlatform(ns, app, sa string) bool {
+	return sa != "" && sa != "default" && app != "" &&
+		(platformIdentity(ns, app, sa) || strings.HasPrefix(ns, "os-") &&
+			ns != Namespace && ns != "os-mesh" && ns != "os-gateway" && ns != "os-gpu")
 }
 
 var gatewayLabels = labels.Set{
@@ -61,12 +71,11 @@ func GatewayDigest(ctx context.Context, c client.Reader) (string, error) {
 		Application: "app-gateway", Account: account, AccountUID: sa.UID, WorkloadUID: d.UID, InstallationUID: d.UID}).Digest(), nil
 }
 
-// Only admitted system policies enter this path. An application
-// request cannot select a platform principal through its namespace.
+// Only system policies and administrator-submitted platform requests use this path.
 func (r Registry) platformSource(ctx context.Context, ns string, uid types.UID, source SourceSpec) (ReservedWorkload, error) {
 	name, sa := source.Application, source.Account
 	var none ReservedWorkload
-	if !platformIdentity(ns, name, sa) || sa == "default" || sa == "" || name == "" || uid == "" {
+	if !requestPlatform(ns, name, sa) || uid == "" {
 		return none, nil
 	}
 	i := Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: "Platform", Application: name, Account: sa, Owner: "platform"}

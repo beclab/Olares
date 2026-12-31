@@ -21,6 +21,9 @@ func ownedDeclaration(o *unstructured.Unstructured, kind string, installation ty
 	// VerifyExecutor pins the enclosing namespace on each reconciliation.
 	// If an earlier release also pinned the object, it must still agree.
 	pin, pinned := o.GetAnnotations()[access.Installation]
+	if kind == "AppCapabilitySet" && access.Standalone(o) {
+		return !pinned || pin == string(installation)
+	}
 	return (!pinned || pin == string(installation)) && helmOwned(o, "os-framework", "os-framework") &&
 		(kind == "AppCapabilitySet" || kind == "AppAccessPolicy" && value(o, "spec", "system", "targetRef") != "" && value(o, "spec", "requestRef") == "")
 }
