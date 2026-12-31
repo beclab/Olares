@@ -66,8 +66,7 @@ func privatePlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistr
 	var source core.Service
 	var account core.ServiceAccount
 	if c.Get(ctx, client.ObjectKey{Name: m.Name}, &a) != nil || a.UID != b.Backend.Application ||
-		a.Annotations[access.WorkloadKey] != string(b.Backend.Controller) ||
-		a.Annotations[access.AccountKey] != string(b.Backend.Account) ||
+		!b.matchesSharedIdentity(&a) ||
 		c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: r.Spec.Upstream.ServiceName}, &source) != nil || !releaseObject(&source, a.Spec.Name) ||
 		c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: b.AccountName}, &account) != nil || account.UID != b.Backend.Account ||
 		account.DeletionTimestamp != nil || source.UID != b.ServiceUID || a.DeletionTimestamp != nil || a.Spec.Namespace != ns.Name ||
@@ -255,8 +254,7 @@ func sharedApplicationPlan(ctx context.Context, c client.Client, ns *core.Namesp
 		!meta.IsControlledBy(r, a) || len(r.OwnerReferences) != 1 || r.Name != b.Registry ||
 		r.Annotations["gateway.olares.io/extauth-user"] != b.Owner ||
 		r.Spec.Upstream.ServiceNamespace != "" && r.Spec.Upstream.ServiceNamespace != ns.Name ||
-		svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || svc.Spec.ClusterIP == core.ClusterIPNone ||
-		len(svc.Spec.ExternalIPs) > 0 || len(svc.Spec.Selector) == 0 {
+		!sharedBrowserService(svc) {
 		return bad()
 	}
 	if err := bindSharedEndpoints(ctx, c, svc, r, a, ns, &b); err != nil {

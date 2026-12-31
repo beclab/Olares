@@ -30,19 +30,32 @@ func ownedTransport(p *net.NetworkPolicy, uid types.UID, pin string) bool {
 		p.Annotations[installationKey] == pin && len(p.OwnerReferences) == 0 && len(p.Finalizers) == 0
 }
 
-// Reject additive ingress rules that could reopen a direct path to the
-// unverified backend, including after a network policy migration.
 func isolatedReceiver(ctx context.Context, c client.Reader, source *core.Service, uid, pin types.UID) error {
-	var policies net.NetworkPolicyList
 	var pods core.PodList
-	scope := client.InNamespace(source.Namespace)
-	if err := c.List(ctx, &policies, scope); err != nil {
+	if err := c.List(ctx, &pods, client.InNamespace(source.Namespace), client.MatchingLabels(source.Spec.Selector)); err != nil {
 		return err
 	}
-	if err := c.List(ctx, &pods, scope, client.MatchingLabels(source.Spec.Selector)); err != nil {
+	if pods.Continue != "" {
+		return errPrivateRelease
+	}
+	selected := make([]labels.Set, 0, len(pods.Items))
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.Labels[receiverLabel] != "true" || !access.ReadySharedProxy(p, privatePort) {
+			return errPrivateRelease
+		}
+		selected = append(selected, p.Labels)
+	}
+	return isolatedSharedIngress(ctx, c, source.Namespace, uid, pin, selected)
+}
+
+// An additional ingress rule can bypass the gateway even when mesh-inbound is correct.
+func isolatedSharedIngress(ctx context.Context, c client.Reader, namespace string, uid, pin types.UID, selected []labels.Set) error {
+	var policies net.NetworkPolicyList
+	if err := c.List(ctx, &policies, client.InNamespace(namespace)); err != nil {
 		return err
 	}
-	if policies.Continue != "" || pods.Continue != "" || len(pods.Items) == 0 {
+	if policies.Continue != "" || policies.RemainingItemCount != nil && *policies.RemainingItemCount != 0 || len(selected) == 0 {
 		return errPrivateRelease
 	}
 	isolated := false
@@ -66,16 +79,14 @@ func isolatedReceiver(ctx context.Context, c client.Reader, source *core.Service
 		if err != nil {
 			return err
 		}
-		for _, pod := range pods.Items {
-			if selector.Matches(labels.Set(pod.Labels)) {
+		for _, pod := range selected {
+			if selector.Matches(pod) {
 				return errPrivateRelease
 			}
 		}
 	}
-	for i := range pods.Items {
-		p := &pods.Items[i]
-		if !isolated || p.Labels["linkerd.io/control-plane-ns"] != "os-mesh" || p.Labels[constants.AppSharedEntrancesLabel] != "true" || p.Labels[receiverLabel] != "true" ||
-			!access.ReadySharedProxy(p, privatePort) {
+	for _, pod := range selected {
+		if !isolated || pod["linkerd.io/control-plane-ns"] != "os-mesh" || pod[constants.AppSharedEntrancesLabel] != "true" {
 			return errPrivateRelease
 		}
 	}
@@ -157,6 +168,11 @@ func needsPrivateReceiver(e app.Entrance) bool {
 	return e.AuthLevel != "public" && e.AuthLevel != "internal"
 }
 
+func sharedBrowserService(svc *core.Service) bool {
+	return svc.Spec.Type == core.ServiceTypeClusterIP && svc.Spec.ClusterIP != core.ClusterIPNone &&
+		!svc.Spec.PublishNotReadyAddresses && len(svc.Spec.ExternalIPs) == 0 && len(svc.Spec.Selector) > 0
+}
+
 // Match the registry name and the exact declared listener. A Service may
 // expose multiple ports, but a private Shared receiver binds only one backend.
 func declaredEntrance(cfg *appcfg.ApplicationConfig, a *app.Application, e app.Entrance) bool {
@@ -202,15 +218,11 @@ func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app
 		return errPrivateRelease
 	}
 	b.Registry, b.Generation, b.AuthLevel = r.Name, r.Generation, e.AuthLevel
-	b.AccountName = a.Annotations[access.AccountNameKey]
-	b.Backend.Account = types.UID(a.Annotations[access.AccountKey])
-	b.Backend.Controller = types.UID(a.Annotations[access.WorkloadKey])
 	var svc core.Service
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: e.Host}, &svc); err != nil {
 		return err
 	}
-	if !releaseObject(&svc, a.Spec.Name) || len(svc.Spec.Selector) == 0 || b.AccountName == "" || b.AccountName == "default" ||
-		b.Backend.Account == "" || b.Backend.Controller == "" {
+	if !releaseObject(&svc, a.Spec.Name) || len(svc.Spec.Selector) == 0 || !needsPrivateReceiver(e) && !sharedBrowserService(&svc) {
 		return errPrivateRelease
 	}
 	b.ServiceUID = svc.UID
@@ -222,7 +234,8 @@ func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app
 		if issues, err := strict.UnmarshalStrict([]byte(raw), &prior); err != nil || len(issues) != 0 || prior.Generation > b.Generation {
 			return errPrivateRelease
 		}
-		b.Backend.Listener = prior.Backend.Listener
+		b.AccountName, b.Backend.Account = prior.AccountName, prior.Backend.Account
+		b.Backend.Controller, b.Backend.Listener = prior.Backend.Controller, prior.Backend.Listener
 		prior.Generation = b.Generation
 		if prior != b {
 			return errPrivateRelease
@@ -231,6 +244,20 @@ func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app
 		if err := bindSharedEndpoints(ctx, c, &svc, r, a, ns, &b); err != nil {
 			return err
 		}
+		b.Backend.Account = types.UID(a.Annotations[access.AccountKey])
+		if b.AccountName == "default" {
+			var sa core.ServiceAccount
+			if err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: b.AccountName}, &sa); err != nil {
+				return err
+			}
+			if sa.DeletionTimestamp != nil {
+				return errPrivateRelease
+			}
+			b.Backend.Account = sa.UID
+		}
+	}
+	if !b.matchesSharedIdentity(a) {
+		return errPrivateRelease
 	}
 	raw, err := json.Marshal(b)
 	if err != nil {
@@ -251,17 +278,45 @@ func pinPrivate(ctx context.Context, c client.Client, ns *core.Namespace, a *app
 	return nil
 }
 
+// A direct entrance can target a secondary workload using the namespace default
+// account. Its binding is local to this route and never grants a caller identity.
+func (b EntryBinding) matchesSharedIdentity(a *app.Application) bool {
+	primary := a.Annotations[access.WorkloadKey]
+	if primary == "" || b.Backend.Controller == "" || b.Backend.Account == "" || b.AccountName == "" || b.Backend.Listener.Port <= 0 {
+		return false
+	}
+	if b.AccountName == "default" {
+		return (b.AuthLevel == "internal" || b.AuthLevel == "public") &&
+			(primary != string(b.Backend.Controller) || a.Annotations[access.AccountNameKey] == "" && a.Annotations[access.AccountKey] == "")
+	}
+	return primary == string(b.Backend.Controller) && a.Annotations[access.AccountNameKey] == b.AccountName &&
+		a.Annotations[access.AccountKey] == string(b.Backend.Account)
+}
+
 func bindSharedEndpoints(ctx context.Context, c client.Reader, svc *core.Service, r *srr.SharedRouteRegistry, a *app.Application, ns *core.Namespace, b *EntryBinding) error {
+	var selected []labels.Set
+	direct := b.AuthLevel == "public" || b.AuthLevel == "internal"
+	receiver := func(ctr core.Container) bool { return ctr.Name == "olares-mesh-receiver" }
 	ready, err := meshedEndpoints(ctx, c, svc, r.Spec.Upstream, func(p *core.Pod) error {
 		var sel map[string]string
 		uid, err := backendController(ctx, c, p, ns, a.Spec.Name, &sel)
-		if err != nil || uid != b.Backend.Controller || p.Spec.ServiceAccountName != b.AccountName {
+		if err != nil || uid == "" {
 			return errPrivateRelease
 		}
-		direct := b.AuthLevel == "public" || b.AuthLevel == "internal"
-		receiver := func(ctr core.Container) bool { return ctr.Name == "olares-mesh-receiver" }
-		if direct && (p.Labels[receiverLabel] != "" || slices.ContainsFunc(p.Spec.InitContainers, receiver)) {
+		if b.Backend.Controller == "" {
+			b.Backend.Controller, b.AccountName = uid, p.Spec.ServiceAccountName
+		}
+		if uid != b.Backend.Controller || p.Spec.ServiceAccountName != b.AccountName {
 			return errPrivateRelease
+		}
+		if direct && (p.Labels[receiverLabel] != "" || slices.ContainsFunc(p.Spec.InitContainers, receiver) || slices.ContainsFunc(p.Spec.Containers, receiver)) {
+			return errPrivateRelease
+		}
+		if b.AccountName == "default" {
+			if !direct {
+				return errPrivateRelease
+			}
+			selected = append(selected, p.Labels)
 		}
 		return nil
 	}, func(_ *core.Pod, port int32) error {
@@ -273,6 +328,9 @@ func bindSharedEndpoints(ctx context.Context, c client.Reader, svc *core.Service
 	})
 	if err != nil || !ready {
 		return errPrivateRelease
+	}
+	if b.AccountName == "default" {
+		return isolatedSharedIngress(ctx, c, ns.Name, ns.UID, types.UID(ns.Annotations[sharedInstall]), selected)
 	}
 	return nil
 }
