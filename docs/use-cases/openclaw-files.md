@@ -6,9 +6,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, file analysis, file upload, CSV, download, external storage, file permissions
-app_version: "3.0.0"
+app_version: "3.0.2"
 doc_version: "1.0"
-doc_updated: "2026-12-30"
+doc_updated: "2026-12-31"
 ---
 
 <script setup>

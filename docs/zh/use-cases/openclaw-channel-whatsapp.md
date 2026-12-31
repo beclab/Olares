@@ -133,5 +133,5 @@ doc_updated: "2026-06-09"
 
 ## 后续步骤
 
-- [可选：启用网页搜索](openclaw-web-access.md)
-- [管理技能和插件](openclaw-skills.md)
+- [可选：启用网页搜索](openclaw-legacy/openclaw-web-access.md)
+- [管理技能和插件](openclaw-legacy/openclaw-skills.md)

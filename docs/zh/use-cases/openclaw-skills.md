@@ -1,232 +1,157 @@
 ---
 outline: [2, 3]
-description: 学习如何管理、安装 OpenClaw 技能与插件，以及如何排除相关故障。
+title: 管理 OpenClaw 技能和插件
+description: 查看 OpenClaw 可用的技能，从 ClawHub 安装技能或手动上传自己的技能，并在 Olares 上管理插件设置。
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenClaw, OpenClaw 教程, OpenClaw 使用指南, 安装技能, 安装插件
-app_version: "1.0.36"
-doc_version: "1.3"
-doc_updated: "2026-09-04"
+      content: Olares, OpenClaw, 技能, 插件, ClawHub, 会议纪要, 购物清单, SKILL.md
+app_version: "3.0.2"
+doc_version: "1.0"
+doc_updated: "2026-12-31"
 ---
 
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/openclaw-skills.md)为准。
 :::
 
+<script setup>
+import { withBase } from 'vitepress'
+</script>
+
 # 管理 OpenClaw 技能和插件
 
-OpenClaw 可以通过技能和插件进行扩展：
-- 技能为 AI 添加新能力。例如，管理模型上下文协议（MCP）服务器。
-- 插件可扩展系统以支持额外的通道或社区功能。例如，通过 BlueBubbles 添加 iMessage。
-
-:::info 为什么需要手动安装
-为了保护你的设备，OpenClaw 在一个受限的非 root 环境中运行，没有管理权限。智能体无法自行安装软件或修改系统，因此安装技能和依赖项需要由你手动完成。
-:::
+技能告诉 OpenClaw 如何处理一类经常遇到的任务，例如从会议记录中整理出决议和待办事项。插件则让 OpenClaw 能够使用其他工具或服务，例如通过 SearXNG 搜索网页。
 
 ## 学习目标
 
-通过本指南，你将学会：
-- 理解技能加载机制，以及某些技能在 Olares 中被阻止的原因。
-- 通过配置向导、ClawHub 或手动上传安装技能。
-- 识别并安装技能缺失的依赖项。
-- 安装并启用插件，以使用新通道或功能扩展 OpenClaw。
+- 查看哪些技能可用，找出缺少的依赖。
+- 从 ClawHub 安装技能或手动上传自己的技能。
+- 在对话中使用技能。
+- 查看插件状态并修改插件设置。
 
-## 了解技能
+## 前提条件
 
-了解技能的来源和加载方式有助于你有效地管理它们。
+- Olares 1.12.8 或更高版本。
+- 已安装 [OpenClaw](openclaw.md#安装-openclaw)，并能使用支持工具调用的模型[在浏览器中对话](openclaw.md#与-openclaw-对话)。
 
-### 位置和优先级
+## 查看可用技能
 
-技能从三个位置加载。如果多个位置存在同名的技能，OpenClaw 会使用优先级最高的那个，以便你轻松自定义或覆盖内置技能。
+OpenClaw 自带一组技能。安装新技能前，可以先看看现有技能能否满足需求。
 
-优先级从高到低的顺序如下：
-1. 工作区技能（`Data/clawdbot/config/workspace/skills`）：每个智能体独有的技能，覆盖所有其他技能。
-2. 托管/本地技能（`Data/clawdbot/config/skills`）：同一台机器上所有智能体共享的技能。
-3. 捆绑技能：随 OpenClaw 安装一起提供的默认技能。
+1. 从启动台打开 **OpenClaw CLI (SSH)**。
+2. 运行以下命令，列出已安装的技能及其用途。
 
-:::tip 查看所有可用技能
-要查看智能体可用的完整技能列表，包括捆绑的、共享的和工作区技能，请在 OpenClaw CLI 中运行 `openclaw skills list` 命令。
-:::
+   ```bash
+   openclaw skills list
+   ```
 
-### Olares 上的兼容性
+3. 找到适合当前任务的技能，查看 **Status** 列。
 
-并非所有技能都能在 Olares 环境中运行。OpenClaw 会根据技能声明的要求，主动阻止无法正常运行的技能。
+   - `ready` 表示已满足该技能的使用条件。
+   - 如果显示 `needs setup`，运行以下命令，在 **Missing requirements** 下查看缺少的依赖。
 
-技能可能因以下原因被阻止：
-- 操作系统不兼容：技能需要特定的操作系统（例如 macOS），而 Olares 运行在 Linux 上。例如，Apple 生态系统技能（如 apple-reminders）无法在 Olares 中使用。
-- 缺少可执行文件（`bins`）：环境缺少必需的命令行工具，例如用于管理 GitHub 问题的 `gh`。
-- 缺少配置（`config`）：`openclaw.json` 中未启用必需的设置。
-- 缺少环境变量（`env`）：未提供必需的 API 密钥或身份验证令牌。
+     ```bash
+     openclaw skills check
+     ```
+
+4. 要查看某个技能的详细信息，运行以下命令。将 `blogwatcher` 替换为 **Skill** 列中的技能名称。
+
+   ```bash
+   openclaw skills info blogwatcher
+   ```
+
+5. 查看命令输出。
+
+   - **Visible to model**：`yes` 表示 OpenClaw 可以在对话中找到该技能。
+   - **Requirements**：标有 `✗` 的项目表示尚未满足的要求。例如，`Binaries: ✗ blogwatcher` 表示需要安装 `blogwatcher` 命令行工具。
+
+如果技能在对话中执行任务时需要某个命令行工具，请[在 SSH 沙盒中安装该工具](openclaw-sandbox-tools.md#在沙盒中安装依赖)。
 
 ## 安装技能
 
-可通过以下三种方式为 OpenClaw 安装新技能：
-- 通过 `openclaw config` 向导安装技能。
-- 从 ClawHub（OpenClaw 的包管理器）安装技能。
-- 通过本地上传手动安装技能。
+如果已有技能文件夹，可以[通过文件管理器手动上传](#手动上传技能)。也可以在 [ClawHub](https://clawhub.ai/) 上搜索适合当前任务的技能。
 
-### 通过 `openclaw config` 安装
+### 从 ClawHub 安装技能
 
-你可以使用内置配置向导安装默认或官方支持的技能及其缺失的依赖项。
+下面以 `meeting-notes-to-actions` 为例，用它整理野餐筹备会的会议记录。
 
-1. 打开 OpenClaw CLI。
-2. 输入以下命令启动向导：
+1. 在 **OpenClaw CLI (SSH)** 中，按任务关键词搜索技能。
 
-    ```bash
-    openclaw config
-    ```
-3. 按照提示配置安装。使用方向键导航，按**回车**键确认。
+   ```bash
+   openclaw skills search "meeting notes"
+   ```
 
-    | 设置 | 选项 |
-    |:---------|:-------|
-    | <nobr>Where will the Gateway run</nobr> | Local (this machine) |
-    | <nobr>What do you want to configure</nobr> | Skills |
-    | <nobr>Install missing skill dependencies</nobr> | 按需选择 |
+2. 阅读技能说明并核对发布者。不同发布者的技能可能同名，安装时请使用搜索结果开头包含发布者名称的完整标识。
 
-4. 等待安装完成，并查看已安装摘要。
-5. 当提示 **What do you want to configure** 时，选择 **Done**。出现 `Configuration updated` 消息时，表示设置已完成。
+   ```bash
+   openclaw skills install @manteclaw/meeting-notes-to-actions
+   ```
 
-### 从 ClawHub 安装
+3. 查看 **ClawHub Security Audit** 中的安全检查结果。如果你信任该技能并决定安装，在 **Proceed with installation?** 提示下输入 `y`，按回车确认。
+4. 终端显示 `Installed` 后，运行以下命令，确认技能状态为 **Ready**，且 **Visible to model** 为 `yes`。
 
-使用 ClawHub CLI 从 [ClawHub](https://clawhub.ai/) 搜索和安装技能。通过 ClawHub 安装技能会自动处理必要的包依赖。
+   ```bash
+   openclaw skills info meeting-notes-to-actions
+   ```
 
-:::tip 前提条件
-确保已安装 [clawhub 技能](#通过-openclaw-config-安装)。该技能会启用 `openclaw skills` 命令，如 `list`、`search` 和 `install`，让你可以安装更多 ClawHub 支持的技能。
-:::
+### 手动上传技能
 
-1. 打开 OpenClaw CLI。
-2. 要查看官方预设技能列表，请运行以下命令：
+OpenClaw 会在工作区的每个技能文件夹中查找 `SKILL.md` 文件。本例使用 `grocery-aisles` 按超市货区整理购物清单，把冷藏和冷冻商品排在最后。
 
-    ```bash
-    openclaw skills list
-    ```
-3. 要搜索特定技能，请使用 `search` 命令。
+1. 在电脑上准备好技能文件夹。要使用本例，创建名为 `grocery-aisles` 的文件夹，将 <a :href="withBase('/examples/openclaw/grocery-aisles/SKILL.md.txt')" download="SKILL.md">SKILL.md</a> 直接保存到该文件夹中。
+2. 从启动台打开文件管理器，进入**数据** > **openclaw** > **agent** > **live** > **workspace** > **skills**。如果没有 `skills` 文件夹，在 `workspace` 下新建并打开它。
+3. 将电脑上的整个技能文件夹拖入文件管理器。上传后，本例中的文件在 `skills` 下的路径应为 `grocery-aisles/SKILL.md`。
+4. 在 **OpenClaw CLI (SSH)** 中运行以下命令，确认技能状态为 **Ready**，且 **Visible to model** 为 `yes`。如果上传的是自己的技能，请将 `grocery-aisles` 替换为对应的技能名称。
 
-    例如，要搜索日历技能，请运行以下命令：
-    ```bash
-    openclaw skills search Caldav Calendar
-    ```
+   ```bash
+   openclaw skills info grocery-aisles
+   ```
 
-    终端返回搜索结果，开头显示技能 ID，后面是其描述。在本例中，技能 ID 为 `caldav-calendar`。
+## 在对话中使用技能
 
-    ![ClawHub 中的技能 ID](/images/manual/use-cases/openclaw-skill-id.png#bordered)
-    
-4. 使用技能 ID 安装目标技能。
-    
-    例如，要安装此日历技能，应运行以下命令：
+OpenClaw 可以根据你的需求选择合适的技能。直接描述想完成的任务即可，无需指定技能名称。
 
-    ```bash
-    openclaw skills install caldav-calendar
-    ```
+1. 从启动台打开 **OpenClaw**，点击 **New session**。
+2. 描述你的任务。根据刚才安装的技能，任选一个示例试试。
 
-    终端会显示该技能的安全审计报告。
+   - 如果安装了 `meeting-notes-to-actions`，可以让助手整理野餐筹备会的会议纪要。
 
-5. 查看审计结果，然后输入 `y` 并按 **Enter** 继续。
-6. 等待终端指示技能已安装，然后通过运行以下命令验证：
+     ```text
+     帮我把下面这段会议记录整理成一份给野餐筹备组看的简短纪要。
 
-    ```bash
-    openclaw skills list
-    ```
+     大家定在周六中午 12 点到河滨公园野餐。Maya 负责在周二前预订野餐桌，
+     Ben 负责在周五前订餐。下雨的话还得有个备选方案。
+     有人提议去社区活动中心，但还没定下来。
+     ```
 
-    **caldav-calendar** 的状态为 **ready**，表示安装成功。
+   - 如果安装了 `grocery-aisles`，可以让助手整理购物清单。
 
-7. 打开 **Control UI**，点击左下角的用户账户，然后选择 **Settings**。
-8. 从左侧边栏选择 **Agents**，然后点击 **Skills** 标签页。
-9. 搜索你刚安装的技能，你会看到它已启用。
+     ```text
+     帮我整理一下这份购物清单，去超市时就不用来回跑了。
 
-### 上传技能
+     冰淇淋、2 个苹果、洗洁精、一条面包、酸奶、一袋大米、再加 3 个苹果、冷冻豌豆。
+     ```
 
-1. 从启动台打开文件管理器，然后进入 **Data** > **clawdbot** > **config**。
-2. 创建一个名为 `skills` 的新文件夹。
-3. 将你的技能包（例如解压后的 `.zip` 文件）上传到此 `skills` 文件夹中。
-4. 如有缺失，安装所需的包依赖。
+3. 在对话中找到 `Read skill`，查看后面显示的技能名称，确认 OpenClaw 使用了哪个技能。
+4. 查看回复。会议纪要中，雨天备选方案应列为待定事项。购物清单中，苹果应合并为一项，共 5 个，冷冻商品应单独列在最后。
 
-## 安装缺失的依赖项
+## 查看和修改插件设置
 
-如果技能被阻止或无法使用，你需要识别并安装其缺失的依赖项。
+如果服务地址变更或你更换了 API 密钥，需要更新插件设置，才能让 OpenClaw 重新连接。下面以修改已用于网页搜索的 SearXNG 服务地址为例。
 
-1. 打开 OpenClaw CLI 并运行以下命令：
+1. 在 **OpenClaw CLI (SSH)** 中列出插件。
 
-    ```bash
-    openclaw skills check
-    ```
-    
-    终端列出所有不可用的技能，并在括号中显示其缺失的要求。
+   ```bash
+   openclaw plugins list
+   ```
 
-2. 使用 `npm` 或 `brew` 手动安装依赖项。有关安装要求的详细信息，请参阅 `skills.md` 文件。
+2. 根据 **ID** 找到插件，例如 `searxng`，查看 **Status** 列，确认是否已启用。
+3. 启动插件配置向导。
 
-    - 示例：`gh-issues` 技能需要安装 `gh`。
-    - 运行以下命令安装它：
-        ```bash
-        npm i -g gh
-        ```
-3. 缺失组件安装完成后，重启 OpenClaw 容器使更改生效：
+   ```bash
+   openclaw configure --section plugins
+   ```
 
-    a. 从启动台打开控制面板。
-    
-    b. 点击**部署**下的 **clawdbot**，然后点击**重启**。
-
-4. 验证安装：
-
-    a. 打开 Control UI，点击左下角的用户账户，然后选择 **Settings**。
-    
-    b. 从左侧边栏选择 **Agents**，然后点击 **Skills** 标签页。
-    
-    c. 搜索该技能。它现在应标记为 **eligible**。
-    
-    d. 如有需要，配置必需的 API 密钥，然后智能体将能够使用该技能。
-
-## 安装插件
-
-1. 在 OpenClaw CLI 中，输入以下命令检查兼容插件列表：
-
-    ```bash
-    openclaw plugins list
-    ```
-
-2. 在 **Name** 列中找到目标插件名称，然后输入以下命令安装它：
-
-    ```bash
-    openclaw plugins install {Name}
-    ```
-    例如，要安装 LLM Task，应输入以下命令：
-
-    ```bash
-    openclaw plugins install @openclaw/llm-task
-    ```
-
-    :::warning 插件安装被阻止
-    如果安装失败并显示 `Plugin "{Name}" installation blocked` 错误，你可以在命令后附加 `--dangerously-force-unsafe-install` 来绕过此安全限制。务必先确认插件来源可信且安全，再使用此参数。
-    
-    例如：
-    ```bash
-    openclaw plugins install @openclaw/nextcloud-talk --dangerously-force-unsafe-install
-    ```
-    :::
-
-3. 安装完成后，重启 gateway 以加载新插件。
-4. 通过检查插件状态进行验证：
-
-    ```bash
-    openclaw plugins list
-    ```
-
-    现在插件的状态为 **enabled**。
-
-5. 打开 Control UI，点击左下角的用户账户，然后选择 **Settings**。
-6. 从左侧边栏选择 **Automation**，然后点击 **Plugins** 标签页。
-7. 找到 **LLM Task** 并点击它以展开面板：
-
-    - 如果已启用，关闭切换开关，然后再打开，以强制系统显式保存配置。
-    - 如果已禁用，打开切换开关。
-
-    系统验证配置并自动应用更改。
-
-    :::tip 手动重启
-    如果你需要手动重启 OpenClaw，请不要使用 OpenClaw CLI。请使用以下方法之一：
-    - **从设置或应用市场重启应用**：
-        - 打开**设置**，进入**应用** > **OpenClaw**，点击**暂停**，然后点击**恢复**。
-        - 打开**应用市场**，进入**我的 Olares**，找到 **OpenClaw**，点击操作按钮旁边的 <i class="material-symbols-outlined">keyboard_arrow_down</i>，选择**暂停**，然后选择**恢复**。
-    - **重启容器**：打开控制面板，点击**部署**下的 `clawdbot`，然后点击**重启**。
-    :::
+4. 看到 **Select plugin to configure** 时，输入插件名称的一部分，选中插件并按回车。配置 SearXNG 时，选择 `@openclaw/searxng-plugin`。
+5. 按提示更新连接设置。如果使用 SearXNG，[复制新的端点地址](openclaw-web-access.md#获取-searxng-端点地址)，替换原来的 **SearXNG Base URL**。

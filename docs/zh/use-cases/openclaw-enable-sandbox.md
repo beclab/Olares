@@ -104,7 +104,7 @@ OpenClaw 沙盒默认处于禁用状态。你可以通过修改配置文件或�
 
 要验证沙盒是否正常工作，请使用 Discord 等外部渠道进行测试：
 
-1. 确保你已[集成 Discord](/zh/use-cases/openclaw-integration.md)。
+1. 确保你已[集成 Discord](openclaw-legacy/openclaw-integration.md)。
 2. 在 Discord 中，向智能体发送以下私信：
 
     ```text

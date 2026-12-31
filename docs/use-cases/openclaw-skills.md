@@ -6,9 +6,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, skills, ClawHub, plugins, meeting notes, grocery list, SKILL.md
-app_version: "3.0.0"
+app_version: "3.0.2"
 doc_version: "1.0"
-doc_updated: "2026-12-30"
+doc_updated: "2026-12-31"
 ---
 
 <script setup>
@@ -61,6 +61,8 @@ OpenClaw comes with a set of skills. Before installing another one, check whethe
 
    - **Visible to model**: `yes` means OpenClaw can find the skill in chat.
    - **Requirements**: Look for missing requirements marked with `✗`. For example, `Binaries: ✗ blogwatcher` means you need to install the `blogwatcher` command-line tool.
+
+If a skill needs a command to run in chat, [install it in the SSH sandbox](openclaw-sandbox-tools.md#install-dependencies-in-the-sandbox).
 
 ## Install a skill
 

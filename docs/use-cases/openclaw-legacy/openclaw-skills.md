@@ -77,7 +77,7 @@ You can use the built-in configuration wizard to install default or officially s
     | Settings | Option |
     |:---------|:-------|
     | <nobr>Where will the Gateway run</nobr> | Local (this machine) |
-    | <nobr>What do you want to configure</nobr> | Skills | 
+    | <nobr>What do you want to configure</nobr> | Skills |
     | <nobr>Install missing skill dependencies</nobr> | Select as needed |
 
 4. Wait for the installation to finish and review the installed summary.
@@ -111,7 +111,7 @@ Ensure that the [clawhub skill is installed](#install-via-openclaw-config). This
     ![Skill ID in clawhub](/images/manual/use-cases/openclaw-skill-id.png#bordered)
 
 4. Install the target skill using its skill ID.
-    
+
     For example, to install this calendar skill, run the following command:
 
     ```bash
@@ -149,12 +149,12 @@ If a skill is blocked or unusable, you need to identify and install its missing 
     ```bash
     openclaw skills check
     ```
-    
+
     The terminal lists all unavailable skills and shows their missing requirements in parentheses.
 
 2. Use `npm` or `brew` to install the dependency manually. For detailed information about the installation requirements, see the `skills.md` file.
 
-    - Example: The `gh-issues` skill requires `gh` to be installed. 
+    - Example: The `gh-issues` skill requires `gh` to be installed.
     - Run the following command to install it:
         ```bash
         npm i -g gh
@@ -162,17 +162,17 @@ If a skill is blocked or unusable, you need to identify and install its missing 
 3. When the installation of missing components is completed, restart the OpenClaw container for the changes to take effect:
 
     a. Open Control Hub from the Launchpad.
-    
+
     b. Click **clawdbot** under **Deployments**, and then click **Restart**.
 
 4. Verify the installation:
 
     a. Open the Control UI, click the user account in the lower left, and then select **Settings**.
-    
-    b. Select **Agents** from the left sidebar, and then click the **Skills** tab. 
-    
-    c. Search the skill. It should now be tagged with **eligible**. 
-    
+
+    b. Select **Agents** from the left sidebar, and then click the **Skills** tab.
+
+    c. Search the skill. It should now be tagged with **eligible**.
+
     d. Configure required API keys if any are required, and then the agent will be able to use the skill.
 
 ## Install plugins
@@ -196,7 +196,7 @@ If a skill is blocked or unusable, you need to identify and install its missing 
 
     :::warning Blocked plugin installation
     If your installation fails with a `Plugin "{Name}" installation blocked` error, you can bypass this security restriction by appending `--dangerously-force-unsafe-install` to your command. Only bypass this protection if you are certain the plugin is safe and comes from a trusted source.
-    
+
     For example:
     ```bash
     openclaw plugins install @openclaw/nextcloud-talk --dangerously-force-unsafe-install

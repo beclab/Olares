@@ -15,7 +15,7 @@ doc_updated: "2026-09-30"
 
 ## 前提条件
 
-- 在 Olares 上完成 [OpenClaw 初始化](openclaw.md)，并配置聊天所需的模型。
+- 在 Olares 上完成 [OpenClaw (Legacy) 初始化](openclaw-legacy/openclaw.md)，并配置聊天所需的模型。
 - 在手机上安装 LarePass，登录拥有此 OpenClaw 实例的 Olares 账户。
 - 将 OpenClaw 升级到 Chart 版本 **1.0.47 或更高版本**。
 

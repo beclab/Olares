@@ -1,6 +1,4 @@
 ---
-connectionVersion: "1.12.6"
-connectionLatestPath: /zh/use-cases/openclaw
 noindex: true
 search: false
 outline: [2, 3]
@@ -21,7 +19,9 @@ doc_updated: "2026-09-04"
 
 # 将 OpenClaw 作为你的自托管个人 AI 助手运行 — Olares 1.12.6
 
-<VersionRouteSelect />
+:::info
+本文适用于 Olares 1.12.6 上的旧版 OpenClaw（`clawdbot`）。如果你使用较新版本的 Olares，请根据所装应用查看 [OpenClaw (Legacy) 教程](openclaw-legacy/openclaw.md)或[新版 OpenClaw 教程](openclaw.md)。
+:::
 
 OpenClaw 是一款专为本地设备设计的个人 AI 助手。它可以直接接入 Discord、Slack 等消息应用，让你在这些应用中与其交互。
 
@@ -286,13 +286,13 @@ OpenClaw 需要较大的"上下文窗口"（即 AI 的短期记忆）来处理�
 
 ## 后续步骤
 
-1. [与 Discord 集成](openclaw-integration.md)，实现与助手的远程对话。
-2. [启用网页搜索](openclaw-web-access.md)，使助手能够访问实时互联网信息。
-3. [安装技能和插件](openclaw-skills.md)，进一步扩展助手的能力。
+1. [与 Discord 集成](openclaw-legacy/openclaw-integration.md)，实现与助手的远程对话。
+2. [启用网页搜索](openclaw-legacy/openclaw-web-access.md)，使助手能够访问实时互联网信息。
+3. [安装技能和插件](openclaw-legacy/openclaw-skills.md)，进一步扩展助手的能力。
 
 ## 故障排除和常见问题
 
-如需常见错误和行为问题的解决方案，请参阅[常见问题](openclaw-common-issues.md)。
+如需常见错误和行为问题的解决方案，请参阅[常见问题](openclaw-legacy/openclaw-common-issues.md)。
 
 ## 了解更多
 

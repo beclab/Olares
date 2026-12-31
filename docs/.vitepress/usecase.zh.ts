@@ -53,21 +53,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   collapsed: true,
                   items: [
                     {
-                      text: "使用 Openclaw 移动客户端连接",
-                      link: "/zh/use-cases/openclaw-mobile",
+                      text: "连接 Discord",
+                      link: "/zh/use-cases/openclaw-integration",
                     },
                     {
-                      text: "集成聊天应用",
-                      items: [
-                        {
-                          text: "集成 Discord",
-                          link: "/zh/use-cases/openclaw-integration",
-                        },
-                        {
-                          text: "集成 WhatsApp",
-                          link: "/zh/use-cases/openclaw-channel-whatsapp",
-                        },
-                      ],
+                      text: "处理文件",
+                      link: "/zh/use-cases/openclaw-files",
+                    },
+                    {
+                      text: "使用 OpenClaw 管理 Olares",
+                      link: "/zh/use-cases/openclaw-olares-skills",
                     },
                     {
                       text: "启用网页搜索",
@@ -78,22 +73,66 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/zh/use-cases/openclaw-skills",
                     },
                     {
-                      text: "使用 OpenClaw 管理 Olares",
-                      link: "/zh/use-cases/openclaw-olares-skills",
+                      text: "管理沙盒工具",
+                      link: "/zh/use-cases/openclaw-sandbox-tools",
                     },
                     {
-                      text: "启用沙盒",
-                      link: "/zh/use-cases/openclaw-enable-sandbox",
-                    },
-                    {
-                      text: "升级 OpenClaw",
-                      link: "/zh/use-cases/openclaw-upgrade",
+                      text: "从旧版迁移数据",
+                      link: "/zh/use-cases/openclaw-migration",
                     },
                     {
                       text: "常见问题",
                       link: "/zh/use-cases/openclaw-common-issues",
-                    }
-                  ]
+                    },
+                    {
+                      text: "OpenClaw (Legacy)",
+                      link: "/zh/use-cases/openclaw-legacy/openclaw",
+                      collapsed: true,
+                      items: [
+                        {
+                          text: "使用 OpenClaw 移动客户端连接",
+                          link: "/zh/use-cases/openclaw-mobile",
+                        },
+                        {
+                          text: "集成聊天应用",
+                          items: [
+                            {
+                              text: "集成 Discord",
+                              link: "/zh/use-cases/openclaw-legacy/openclaw-integration",
+                            },
+                            {
+                              text: "集成 WhatsApp",
+                              link: "/zh/use-cases/openclaw-channel-whatsapp",
+                            },
+                          ],
+                        },
+                        {
+                          text: "启用网页搜索",
+                          link: "/zh/use-cases/openclaw-legacy/openclaw-web-access",
+                        },
+                        {
+                          text: "管理技能和插件",
+                          link: "/zh/use-cases/openclaw-legacy/openclaw-skills",
+                        },
+                        {
+                          text: "使用 OpenClaw 管理 Olares",
+                          link: "/zh/use-cases/openclaw-legacy/openclaw-olares-skills",
+                        },
+                        {
+                          text: "启用沙盒",
+                          link: "/zh/use-cases/openclaw-enable-sandbox",
+                        },
+                        {
+                          text: "升级 OpenClaw",
+                          link: "/zh/use-cases/openclaw-upgrade",
+                        },
+                        {
+                          text: "常见问题",
+                          link: "/zh/use-cases/openclaw-legacy/openclaw-common-issues",
+                        }
+                      ]
+                    },
+                  ],
                 },
                 {
                   text: "Hermes Agent",

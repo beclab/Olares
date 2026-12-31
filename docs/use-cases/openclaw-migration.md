@@ -7,7 +7,7 @@ head:
       content: Olares, OpenClaw, OpenClaw (Legacy), Lares, Olares CLI, data migration, chat history, backup, rollback
 app_version: "3.0.2"
 doc_version: "1.0"
-doc_updated: "2026-12-30"
+doc_updated: "2026-12-31"
 ---
 
 # Migrate data from OpenClaw (Legacy)

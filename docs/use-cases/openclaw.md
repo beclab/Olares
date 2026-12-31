@@ -6,9 +6,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, personal AI assistant, Olares Router, browser chat, personalization, memory
-app_version: "3.0.0"
+app_version: "3.0.2"
 doc_version: "1.0"
-doc_updated: "2026-12-30"
+doc_updated: "2026-12-31"
 ---
 
 # Run OpenClaw on Olares
@@ -39,6 +39,8 @@ This guide covers the new **OpenClaw** (chart 3.x.x). You can check **Chart vers
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
   | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
+
+  For long conversations or tasks that involve large documents, we recommend a context window of at least 64K tokens. You can [check the context length in Router](olares-router.md#check-the-context-length).
 
   :::tip Default chat model
   If `default-chat` shows **Callable** for your model on Router's **Default models** page, you're ready to install OpenClaw. Otherwise, an administrator can [set the default chat model](olares-router.md#choose-a-default-system-name). Changing the default affects all apps that use it.

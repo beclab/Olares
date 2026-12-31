@@ -73,6 +73,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/use-cases/openclaw-skills",
                     },
                     {
+                      text: "Manage sandbox tools",
+                      link: "/use-cases/openclaw-sandbox-tools",
+                    },
+                    {
                       text: "Migrate data from the legacy app",
                       link: "/use-cases/openclaw-migration",
                     },
@@ -80,55 +84,55 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       text: "Common issues",
                       link: "/use-cases/openclaw-common-issues",
                     },
-                  ],
-                },
-                {
-                  text: "OpenClaw (Legacy)",
-                  link: "/use-cases/openclaw-legacy/openclaw",
-                  collapsed: true,
-                  items: [
                     {
-                      text: "Connect using OpenClaw mobile clients",
-                      link: "/use-cases/openclaw-mobile",
-                    },
-                    {
-                      text: "Integrate with channels",
+                      text: "OpenClaw (Legacy)",
+                      link: "/use-cases/openclaw-legacy/openclaw",
+                      collapsed: true,
                       items: [
                         {
-                          text: "Integrate with Discord",
-                          link: "/use-cases/openclaw-legacy/openclaw-integration",
+                          text: "Connect using OpenClaw mobile clients",
+                          link: "/use-cases/openclaw-mobile",
                         },
                         {
-                          text: "Integrate with WhatsApp",
-                          link: "/use-cases/openclaw-channel-whatsapp",
+                          text: "Integrate with channels",
+                          items: [
+                            {
+                              text: "Integrate with Discord",
+                              link: "/use-cases/openclaw-legacy/openclaw-integration",
+                            },
+                            {
+                              text: "Integrate with WhatsApp",
+                              link: "/use-cases/openclaw-channel-whatsapp",
+                            },
+                          ],
                         },
-                      ],
+                        {
+                          text: "Enable web search",
+                          link: "/use-cases/openclaw-legacy/openclaw-web-access",
+                        },
+                        {
+                          text: "Manage skills and plugins",
+                          link: "/use-cases/openclaw-legacy/openclaw-skills",
+                        },
+                        {
+                          text: "Manage Olares with OpenClaw",
+                          link: "/use-cases/openclaw-legacy/openclaw-olares-skills",
+                        },
+                        {
+                          text: "Enable sandbox",
+                          link: "/use-cases/openclaw-enable-sandbox",
+                        },
+                        {
+                          text: "Upgrade OpenClaw",
+                          link: "/use-cases/openclaw-upgrade",
+                        },
+                        {
+                          text: "Common issues",
+                          link: "/use-cases/openclaw-legacy/openclaw-common-issues",
+                        },
+                      ]
                     },
-                    {
-                      text: "Enable web search",
-                      link: "/use-cases/openclaw-legacy/openclaw-web-access",
-                    },
-                    {
-                      text: "Manage skills and plugins",
-                      link: "/use-cases/openclaw-legacy/openclaw-skills",
-                    },
-                    {
-                      text: "Manage Olares with OpenClaw",
-                      link: "/use-cases/openclaw-legacy/openclaw-olares-skills",
-                    },
-                    {
-                      text: "Enable sandbox",
-                      link: "/use-cases/openclaw-enable-sandbox",
-                    },
-                    {
-                      text: "Upgrade OpenClaw",
-                      link: "/use-cases/openclaw-upgrade",
-                    },
-                    {
-                      text: "Common issues",
-                      link: "/use-cases/openclaw-legacy/openclaw-common-issues",
-                    },
-                  ]
+                  ],
                 },
                 {
                   text: "Hermes Agent",

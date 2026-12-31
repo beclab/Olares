@@ -6,9 +6,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, SearXNG, web search, web_search, web_fetch
-app_version: "3.0.0"
+app_version: "3.0.2"
 doc_version: "1.0"
-doc_updated: "2026-12-30"
+doc_updated: "2026-12-31"
 ---
 
 # Enable web search in OpenClaw
