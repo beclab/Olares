@@ -10,8 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/imageref"
+	"github.com/beclab/Olares/daemon/pkg/utils"
 	"github.com/distribution/reference"
 	"github.com/gofiber/fiber/v2"
+	"k8s.io/apimachinery/pkg/util/sets"
 	criapi "k8s.io/cri-api/pkg/apis"
 	criruntimev1 "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
@@ -43,7 +46,7 @@ func ListImages(ctx *fiber.Ctx, registry string) ([]*criruntimev1.Image, error) 
 	return filteredImages, nil
 }
 
-// InUse covers all container references. Pods lists only running consumers.
+// InUse covers workload templates and all CRI containers. Pods lists only running consumers.
 type NodeImage struct {
 	*criruntimev1.Image
 	Registries       []string  `json:"registries"`
@@ -55,11 +58,22 @@ type NodeImage struct {
 }
 
 type nodeImageServices struct {
-	images  criapi.ImageManagerService
-	runtime criapi.RuntimeService
+	images    criapi.ImageManagerService
+	runtime   criapi.RuntimeService
+	workloads sets.Set[string]
 }
 
-func openNodeImages() (*nodeImageServices, error) {
+// Each request takes a fresh cluster-wide snapshot, including confirmation
+// after a preview. Never do a full cluster scan per image in a bulk prune.
+func openNodeImages(ctx context.Context) (*nodeImageServices, error) {
+	client, err := utils.GetKubeClient()
+	if err != nil {
+		return nil, err
+	}
+	workloads, err := workloadImageRefs(ctx, client)
+	if err != nil {
+		return nil, fmt.Errorf("check workload image references: %w", err)
+	}
 	images, err := NewCRIImageService()
 	if err != nil {
 		return nil, err
@@ -68,7 +82,7 @@ func openNodeImages() (*nodeImageServices, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &nodeImageServices{images, runtime}, nil
+	return &nodeImageServices{images: images, runtime: runtime, workloads: workloads}, nil
 }
 
 // A key is present for every referenced image, even if no running pod can
@@ -115,18 +129,13 @@ func imageRegistries(image *criruntimev1.Image) []string {
 	return registries
 }
 
-func nodeImage(image *criruntimev1.Image, usage map[string][]string) NodeImage {
-	view := NodeImage{Image: image, Registries: imageRegistries(image), Pods: []string{}, Protected: image.Pinned}
-	for _, tag := range image.RepoTags {
-		// Older containerd releases may not mark the pod sandbox image as pinned.
-		last := tag[strings.LastIndex(tag, "/")+1:]
-		name, _, _ := strings.Cut(last, ":")
-		if name == "pause" || name == "pod-infrastructure" {
-			view.Protected = true
-		}
+func (s *nodeImageServices) nodeImage(image *criruntimev1.Image, usage map[string][]string) NodeImage {
+	refs := imageref.LocalKeys(image.Id, image.RepoTags, image.RepoDigests)
+	view := NodeImage{
+		Image: image, Registries: imageRegistries(image), Pods: []string{},
+		Protected: image.Pinned || imageref.IsSandbox(image.RepoTags),
+		InUse:     s.workloads.HasAny(refs...),
 	}
-	refs := append([]string{image.Id}, image.RepoTags...)
-	refs = append(refs, image.RepoDigests...)
 	for _, ref := range refs {
 		pods, referenced := usage[ref]
 		view.InUse = view.InUse || referenced
@@ -152,14 +161,14 @@ func (s *nodeImageServices) inventory(ctx context.Context) ([]NodeImage, error) 
 	usage := imageUsage(containers)
 	views := make([]NodeImage, 0, len(images))
 	for _, img := range images {
-		views = append(views, nodeImage(img, usage))
+		views = append(views, s.nodeImage(img, usage))
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].Id < views[j].Id })
 	return views, nil
 }
 
 func ListNodeImages(ctx context.Context) ([]NodeImage, error) {
-	s, err := openNodeImages()
+	s, err := openNodeImages(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -221,13 +230,13 @@ func (s *nodeImageServices) remove(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	img := nodeImage(status.Image, imageUsage(containers))
+	img := s.nodeImage(status.Image, imageUsage(containers))
 	if img.Protected {
 		return fiber.NewError(409, "image is pinned or required by the runtime")
 	}
 	if img.InUse {
 		if len(img.Pods) == 0 {
-			return fiber.NewError(409, "image is still referenced by a container")
+			return fiber.NewError(409, "image is still referenced by a workload or container")
 		}
 		return fiber.NewError(409, "image is used by: "+strings.Join(img.Pods, ", "))
 	}
@@ -235,7 +244,7 @@ func (s *nodeImageServices) remove(ctx context.Context, ref string) error {
 }
 
 func DeleteNodeImage(ctx context.Context, ref string) error {
-	s, err := openNodeImages()
+	s, err := openNodeImages(ctx)
 	if err != nil {
 		return err
 	}
@@ -265,7 +274,7 @@ func PruneNodeImages(ctx context.Context, req NodePruneRequest) (*PruneImageResu
 }
 
 func pruneImages(ctx context.Context, req *NodePruneRequest) (*PruneImageResult, error) {
-	s, err := openNodeImages()
+	s, err := openNodeImages(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +309,7 @@ func (s *nodeImageServices) prune(ctx context.Context, req *NodePruneRequest) (*
 		}
 	}
 	// Never expand the validated set. remove rechecks each candidate for
-	// references or protection acquired after the snapshot.
+	// current aliases, container references and runtime protection.
 	for _, img := range candidates {
 		if !preview {
 			if err := s.remove(ctx, img.Id); err != nil {

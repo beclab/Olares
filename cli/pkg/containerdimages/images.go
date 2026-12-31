@@ -25,6 +25,7 @@ import (
 // workload references match a local image even when no tag does.
 type Image struct {
 	ID          string   `json:"id"`
+	Pinned      bool     `json:"pinned,omitempty"`
 	Size        int64    `json:"size"`
 	RepoTags    []string `json:"repo_tags"`
 	RepoDigests []string `json:"repo_digests,omitempty"`

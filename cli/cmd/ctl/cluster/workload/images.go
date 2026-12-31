@@ -12,6 +12,7 @@ import (
 
 	"github.com/beclab/Olares/cli/cmd/ctl/cluster/internal/clusteropts"
 	"github.com/beclab/Olares/cli/pkg/cmdutil"
+	"github.com/beclab/Olares/cli/pkg/imageref"
 )
 
 func NewImagesCommand(f *cmdutil.Factory) *cobra.Command {
@@ -192,17 +193,17 @@ func collectWorkloadImageRefs(results []workloadKindResult) []workloadImageRef {
 }
 
 // filterRefsByImage keeps only the references whose image matches the
-// query, tag- and digest-normalized via imageMatchKeys (so "nginx"
+// query, tag- and digest-normalized via imageref.MatchKeys (so "nginx"
 // matches "docker.io/library/nginx:latest", and a digest pin matches
 // by digest).
 func filterRefsByImage(refs []workloadImageRef, query string) []workloadImageRef {
 	want := map[string]struct{}{}
-	for _, key := range imageMatchKeys(query) {
+	for _, key := range imageref.MatchKeys(query) {
 		want[key] = struct{}{}
 	}
 	var out []workloadImageRef
 	for _, ref := range refs {
-		for _, key := range imageMatchKeys(ref.Image) {
+		for _, key := range imageref.MatchKeys(ref.Image) {
 			if _, ok := want[key]; ok {
 				out = append(out, ref)
 				break
