@@ -66,8 +66,16 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
 
 ### 配置 TradingAgents
 
-1. 从启动台打开 **TradingAgents**，网页终端会自动启动交互式命令行。如果已进入对话界面，输入 `/model`。
-2. 在 **Where should answers come from?** 中选择 **OpenAI-compatible server**。
+1. 从启动台打开 **TradingAgents**。首次启动时，直接在设置向导中选择 **OpenAI-compatible server**，然后跳到第 3 步。
+2. 如果已进入对话界面，根据需要选择命令，再选择 **OpenAI-compatible server**。
+
+   | 使用场景 | 命令 |
+   | --- | --- |
+   | 首次配置 OpenAI 兼容服务，或切换到已保存的模型 | `/model` |
+   | 更换已保存的服务地址、模型 ID 或密钥，例如从直连 Muse 改为通过 Router 连接 | `/login` |
+
+   如果 `/model` 只显示旧模型，按 **Esc** 返回对话界面，输入 `/login` 重新配置。
+
 3. 依次填写以下信息，每填一项按一次 **Enter**。
 
    | 提示项 | 填写内容 |
@@ -77,11 +85,9 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
    | 服务端 API Key | 直接按 **Enter** 跳过。Olares 会向 Router 提供设备上运行的应用身份。 |
    | Tauric API Key（如有提示） | 本例可按 **Enter** 跳过。之后可输入 `/login`，选择 **Tauric** 补充密钥。 |
 
-4. 输入 `/status`，确认模型为 `default-chat (openai-compatible)`。没有配置 Tauric 密钥时，显示 **Yahoo prices only**，仍可完成本例。如果上下文显示 **32.8k**，且启动时提示无法识别上下文窗口，请先[检查上下文窗口](#context-window)。
+4. 输入 `/status`，确认模型为 `default-chat (openai-compatible)`。未配置 Tauric 密钥时，**Yahoo prices only** 也能完成本例。
 
-:::tip 其他连接方式
-如需直连 DeepSeek 等服务商，请输入 `/model`，选择相应服务商并按提示操作。直连 Ollama 或 Muse 时，选择 **OpenAI-compatible server**，填写该服务的地址、准确的模型 ID 和所需的密钥。用 `/login` 可以更新服务商密钥。
-:::
+本例中，如果 TradingAgents 提示按 131,072 个 token（128K）估算上下文长度，`/status` 会显示 **131k tokens**。这是正常提示，可以直接提问。
 
 ## 运行市场分析
 
@@ -106,27 +112,10 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
 
 ## 常见问题
 
-### 第一次提问就提示上下文不足 {#context-window}
+### 提问时提示上下文不足 {#context-window}
 
-如果服务没有返回所选模型 ID 对应的上下文窗口，TradingAgents 会按 32,768 个 token 计算。请求还包含工具定义和系统指令，因此即使问题很短也可能超限，新建会话也未必有效。
-
-1. 确认 `default-chat` 当前指向的模型。使用本地模型时，在 **Router** > **LLM** 中打开 **Model card**，查看单次请求可用的上下文长度。使用 Glimmer 时，还可以在 Basalt 应用的 [ENGINE_ARGS](./llm-base-apps.md#basalt-tuning) 中查看 `--max-context`。本例的服务端上限为 `262144`，客户端使用较小的窗口 `131072`。
-2. 输入 `/exit` 退出命令行应用。打开 Files，备份 **Data** > **tradingagents** > **tradingagents** > **config.json**。
-3. 在已有的 `providers` > `openai-compatible` 对象中添加或更新 `contextWindow` 字段，保留原有的 `baseURL` 和其他字段。以下为配置结构示例，请保留自己的 Router 地址。
-
-   ```json
-   {
-     "providers": {
-       "openai-compatible": {
-         "baseURL": "https://router.laresprime.olares.com/v1",
-         "contextWindow": 131072
-       }
-     }
-   }
-   ```
-
-   只有后端单次请求支持至少 128K 个 token 时，才可使用示例值 `131072`。该设置仅影响客户端的计算，不会扩大服务端的容量。更换服务地址或切换 `default-chat` 背后的模型后，请重新核对该值。
-4. 保存文件，回到 Bash 终端，运行 `tradingagents`。进入对话界面后输入 `/status`，本例应显示 **131k tokens**。重新提交问题。
+1. 输入 `/status`，确认当前模型为 `default-chat (openai-compatible)`。如果仍显示旧模型，请输入 `/login`，选择 **OpenAI-compatible server**，重新填写 Router 地址和 `default-chat`。
+2. 打开 **Router** > **Default models**，确认 `default-chat` 指向本地 Glimmer 且显示 **Callable**，然后返回 TradingAgents，输入 `/new` 重新提问。
 
 ### 终端显示 Process exited
 

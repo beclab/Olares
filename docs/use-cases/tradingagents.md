@@ -62,8 +62,16 @@ Re-enter missing settings during setup or use `/model` and `/login`. After verif
 
 ### Configure TradingAgents
 
-1. Open **TradingAgents** from Launchpad. The interactive CLI starts automatically. If you already see the chat prompt, enter `/model`.
-2. Under **Where should answers come from?**, select **OpenAI-compatible server**.
+1. Open **TradingAgents** from Launchpad. On first launch, select **OpenAI-compatible server** in the setup wizard and skip to step 3.
+2. If you already see the chat prompt, choose the command below that fits your situation, then select **OpenAI-compatible server**.
+
+   | When to use it | Command |
+   | --- | --- |
+   | Connect to an OpenAI-compatible server for the first time or switch to a saved model | `/model` |
+   | Change the saved server address, model ID or key, for example when moving from a direct Muse connection to Router | `/login` |
+
+   If `/model` lists only the old model, press **Esc** to return to the chat prompt and enter `/login` to replace the connection.
+
 3. Enter each value and press **Enter**.
 
    | Prompt | What to enter |
@@ -73,11 +81,9 @@ Re-enter missing settings during setup or use `/model` and `/login`. After verif
    | Server API key | Press **Enter** to skip. Olares supplies the identity of the app running on your device. |
    | Tauric API key, if prompted | Press **Enter** to skip for this example. To add it later, enter `/login` and select **Tauric**. |
 
-4. Enter `/status`. Check that the model is `default-chat (openai-compatible)`. With no Tauric key, **Yahoo prices only** is sufficient for this example. If the context shows **32.8k** and the CLI warns that the window is unknown, [check the context window](#context-window) before continuing.
+4. Enter `/status` and check that the model is `default-chat (openai-compatible)`. With no Tauric key, **Yahoo prices only** is sufficient for this example.
 
-:::tip Other ways to connect
-To connect directly to a provider such as DeepSeek, enter `/model`, select the provider and follow the prompts. For a direct Ollama or Muse connection, choose **OpenAI-compatible server** and supply that server's URL, exact model ID and key if required. Use `/login` to update provider credentials.
-:::
+In this example, TradingAgents may report an estimated context window of 131,072 tokens (128K). If `/status` shows **131k tokens**, you can start asking questions.
 
 ## Run a market analysis
 
@@ -102,27 +108,10 @@ To restore your previous model after the walkthrough, edit the route again and s
 
 ## Troubleshooting
 
-### The first question exceeds the context window {#context-window}
+### A question exceeds the context window {#context-window}
 
-If the server does not report a window for the selected model ID, TradingAgents assumes 32,768 tokens. Even a short question can exceed that budget because the request includes tool definitions and system instructions. Starting a new session may not help.
-
-1. Check which model serves `default-chat`. For a local model, open **Router** > **LLM** and check **Model card** for the effective context per request. For Glimmer, also check `--max-context` in the Basalt app's [ENGINE_ARGS](./llm-base-apps.md#basalt-tuning). The example uses a server limit of `262144` and a smaller client window of `131072`.
-2. Enter `/exit`. In Files, back up **Data** > **tradingagents** > **tradingagents** > **config.json**.
-3. In the existing `providers` > `openai-compatible` object, add or update `contextWindow`. Keep the existing `baseURL` and other fields. This example shows the relevant part of the file. Keep your own Router URL.
-
-   ```json
-   {
-     "providers": {
-       "openai-compatible": {
-         "baseURL": "https://router.laresprime.olares.com/v1",
-         "contextWindow": 131072
-       }
-     }
-   }
-   ```
-
-   Use `131072` only if the backend supports at least 128K tokens per request. This setting tells the client how much context to use. It does not increase the server's capacity. Check it again if you switch servers or the model behind `default-chat` changes.
-4. Save the file. At the Bash prompt, run `tradingagents` and enter `/status` in the CLI. For the example above, the context should read **131k tokens**. Retry the question.
+1. Enter `/status` and check that the active model is `default-chat (openai-compatible)`. If you see the previous model, enter `/login`, select **OpenAI-compatible server** and enter the Router URL and `default-chat` again.
+2. In **Router** > **Default models**, verify that `default-chat` points to the local Glimmer model and shows **Callable**. Return to TradingAgents, enter `/new` and ask again.
 
 ### The terminal shows Process exited
 
