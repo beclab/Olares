@@ -26,12 +26,22 @@ func (w Worker) provider(ctx context.Context, plan *Installation, mesh *Output) 
 	mesh.addProbes(plan.probes, nodeNetworks(nodes))
 	out := providerRoutes(control, nodes)
 	for _, l := range plan.Listeners {
-		if l.Namespace == "os-framework" && l.Port == 9091 && len(l.Selector) == 1 && l.Selector["app"] == "authelia-backend" {
-			out = append(out, w.tokenVerification(ctx, l, nodes, plan.probes...)...)
+		if l.Namespace != "os-framework" || len(l.Selector) != 1 {
+			continue
 		}
-		if l.Namespace == "os-framework" && l.Port == 18080 && len(l.Selector) == 1 && l.Selector["app"] == "system-provider" {
-			out = append(out, w.searchSources(ctx)...)
+		var routes []unstructured.Unstructured
+		switch {
+		case l.Port == 9091 && l.Selector["app"] == "authelia-backend":
+			routes, err = w.tokenVerification(ctx, l, nodes, plan.probes...)
+		case l.Port == 18080 && l.Selector["app"] == "system-provider":
+			routes, err = w.searchSources(ctx)
+		default:
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, routes...)
 	}
 	return out, nil
 }
@@ -111,12 +121,25 @@ func networksFor(cidrs map[string]bool) []any {
 	return networks
 }
 
+// Partial IP inventories cannot replace a previously verified source set.
+func (w Worker) providerPods(ctx context.Context, ns, app string) ([]core.Pod, error) {
+	pods, err := w.Registry.Client.CoreV1().Pods(ns).List(ctx, meta.ListOptions{LabelSelector: "app=" + app})
+	if err != nil || pods.Continue != "" || pods.RemainingItemCount != nil && *pods.RemainingItemCount != 0 {
+		err = access.InventoryError("provider pod inventory", err)
+		if access.RetryableAPIError(err) {
+			return nil, err
+		}
+		return nil, nil
+	}
+	return pods.Items, nil
+}
+
 // The daemon, Headscale and Zot have no proxy. Only Headscale waits for
 // session takeover before starting its token verification client.
-func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.NodeList, probes ...Grant) []unstructured.Unstructured {
+func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.NodeList, probes ...Grant) ([]unstructured.Unstructured, error) {
 	cidrs := nodeNetworks(nodes)
 	if cidrs == nil {
-		return nil
+		return nil, nil
 	}
 	// addProbes installs the shared route only with a complete node inventory.
 	var readyRoute string
@@ -139,14 +162,17 @@ func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.N
 			continue
 		}
 		ns, err := k.Namespaces().Get(ctx, src.ns, meta.GetOptions{})
+		if access.RetryableAPIError(err) {
+			return nil, err
+		}
 		if err != nil || ns.UID != uid || ns.DeletionTimestamp != nil || ns.Annotations[access.Installation] != string(w.Installation) || ns.Labels[access.Group+"/network-uid"] != string(uid) {
 			continue
 		}
-		pods, err := k.Pods(src.ns).List(ctx, meta.ListOptions{LabelSelector: "app=" + src.app})
-		if err != nil || pods.Continue != "" || pods.RemainingItemCount != nil && *pods.RemainingItemCount != 0 {
-			continue
+		pods, err := w.providerPods(ctx, src.ns, src.app)
+		if err != nil {
+			return nil, err
 		}
-		for _, p := range pods.Items {
+		for _, p := range pods {
 			if p.UID == "" || p.DeletionTimestamp != nil || p.Spec.HostNetwork || p.Spec.ServiceAccountName != src.sa || p.Status.Phase != core.PodRunning {
 				continue
 			}
@@ -159,7 +185,7 @@ func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.N
 		}
 	}
 	if len(cidrs) == 0 {
-		return nil
+		return nil, nil
 	}
 	parent := object{"group": policyGroup, "kind": "Server", "name": l.name()}
 	match := object{"method": "POST", "path": object{"type": "Exact", "value": "/auth/token/verify"}}
@@ -170,33 +196,39 @@ func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.N
 			resource(policyGroup+"/v1alpha1", "NetworkAuthentication", l.Namespace, name, object{"networks": networksFor(headscale)}),
 			routeAuthorization(l.Namespace, name, readyRoute, "NetworkAuthentication"))
 	}
-	return routes
+	return routes, nil
 }
 
 // Search3's clients send plain HTTP. Bind the two source queries to the
 // running Pods of this Helm deployment, never to the shared os-internal SA.
 // A missing or changing deployment withdraws only these two queries.
-func (w Worker) searchSources(ctx context.Context) []unstructured.Unstructured {
+func (w Worker) searchSources(ctx context.Context) ([]unstructured.Unstructured, error) {
 	const ns, name = "os-framework", "search3-sources"
 	k := w.Registry.Client
 	dep, err := k.AppsV1().Deployments(ns).Get(ctx, "search3", meta.GetOptions{})
+	if access.RetryableAPIError(err) {
+		return nil, err
+	}
 	if err != nil || dep.UID == "" || dep.DeletionTimestamp != nil || !helmOwned(dep, ns, ns) ||
 		dep.Spec.Template.Labels["app"] != "search3" || dep.Spec.Template.Spec.ServiceAccountName != "os-internal" {
-		return nil
+		return nil, nil
 	}
-	pods, err := k.CoreV1().Pods(ns).List(ctx, meta.ListOptions{LabelSelector: "app=search3"})
-	if err != nil || pods.Continue != "" || pods.RemainingItemCount != nil && *pods.RemainingItemCount != 0 {
-		return nil
+	pods, err := w.providerPods(ctx, ns, "search3")
+	if err != nil {
+		return nil, err
 	}
 	cidrs := map[string]bool{}
-	for i := range pods.Items {
-		pod := &pods.Items[i]
+	for i := range pods {
+		pod := &pods[i]
 		ref := meta.GetControllerOf(pod)
 		if pod.UID == "" || pod.DeletionTimestamp != nil || pod.Spec.HostNetwork || pod.Status.Phase != core.PodRunning ||
 			pod.Spec.ServiceAccountName != "os-internal" || ref == nil || ref.Kind != "ReplicaSet" || ref.UID == "" {
 			continue
 		}
 		rs, err := k.AppsV1().ReplicaSets(ns).Get(ctx, ref.Name, meta.GetOptions{})
+		if access.RetryableAPIError(err) {
+			return nil, err
+		}
 		if err != nil || rs.UID != ref.UID || rs.DeletionTimestamp != nil || !meta.IsControlledBy(rs, dep) {
 			continue
 		}
@@ -205,7 +237,7 @@ func (w Worker) searchSources(ctx context.Context) []unstructured.Unstructured {
 		}
 	}
 	if len(cidrs) == 0 {
-		return nil
+		return nil, nil
 	}
 	parent := object{"group": policyGroup, "kind": "Server", "name": name}
 	server := resource(policyGroup+"/v1beta3", "Server", ns, name, object{
@@ -216,5 +248,5 @@ func (w Worker) searchSources(ctx context.Context) []unstructured.Unstructured {
 		object{"method": "GET", "path": object{"type": "Exact", "value": "/app-store/api/v2/market/search"}},
 		object{"method": "POST", "path": object{"type": "Exact", "value": "/api/search/sync_search/"}},
 	}}
-	return append([]unstructured.Unstructured{server}, authorizedRoute(ns, parent, name, "NetworkAuthentication", rule, object{"networks": networksFor(cidrs)})...)
+	return append([]unstructured.Unstructured{server}, authorizedRoute(ns, parent, name, "NetworkAuthentication", rule, object{"networks": networksFor(cidrs)})...), nil
 }
