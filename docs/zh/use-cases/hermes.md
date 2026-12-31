@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, 子代理, 技能, Discord, Gateway API, Open WebUI
-app_version: "2.0.0"
-doc_version: "1.0"
-doc_updated: "2026-12-25"
+app_version: "3.0.1"
+doc_version: "1.1"
+doc_updated: "2026-12-31"
 ---
 
 :::warning
@@ -21,9 +21,9 @@ Hermes Agent 是 Nous Research 开发的 AI 助手，能把你的指令转化为
 在 Olares 上，Hermes Agent 使用 Router 的默认聊天模型，你可以直接在浏览器中对话，无需填写模型 API 密钥。你还可以通过内置的 Olares 技能在对话中管理 Olares 设备，或通过兼容 OpenAI 的 Gateway API 连接其他应用。
 
 :::warning 新版与旧版
-本文适用于新版 **Hermes Agent**（chart 2.x.x）。你可以在应用市场的应用详情页查看 **Chart 版本**。
+本文适用于新版 **Hermes Agent**（chart 3.x.x）。你可以在应用市场的应用详情页查看 **Chart 版本**。
 
-- 如果你安装的是 chart 1.x.x，请参阅[旧版教程](hermes-legacy.md)。根据安装版本的不同，旧版应用可能显示为 **Hermes Agent** 或 **Hermes Agent (Legacy)**。
+- 如果你使用的是 **Hermes Agent (Legacy)**（chart 2.x.x），请参阅[旧版教程](hermes-legacy.md)。更早的旧版应用（chart 1.x.x）可能仍显示为 **Hermes Agent**。
 - 如果要将数据从旧版迁移到 Hermes Agent，请参阅[迁移指南](hermes-migration.md)。
 :::
 
@@ -56,7 +56,7 @@ Hermes Agent 是 Nous Research 开发的 AI 助手，能把你的指令转化为
 ## 安装 Hermes Agent
 
 1. 打开应用市场，搜索“Hermes Agent”。
-2. 选择 **Hermes Agent**。如果有两个同名应用，请选择 chart 版本为 2.x.x 的应用。
+2. 选择 chart 版本为 3.x.x 的 **Hermes Agent**。
 3. 点击**获取**，再点击**安装**，等待安装完成。
 
 ## 与 Hermes Agent 对话
@@ -229,6 +229,8 @@ hermes chat --resume SESSION_ID
    ![Hermes 在新的西班牙旅行对话中加载 family-trip-planner，并沿用了艺术、美食和少走路的偏好](/images/manual/use-cases/hermes-reuse-skill.png#bordered)
 
 5. 查看推荐的行程，确认 Hermes 是否考虑了你之前保存的旅行偏好。
+
+要安装其他人编写的技能或启用 QQ Bot 等插件，请参阅[管理 Hermes Agent 技能和插件](hermes-skills.md)。
 
 ## 将 Hermes Agent 接入其他应用
 

@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Metube, MeTube, 音视频, 下载目录"
-app_version: "1.0.15"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.16"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,11 @@ doc_updated: "2026-12-23"
 
 MeTube 在 Olares 设备上执行下载。音频和视频默认都保存到 Home/Downloads。
 
+安装 MeTube 需要 Olares 1.12.7 或更高版本。
+
 ## 开始下载
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 Metube，从启动台打开应用。
+1. 在应用市场安装 MeTube，从启动台打开应用。
 2. 粘贴自己拥有或获准下载的媒体链接。选择视频格式或仅提取音频，添加到队列。
 
 ## 查找文件

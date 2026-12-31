@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, FreshRSS, RSS 阅读器, API 密码"
-app_version: "1.0.18"
-doc_version: "1.0"
-doc_updated: "2026-12-22"
+app_version: "1.0.20"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,15 @@ doc_updated: "2026-12-22"
 
 FreshRSS 可以将多个订阅源的文章汇集到网页阅读器中。安装时需要分别设置网页登录密码和第三方阅读器使用的 API 密码。
 
+安装 FreshRSS 需要 Olares 1.12.7 或更高版本。
+
 ## 设置管理员账号
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 **FreshRSS**，填写邮箱地址和管理员用户名。
+:::warning 升级前备份数据和扩展
+升级前，请备份 `data` 和 `extensions` 目录，并为两个目录各预留一份副本的空间。升级后 FreshRSS 使用副本。若回退到旧版，旧版将无法读取升级后的改动。
+:::
+
+1. 在应用市场安装 **FreshRSS**，填写邮箱地址和管理员用户名。
 2. 设置管理密码（`ADMIN_PASSWORD`）和不同的 API 密码（`ADMIN_API_PASSWORD`），每个密码至少 7 个字符。
 3. 从启动台打开 FreshRSS，使用管理员用户名和管理密码登录。
 

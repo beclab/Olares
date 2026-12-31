@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Palworld, 游戏服务器, 自托管, Overlay gateway, VPN, 游戏
-app_version: "1.0.0"
-doc_version: "1.0"
-doc_updated: "2026-08-19"
+app_version: "0.1.15"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/palworld.md)为准。
@@ -27,7 +27,7 @@ Olares 上的 Palworld 运行的是专用 Palworld 服务器。你通过控制�
 
 ## 准备工作
 
-- **Olares OS**：Olares 版本为 1.12.6 或更高。
+- **Olares OS**：Olares 版本为 1.12.7 或更高。
 - **硬件与网络**：Olares 设备运行在原生的 Linux 主机上，并使用有线以太网连接。Overlay gateway 在 Wi-Fi 或 WSL 环境下无法工作。
 - **权限**：需要 Super admin 开启系统级的 Overlay gateway 服务。服务开启后，Admin 或 Member 可以为 Palworld 启用 Overlay gateway。
 - **客户端要求**：每位玩家的电脑上需有支持手动输入服务器地址的正版 Palworld 客户端。例如，Windows、Mac 或 Linux（通过 Steam Proton）上的 Steam 客户端均可。
@@ -78,7 +78,7 @@ Overlay gateway 会为 Palworld 分配一个专用的本地 IP 地址，让同�
 Palworld 不能同时使用 Overlay gateway 和 VPN。通过 VPN 连接前，管理员必须在 **Settings** > **Network** > **Overlay gateway** 中关闭 Palworld 的 Overlay gateway。Palworld 应用本身需保持 **Running**。
 :::
 
-1. 确保已启用 [LarePass VPN](../manual/get-started/local-access.md#using-larepass-vpn)。
+1. 确保已启用 [LarePass VPN](../manual/get-started/local-access.md#使用-larepass-专用网络)。
 2. 启动 Palworld，选择 **Join Multiplayer Game**。
 3. 在地址栏中，按以下格式输入：
 

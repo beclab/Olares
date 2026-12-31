@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Unsloth, Unsloth Studio, fine-tuning, QLoRA, LoRA, GGUF, JupyterLab, local LLM
-app_version: "0.0.8"
-doc_version: "1.4"
-doc_updated: "2026-12-11"
+app_version: "0.0.10"
+doc_version: "1.5"
+doc_updated: "2026-12-30"
 ---
 
 # Fine-tune and run open models with Unsloth
@@ -39,7 +39,7 @@ Both run on your Olares device and share its GPU, model cache, and application f
 
 ## Prerequisites
 
-- An x86-64 (amd64) Olares device with an NVIDIA GPU.
+- An x86-64 (amd64) device with an NVIDIA GPU running Olares 1.12.7 or later.
 - Internet access to Hugging Face for downloading models and datasets.
 
 ## Install Unsloth

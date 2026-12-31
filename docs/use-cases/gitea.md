@@ -5,18 +5,24 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Gitea, Git, repository, access token"
-app_version: "1.0.26"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.31"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Clone your first Gitea repository
 
 Gitea hosts Git repositories on your Olares device. You can keep the repository private even though the site uses a public entrance.
 
+Gitea requires Olares 1.12.7 or later.
+
 ## Initialize Gitea
 
-1. Install Gitea from Market on Olares 1.12.6 or later. Open it from Launchpad and complete the initial setup promptly.
+:::warning Check your SSH settings before upgrading
+Back up both the app and its database before upgrading. Gitea now uses its built-in SSH server on port 22. If you customized OpenSSH, review your settings before switching.
+:::
+
+1. Install Gitea from Market. Open it from Launchpad and complete the initial setup promptly.
 2. Keep the PostgreSQL settings supplied by Olares. Check that the base URL uses the HTTPS domain you opened. Expand the administrator account settings, enter a username, email, and password, and finish installation.
 3. Sign in and create a private repository named `notes`. Initialize it with a README so you have a file to clone.
 

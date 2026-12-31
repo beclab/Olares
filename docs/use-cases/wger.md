@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, wger, workout journal, body weight, nutrition, MCP, Lares, Hermes Agent, self-hosted"
 app_version: "0.0.10"
-doc_version: "1.3"
-doc_updated: "2026-11-18"
+doc_version: "1.4"
+doc_updated: "2026-12-30"
 ---
 
 # Keep a workout and nutrition journal with wger
@@ -147,7 +147,7 @@ Connect an AI assistant to wger through MCP to query your journal and record bod
 This preview connection accesses the wger `admin` account, regardless of which wger account you use in a client. To query the records created above, keep them in `admin`. Anyone with the MCP token can access that account's records and enabled creation tools.
 :::
 
-First complete the [Lares setup](lares.md#get-started) or [Hermes Agent setup](hermes.md#step-2-run-the-setup-wizard), with a chat model available through [Router](olares-router.md).
+First complete the [Lares setup](lares.md#prepare-the-model) or [Hermes Agent setup](hermes.md), with a chat model available through [Router](olares-router.md).
 
 ### Get the connection details
 
@@ -189,34 +189,24 @@ Choose an agent below. Both use the same queries later in this guide.
 </template>
 <template #Hermes-Agent>
 
-1. In Files, go to **Data** > **hermesagent** > **home** and make a backup of `config.yaml`.
-2. Add the following `wger_lab` entry under `mcp_servers`. Replace `WGER_MCP_ENDPOINT` and `WGER_MCP_TOKEN` with the values you obtained above, keeping `/mcp` after the endpoint. Preserve existing servers and your model settings. If `mcp_servers` already exists, add the entry under it instead of creating a second key.
+Hermes Agent requires Olares 1.12.8 or later.
 
-   ```yaml
-   mcp_servers:
-     wger_lab:
-       url: "WGER_MCP_ENDPOINT/mcp"
-       headers:
-         Authorization: "Bearer WGER_MCP_TOKEN"
-       connect_timeout: 30
-       timeout: 60
-       tools:
-         include:
-           - list_routines
-           - get_routine
-           - search_exercises
-           - get_exercise
-           - list_workout_logs
-           - list_workout_sessions
-           - list_nutrition_plans
-           - list_log_items
-           - nutrition_summary
-           - get_body_weight_history
-           - log_body_weight
+1. Open **Hermes Agent** from Launchpad. In a chat, expand the right sidebar and click **+** > **Terminal**.
+2. Replace `WGER_MCP_ENDPOINT` with the endpoint you copied. Keep `/mcp` at the end of the URL. Run the command in the terminal.
+
+   ```bash
+   hermes mcp add wger_lab --url "WGER_MCP_ENDPOINT/mcp"
    ```
 
-3. Save the file. If you use [terminal chat](hermes.md#option-1-terminal-chat), exit the current session with `/exit`, then run `hermes` again to load the connection.
-4. Send one request at a time and review the wger tool results in the conversation.
+3. Enter `y` when asked whether the server requires authentication. At **API key / Bearer token**, paste the value of `MCP_STATIC_TOKEN` without the `Bearer` prefix.
+4. When asked to enable all tools, enter `select`. Keep the tools you need for each task and confirm your selection.
+
+   - **Workout** `list_routines`, `get_routine`, `search_exercises`, `get_exercise`, `list_workout_logs`, `list_workout_sessions`
+   - **Nutrition** `list_nutrition_plans`, `list_log_items`, `nutrition_summary`
+   - **Weight history** `get_body_weight_history`
+   - **Record weight** `log_body_weight`
+
+5. Run `hermes` to start a new chat. Send one request at a time and review the wger tool results.
 
 </template>
 </Tabs>

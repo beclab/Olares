@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Mastodon, MinIO, SMTP, 实例域名"
-app_version: "1.0.26"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.0.33"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,15 @@ doc_updated: "2026-12-22"
 
 Mastodon 账号地址包含实例域名。Olares 使用 Mastodon 网页入口的域名作为实例域名。[初始化后更换域名](https://docs.joinmastodon.org/admin/config/#local_domain)可能导致已有账号和跨站通信出现问题。
 
+安装 Mastodon 需要 Olares 1.12.7 或更高版本。
+
 ## 准备存储和邮件服务
 
-1. 确认 Olares 版本为 1.12.6 或更高版本，且已安装 **MinIO** 用于存储媒体文件。如有需要，请联系 Olares 管理员从应用市场安装。
+:::warning 升级前停止 Mastodon
+停止应用后，请确认剩余空间足以复制本地媒体和 Redis 数据。升级完成后，Mastodon 会保留原目录，并将新数据写入新目录。
+:::
+
+1. 确认已安装 **MinIO** 用于存储媒体文件。如有需要，请联系 Olares 管理员从应用市场安装。
 2. 为当前 Olares 账号[配置 SMTP 发信](/zh/manual/configure-smtp)。Mastodon 使用这些设置发送确认和密码重置邮件。
 
 ## 登录站点所有者账号

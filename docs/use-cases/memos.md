@@ -5,18 +5,20 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Memos, notes, tags, visibility"
-app_version: "1.0.21"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.23"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 # Save a private note in Memos
 
 Memos keeps short notes in a searchable timeline. Each note has its own visibility setting within the site.
 
+Memos requires Olares 1.12.7 or later.
+
 ## Set up your account
 
-1. Install Memos from Market on Olares 1.12.6 or later. Open the app from Launchpad and create the first account, which manages the instance.
+1. Install Memos from Market. Open the app from Launchpad and create the first account, which manages the instance.
 2. Review registration settings before sharing the site. The [Olares entrance policy](../manual/olares/settings/manage-entrance.md) controls who can reach the site.
 
 ## Write and find a memo
@@ -27,3 +29,4 @@ Memos keeps short notes in a searchable timeline. Each note has its own visibili
 ## Learn more
 
 - [Get started with Memos](https://usememos.com/docs/getting-started)
+- [Recover Memos if it fails to start after an upgrade](https://github.com/beclab/apps/blob/main/memos/RECOVERY.md)

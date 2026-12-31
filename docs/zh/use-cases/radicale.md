@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Radicale, CalDAV, CardDAV, 日历同步"
-app_version: "1.0.16"
-doc_version: "1.1"
-doc_updated: "2026-12-22"
+app_version: "1.0.17"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -22,9 +22,15 @@ Radicale 通过 CalDAV 同步日历，通过 CardDAV 同步通讯录。[DAVx⁵]
 应用市场提供的默认配置接受任意用户名和密码。用户名用于区分数据空间，单靠密码无法保护数据。仅在你信任所有能访问该入口的用户时使用此配置。请勿将入口设为公开。
 :::
 
+安装 Radicale 需要 Olares 1.12.7 或更高版本。
+
 ## 创建日历或通讯录
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 **Radicale**，从启动台打开应用。
+:::info 升级后检查同步
+升级前，请确认磁盘有足够空间复制日历和通讯录。升级后，在客户端编辑一条日程或联系人，确认更改已同步后再删除 `*.old-owner-backup` 备份目录。
+:::
+
+1. 在应用市场安装 **Radicale**，从启动台打开应用。
 2. 为这次测试选一个用户名和独立密码。登录后创建名为 `Test` 的日历或通讯录。
 3. 打开**设置** > **应用** > **Radicale**，选择 **Radicale** 入口，复制**端点**中的 HTTPS 地址。
 

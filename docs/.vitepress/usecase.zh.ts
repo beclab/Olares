@@ -144,6 +144,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/zh/use-cases/hermes-files",
                     },
                     {
+                      text: "管理技能和插件",
+                      link: "/zh/use-cases/hermes-skills",
+                    },
+                    {
                       text: "使用 Hermes Agent 管理 Olares",
                       link: "/zh/use-cases/hermes-olares-skills",
                     },
@@ -487,6 +491,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "MiniMax H3",
                   link: "/zh/use-cases/minimax-h3",
+                },
+                {
+                  text: "OpenTV",
+                  link: "/zh/use-cases/opentv",
                 },
                 /*{
                   text: "Duix.Avatar",

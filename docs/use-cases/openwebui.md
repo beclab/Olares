@@ -7,9 +7,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Open WebUI, self-hosted AI platform, local LLM, open webui on olares
-app_version: "1.0.38"
-doc_version: "3.1"
-doc_updated: "2026-11-18"
+app_version: "1.0.56"
+doc_version: "3.2"
+doc_updated: "2026-12-30"
 ---
 
 # Set up Open WebUI for local AI chat
@@ -33,10 +33,15 @@ In this guide, you will learn how to:
 
 Before you begin, you need:
 
+- Olares 1.12.7 or later.
 - The following model:
    | Model type | Model | How to get it |
    | :--- | :--- | :--- |
    | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
+
+:::warning Before upgrading to Open WebUI 0.14.2
+All members of a shared folder can see the memories in that folder after the upgrade. Delete any private memories from shared folders before upgrading. Leave enough disk space for automatic data migration, then sign in again when the upgrade finishes.
+:::
 
 ## Install Open WebUI
 

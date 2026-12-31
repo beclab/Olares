@@ -7,9 +7,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Open WebUI, self-hosted AI platform, local LLM, open webui on olares
-app_version: "1.0.38"
-doc_version: "3.1"
-doc_updated: "2026-11-18"
+app_version: "1.0.56"
+doc_version: "3.2"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -37,11 +37,16 @@ Open WebUI 是一个自托管的聊天界面，让你在 Olares 设备上与本�
 
 开始前，你需要：
 
+- Olares 1.12.7 或更高版本。
 - 以下模型：
 
    | 模型类型 | 模型 | 获取方式 |
    | :--- | :--- | :--- |
    | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从应用市场安装 |
+
+:::warning 升级到 Open WebUI 0.14.2 前
+升级后，共享文件夹中的记忆对所有文件夹成员可见。升级前，请从共享文件夹中删除需要保密的记忆，并为自动迁移数据预留磁盘空间。升级完成后，重新登录 Open WebUI。
+:::
 
 ## 安装 Open WebUI
 

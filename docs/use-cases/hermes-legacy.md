@@ -23,11 +23,11 @@ Hermes Agent is a self-directed AI assistant that connects to your local models 
 In Olares, you can use the built-in skills that allow your agent to manage your device's files and applications. You can also interact with your agent remotely via messaging platforms like Discord, or integrate it with other applications like Open WebUI.
 
 :::warning This guide covers the legacy app
-The legacy app uses chart 1.x.x. Depending on the installed version, it may appear in Market as **Hermes Agent** or **Hermes Agent (Legacy)**.
+In Market, the legacy app appears as **Hermes Agent (Legacy)** (chart 2.x.x). Earlier versions of the legacy app (chart 1.x.x) may still appear as **Hermes Agent**.
 
 To accommodate breaking changes in Hermes Agent 1.0, Olares redesigned how it deploys Hermes Agent. You can't upgrade the legacy app in place.
 
-You can [install the new Hermes Agent](hermes.md#install-hermes-agent) (chart 2.x.x) alongside the legacy app and [migrate your data](hermes-migration.md) when you're ready.
+You can [install the new Hermes Agent](hermes.md#install-hermes-agent) (chart 3.x.x) alongside the legacy app and [migrate your data](hermes-migration.md) when you're ready.
 :::
 
 ## Learning objectives

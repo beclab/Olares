@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Formbricks, 链接问卷, 反馈"
-app_version: "1.0.8"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+app_version: "1.0.15"
+doc_version: "1.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -18,9 +18,11 @@ doc_updated: "2026-12-23"
 
 链接问卷可以直接在浏览器中填写，无需将表单嵌入网站。
 
+安装 Formbricks 需要 Olares 1.12.7 或更高版本。
+
 ## 创建问卷
 
-1. 在 Olares 1.12.6 或更高版本的应用市场安装 Formbricks。从启动台打开应用，注册账号，按提示设置组织和项目。
+1. 在应用市场安装 Formbricks。从启动台打开应用，注册账号，按提示设置组织和项目。
 2. 创建链接问卷，添加一个问题，例如希望工作坊讨论哪个主题。预览选项后发布问卷。
 
 ## 检查访问和答卷
