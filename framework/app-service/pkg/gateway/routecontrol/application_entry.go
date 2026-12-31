@@ -1,6 +1,7 @@
 package routecontrol
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -20,6 +21,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// The manager retains the manifest while the application controller defaults
+// an omitted authLevel to private. Preserve every non-empty value for validation.
+func entranceAuthLevel(level string) string {
+	return cmp.Or(level, constants.AuthorizationLevelOfPrivate)
+}
 
 // Browser entrances use the tenant session. Service callers retain their
 // separate in-cluster JWT route. Derive every host from the installed release.
