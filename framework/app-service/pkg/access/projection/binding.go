@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	appsv1 "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
@@ -40,7 +42,8 @@ func callerNamespaces(o *unstructured.Unstructured) map[string]bool {
 		for _, item := range rules {
 			rule, _ := item.(map[string]any)
 			ns, _ := rule["namespace"].(string)
-			if rule["type"] == "AppInstance" && ns != "" && ns != access.Namespace {
+			// Platform observers are bound by the installer during handoff.
+			if rule["type"] == "AppInstance" && ns != "" && !strings.HasPrefix(ns, "os-") {
 				names[ns] = true
 			}
 		}
@@ -278,8 +281,20 @@ func canEnroll(ns *core.Namespace, t *core.PodTemplateSpec) bool {
 		}
 		return ns.Annotations[k]
 	}
-	mode := get(inboundPolicy)
-	if get("linkerd.io/inject") != "enabled" || get("config.linkerd.io/skip-inbound-ports") != "" || get("config.linkerd.io/skip-subnets") != "" || mode != "all-authenticated" && mode != "cluster-authenticated" {
+	if get(mesh.LinkerdInjectAnnotation) != mesh.LinkerdInjectEnabled || get("config.linkerd.io/skip-inbound-ports") != "" || get("config.linkerd.io/skip-subnets") != "" {
+		return false
+	}
+	switch get(inboundPolicy) {
+	case "all-authenticated", "cluster-authenticated":
+	case "":
+		// An app-service managed native proxy may have been installed without
+		// an explicit policy. Stage the gateway route before switching to deny.
+		if ns.Annotations[inboundPolicy] != "" ||
+			t.Annotations[mesh.CallerLinkerdInjectManagedAnnotation] != mesh.CallerLinkerdInjectManagedValue ||
+			t.Annotations[mesh.NativeSidecarAnnotation] != "true" || t.Annotations[mesh.LinkerdInjectAnnotation] != mesh.LinkerdInjectEnabled {
+			return false
+		}
+	default:
 		return false
 	}
 	for _, c := range slices.Concat(t.Spec.Containers, t.Spec.InitContainers) {

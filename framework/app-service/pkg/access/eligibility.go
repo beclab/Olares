@@ -45,6 +45,13 @@ func allowedSources(def map[string]any, standalone bool) (map[sourceRule]struct{
 		rule.namespace, _ = fields["namespace"].(string)
 		if rule.kind == "AppInstance" {
 			rule.account = accountName(rule.namespace, rule.account)
+			// The v1alpha1 Platform selector has a closed namespace enum.
+			// Other installed peers use an exact instance selector, verified
+			// as a platform principal, never as an AnyUserApp candidate.
+			if standalone && requestPlatform(rule.namespace, rule.application, rule.account) &&
+				!platformIdentity(rule.namespace, rule.application, rule.account) {
+				rule.kind = "Platform"
+			}
 		}
 		valid := false
 		switch rule.kind {
