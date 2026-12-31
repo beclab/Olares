@@ -100,7 +100,7 @@ Once enabled, OpenClaw automatically creates and uses the isolated sandbox envir
 
 To verify that the sandbox is working, test it using an external channel such as Discord:
 
-1. Ensure that your [Discord is integrated](/use-cases/openclaw-integration.md).
+1. Ensure that your [Discord is integrated](openclaw-legacy/openclaw-integration.md).
 2. In your Discord, send the following direct message to the agent:
 
     ```text

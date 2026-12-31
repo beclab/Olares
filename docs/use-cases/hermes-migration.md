@@ -57,10 +57,10 @@ The backups can contain credentials, so store them in a private folder outside b
 ## Migrate your data
 
 :::warning Migration replaces data and settings in the new app
-Migration copies your legacy data over the new app's existing data and settings instead of merging them. Your legacy chats replace the new app's existing chats.
+Migration replaces the new app's existing data and settings with those from the legacy app. The two apps' data won't be merged. The legacy app keeps its original data.
 :::
 
-Once you've checked both backups, you can migrate your data from the legacy app to the new app in a [Lares](#option-1-use-lares) chat or from your terminal with [Olares CLI](#option-2-use-olares-cli).
+Once you've checked both backups, you can migrate your data from the legacy app to the new app in a [Lares](#option-1-use-lares) chat or from your terminal with [Olares CLI](#option-2-use-olares-cli). Use only one migration method at a time.
 
 Both methods show a preview first with the source and destination apps. Review the preview, then confirm to start transferring data or cancel without changing anything.
 
@@ -76,7 +76,7 @@ Both methods show a preview first with the source and destination apps. Review t
 3. If Lares asks you to identify the apps, select `hermesagent` as the source and `hermesagent2` as the destination. This only sets the direction.
 4. Wait for Lares to verify the migration script against the new app's Market listing. Stop if verification fails or Lares proposes copying the data manually.
 5. On the confirmation card, check that the source is `hermesagent` and the destination is `hermesagent2`. Review the warning about replacing the new app's data and settings. Credentials, messaging channels, and scheduled tasks can also transfer.
-6. To proceed, select **Confirm migration** and click **Submit** within 10 minutes of the preview.
+6. To proceed, select **Confirm migration** and click **Submit** within 10 minutes of the preview. If the card is missing or has expired, ask Lares to check the migration status before requesting a new preview. You can't confirm the migration with a text reply.
 
    If the direction is wrong or unclear, or you only want a preview, select **Cancel** and click **Submit**. Once Lares confirms cancellation, you can restart the legacy app in Market and leave the new app stopped.
 
@@ -104,7 +104,7 @@ Both methods show a preview first with the source and destination apps. Review t
    python3 migrate.py hermes migrate
    ```
 
-5. Review the migration preview. Check that the app ID on the **Source** line is `hermesagent` and the app ID on the **Target** line is `hermesagent2`. In the following example, `<version>` stands for each app's chart version.
+5. Look for `MARKET VERIFIED` in the terminal to confirm that the migration script passed verification. If verification fails, stop. In the preview, check that the app ID on the **Source** line is `hermesagent` and the app ID on the **Target** line is `hermesagent2`. In the following example, `<version>` stands for each app's chart version.
 
    ```text
    Source: Hermes Agent (Legacy) hermesagent <version> stopped
@@ -135,7 +135,7 @@ After migration, the new app starts and the legacy app stays stopped to avoid du
 
 1. In Market, open **My Olares** and check that the new app is running and the legacy app is stopped.
 2. In Files, open `Data/hermesagent2/migration/result.json`. Check the session and message counts under `history`. Look under `review` for conflicts, missing permissions, or settings that need attention.
-3. Open the new Hermes Agent and check the features you used in the legacy app, such as chat, file access, memory, custom skills, and scheduled tasks.
+3. Open the new Hermes Agent app and check the features you normally use, such as chat, file access, memory, and custom skills.
 
 :::details Check channel permissions and API keys
 - If you use messaging channels, check that your bots are connected and only authorized users can access them.
@@ -166,7 +166,7 @@ If you prefer the legacy app and still have it installed with its original data,
 When you reopen the legacy app, you'll see the data it had before migration. Any changes you make in one app after migration stay in that app and don't sync to the other.
 
 1. Open Market, go to **My Olares**, and stop the new **Hermes Agent** app.
-2. Once the new app shows **Stopped**, start **Hermes Agent (Legacy)**.
+2. Once the new app shows **Stopped**, start the legacy app.
 
 ### Roll back the migration
 

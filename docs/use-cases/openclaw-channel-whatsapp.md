@@ -129,5 +129,5 @@ To fully disconnect WhatsApp from OpenClaw, you must remove the configuration fr
 
 ## Next steps
 
-- [Optional: Enable web search](openclaw-web-access.md)
-- [Manage skills and plugins](openclaw-skills.md)
+- [Optional: Enable web search](openclaw-legacy/openclaw-web-access.md)
+- [Manage skills and plugins](openclaw-legacy/openclaw-skills.md)

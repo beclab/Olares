@@ -1,80 +1,69 @@
 ---
 outline: [2, 3]
-description: Learn how to enable web search in OpenClaw using SearXNG to give your AI agent access to real-time internet information.
+title: Enable web search in OpenClaw
+description: Connect OpenClaw to SearXNG on Olares to search the web for current information and check the sources in chat.
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenClaw, OpenClaw tutorial, OpenClaw learning, OpenClaw web search
-app_version: "1.0.36"
-doc_version: "2.5"
-doc_updated: "2026-11-18"
+      content: Olares, OpenClaw, SearXNG, web search, web_search, web_fetch
+app_version: "3.0.0"
+doc_version: "1.0"
+doc_updated: "2026-12-30"
 ---
 
-# Optional: Enable web search in OpenClaw
+# Enable web search in OpenClaw
 
-By default, OpenClaw answers questions using only its training data. It cannot access current events, real-time news, or live web content. To give your agent internet access, connect it to a web search provider.
-
-This guide uses SearXNG, a privacy-focused meta-search engine that aggregates results from multiple sources without tracking users. You can install SearXNG as a self-hosted instance from the Olares Market.
+Web search lets OpenClaw look up current information and include links to its sources in chat. This guide uses SearXNG, a search service you can run on Olares without an API key.
 
 ## Learning objectives
 
-In this guide, you will learn how to:
-- Install SearXNG from the Olares Market.
-- Get the SearXNG endpoint.
-- Configure OpenClaw to use SearXNG for web search and fetching.
-- Verify that the web search tool is working.
+- Connect OpenClaw to SearXNG for web search.
+- Verify that OpenClaw searches the web and check its sources.
 
-## Step 1: Install SearXNG
+## Prerequisites
 
-Install SearXNG from Market.
+- Olares 1.12.8 or later.
+- [OpenClaw](openclaw.md#install-openclaw) installed and ready for [browser chat](openclaw.md#chat-with-openclaw) with a model that supports tool calls.
 
-1. Open Market, and search for "SearXNG".
+## Get the SearXNG endpoint
 
-   ![SearXNG](/images/manual/use-cases/perplexica-searxng.png#bordered)
+OpenClaw needs the address of the SearXNG service on your Olares device. If SearXNG is already installed, skip the first step.
 
-2. Click **Get**, and then click **Install**. Wait for the installation to finish.
+1. As an administrator, open Market, search for "SearXNG", click **Get**, then **Install**, and wait for the installation to finish.
+2. In Olares Settings, go to **Applications** > **SearXNG** > **Entrances** > **SearXNG** and copy the HTTPS URL under **Endpoint**.
 
-## Step 2: Get the SearXNG endpoint
+## Connect OpenClaw to SearXNG
 
-OpenClaw needs the SearXNG endpoint to connect to its search service.
+Use the OpenClaw configuration wizard to select SearXNG as your search provider and enter the address you copied.
 
-1. Go to Olares **Settings** > **Applications** > **SearXNG** > **Entrances**.
-2. Select **SearXNG**, then copy the **Endpoint** URL.
-
-## Step 3: Connect OpenClaw to SearXNG
-
-Connect OpenClaw to SearXNG.
-
-1. Open the OpenClaw CLI.
-2. Run the following command to start the configuration wizard:
+1. Open **OpenClaw CLI (SSH)** from Launchpad.
+2. Run the following command to configure web tools.
 
    ```bash
    openclaw configure --section web
    ```
 
-3. Configure the settings as follows:
+3. Follow the prompts to set up web search. Press **Enter** to confirm each choice.
 
-   | Setting | Option |
-   |:---------|:-------|
-   | <nobr>Enable the web_search tool</nobr> | Yes |
-   | <nobr>Search provider</nobr> | SearXNG Search |
-   | <nobr>SearXNG Base URL</nobr> | Paste the SearXNG Endpoint URL copied in Step 2. |
-   | <nobr>Install SearXNG plugin</nobr> | Download from npm (@openclaw/searxng-plugin) |
-   | Enable the web_fetch tool (keyless HTTP fetch) | Yes |
+   | Prompt | What to do |
+   | :--- | :--- |
+   | **Enable the web_search tool?** | Select **Yes**. |
+   | **Search provider** | Type `searx` to find **SearXNG Search**, then select it. |
+   | **SearXNG Base URL** | Paste the endpoint URL you copied. |
+   | **Install SearXNG plugin?** | Select **Download from npm (@openclaw/searxng-plugin)** and wait for **Installed SearXNG plugin**. |
+   | **Enable the web_fetch tool?** | Select **Yes** to let OpenClaw read individual web pages. |
 
-## Step 4: Verify web search
+## Verify web search
 
-Test that your agent can retrieve real-time information from the internet.
+OpenClaw can retrieve a page directly without using SearXNG. To verify the connection, check which tool OpenClaw used to find the answer.
 
-1. Open the Control UI and start a chat with your agent.
-2. Ask a question that requires current information. For example:
+1. Open **OpenClaw** from Launchpad and click **New session**.
+2. Ask OpenClaw to search the web and include a link to the source. Here's an example.
 
    ```text
-   Tell me the latest top 3 news on this web page
-   https://news.ycombinator.com/newest using your web search tool
+   Search the web for the latest stable release of Firefox for desktop.
+   What's the version number, and when was it released?
+   Include a link to Mozilla's release notes.
    ```
-3. Check the response. If the agent returns up-to-date information, the web search integration is working. 
 
-:::tip Full-text retrieval
-SearXNG returns only titles, URLs, and snippets, not full page content. Fetching the full text might be blocked by anti-scraping measures. If you need the agent to read the full contents of web pages, use an online web service. We recommend Firecrawl and Tavily. They return full text or answer snippets and offer free quotas for web search.
-:::
+3. Check that OpenClaw used `web_search` in the chat, then open the link to verify the version number and release date.

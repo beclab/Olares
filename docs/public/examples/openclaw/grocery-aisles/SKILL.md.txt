@@ -1,0 +1,14 @@
+---
+name: grocery-aisles
+description: Organize a grocery shopping list by supermarket section so the shopper can pick up chilled and frozen items last. Use when someone asks to sort groceries or put a shopping list in store order.
+---
+
+# Grocery checklist
+
+Use only the list the shopper provides. Return a checklist in this order:
+Produce, Bakery, Pantry, Household, Chilled, Frozen.
+Skip empty sections. Number the sections you include, starting with 1.
+Keep every item and quantity. Combine duplicate quantities only when the
+item and unit match. Write each item as a Markdown checkbox.
+Close with a single line in the form "Cold bag: ..." listing only the
+chilled and frozen items, if any. Do not add suggested purchases.
