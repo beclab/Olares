@@ -131,10 +131,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ],
                 },
                 {
-                  text: "Hermes Agent（新版）",
-                  link: "/zh/use-cases/hermes-agent-2",
-                },
-                {
                   text: "MemPalace",
                   link: "/zh/use-cases/mempalace",
                 },
