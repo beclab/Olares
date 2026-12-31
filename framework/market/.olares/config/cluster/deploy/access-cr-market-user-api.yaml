@@ -75,6 +75,12 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-logs
+      method: GET
+      path: '/app-store/api/v2/logs'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: market-user-read-apps
       method: POST
       path: '/app-store/api/v2/apps'
@@ -157,6 +163,7 @@ spec:
       - market-user-system-status
       - market-user-settings
       - market-user-source
+      - market-user-read-logs
       - market-user-read-apps
       - market-user-upload
       - market-user-delete-local
