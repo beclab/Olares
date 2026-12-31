@@ -2,11 +2,11 @@
 connectionVersion: "1.12.7"
 connectionLatestPath: /zh/use-cases/tradingagents
 outline: [2, 3]
-description: 在 Olares 上通过 Router 连接 TradingAgents，使用历史行情进行对比分析，并导出 PDF 报告或 Markdown 对话记录。
+description: 在 Olares 上让 TradingAgents 通过 Router 调用本地 Glimmer 1.5 NVFP4 (Basalt)，使用历史行情进行对比分析，并导出 PDF 报告或 Markdown 对话记录。
 head:
   - - meta
     - name: keywords
-      content: Olares, TradingAgents, AI trading, multi-agent, local LLM, Ollama, market analysis, financial research
+      content: Olares, TradingAgents, AI trading, multi-agent, local LLM, Glimmer 1.5, Basalt, market analysis, financial research
 app_version: "1.0.14"
 doc_version: "3.0"
 doc_updated: "2026-12-31"
@@ -36,7 +36,14 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
 
 本指南适用于 Olares 应用包 1.0.14 中的 TradingAgents 1.0.4。你将使用历史行情对比两只证券，并将结果导出为 PDF。
 
-获取行情需要联网。本例通过 [Olares Router](./olares-router.md) 的 `default-chat` 路由调用模型。你可以使用本地模型或云端模型。提问前，请先确认该路由指向哪个模型。如果使用云端模型，请求会发送到相应的服务商，并可能产生费用。
+本例通过 [Olares Router](./olares-router.md) 的 `default-chat` 路由在本机运行 Glimmer 1.5 NVFP4。模型推理在设备上完成，获取 Yahoo 历史行情仍然需要联网。
+
+| 模型类型 | 模型 | 获取方式 |
+| :--- | :--- | :--- |
+| 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
+
+1. 确认设备满足 [Basalt 的硬件要求](./llm-base-apps.md#basalt)，包括配备 24 GB 显存的 NVIDIA Blackwell GPU 和 R580 或更高版本的驱动。使用 GPU 独占模式时，先暂停占用 GPU 的其他模型。
+2. 在应用市场搜索并安装 **Glimmer 1.5 NVFP4 (Basalt)**。从启动台打开该模型的控制台，等待模型下载完成且 **Engine** 显示 **Running**。
 
 ## 安装 TradingAgents
 
@@ -49,12 +56,13 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
 请在首次设置时重新填写缺失的信息，或使用 `/model` 和 `/login` 配置。确认新配置可用后，可以删除可能含有明文密钥的旧 `.env` 文件。如果你在旧容器的 `~/.agents/skills` 中添加过技能，请在升级前备份，升级后恢复。
 :::
 
-## 通过 Router 连接模型 {#连接本地模型}
+## 通过 Router 连接 Glimmer {#连接本地模型}
 
 ### 确认模型和服务地址
 
-1. 从启动台打开 **Router**。在 **Default models** 页面确认 `default-chat` 显示 **Callable**，并检查它指向的聊天模型。如需在本地推理，请选择支持工具调用的本地模型。更改默认模型会影响使用同一路由的其他应用。
-2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
+1. 从启动台打开 **Router**，在 **Default models** 中找到 `default-chat`。记下原来的设置，更改这条路由会影响使用它的其他应用。
+2. 如果当前目标不是 Glimmer，点击 **Edit route**，在 **Target model** 中选择本地的 `jesdga/Muse-Glimmer-1.5-Basalt:NVFP4`，点击 **Save**。确认路由指向该模型且显示 **Callable**。
+3. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 配置 TradingAgents
 
@@ -94,13 +102,15 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
 3. 在 **Save to** 提示下按 **Enter**，接受建议的保存路径。新打开的网页终端默认将 PDF 保存到 `/app/data/reports/tradingagents-<会话 ID>.pdf`。
 4. 等待终端提示保存成功。打开文件管理器（Files），进入 **Data** > **tradingagents** > **reports**，打开 PDF，核对问题、表格和数据来源。
 
+如需恢复原来的模型，完成示例后再次编辑路由，选择原来的目标模型或 **Automatic**。
+
 ## 常见问题
 
 ### 第一次提问就提示上下文不足 {#context-window}
 
 如果服务没有返回所选模型 ID 对应的上下文窗口，TradingAgents 会按 32,768 个 token 计算。请求还包含工具定义和系统指令，因此即使问题很短也可能超限，新建会话也未必有效。
 
-1. 确认 `default-chat` 当前指向的模型。使用本地模型时，在 **Router** > **LLM** 中打开 **Model card**，查看单次请求可用的上下文长度。使用云端模型时，请核对服务商的限制。
+1. 确认 `default-chat` 当前指向的模型。使用本地模型时，在 **Router** > **LLM** 中打开 **Model card**，查看单次请求可用的上下文长度。使用 Glimmer 时，还可以在 Basalt 应用的 [ENGINE_ARGS](./llm-base-apps.md#basalt-tuning) 中查看 `--max-context`。本例的服务端上限为 `262144`，客户端使用较小的窗口 `131072`。
 2. 输入 `/exit` 退出命令行应用。打开 Files，备份 **Data** > **tradingagents** > **tradingagents** > **config.json**。
 3. 在已有的 `providers` > `openai-compatible` 对象中添加或更新 `contextWindow` 字段，保留原有的 `baseURL` 和其他字段。以下为配置结构示例，请保留自己的 Router 地址。
 

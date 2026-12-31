@@ -2,11 +2,11 @@
 connectionVersion: "1.12.7"
 connectionLatestPath: /use-cases/tradingagents
 outline: [2, 3]
-description: Connect TradingAgents to Olares Router, compare historical prices and export a PDF report or a Markdown transcript.
+description: Connect TradingAgents to local Glimmer 1.5 NVFP4 (Basalt) through Olares Router, compare historical prices and export a PDF report or a Markdown transcript.
 head:
   - - meta
     - name: keywords
-      content: Olares, TradingAgents, AI trading, multi-agent, local LLM, Ollama, market analysis, financial research
+      content: Olares, TradingAgents, AI trading, multi-agent, local LLM, Glimmer 1.5, Basalt, market analysis, financial research
 app_version: "1.0.14"
 doc_version: "3.0"
 doc_updated: "2026-12-31"
@@ -32,7 +32,14 @@ The TradingAgents project developers, contributors, and Olares are not responsib
 
 This guide uses TradingAgents 1.0.4 from Olares app package 1.0.14. You'll compare two securities using historical prices and export the result as a PDF.
 
-You need an internet connection to retrieve market data. For the model, this guide uses [Olares Router](./olares-router.md) and its `default-chat` route. You can use a local model or a cloud provider. Check which model answers the route before sending a question. A cloud model sends requests to that provider and may incur charges.
+This example runs Glimmer 1.5 NVFP4 on your device through the `default-chat` route in [Olares Router](./olares-router.md). Inference runs locally. TradingAgents still needs internet access to retrieve historical prices from Yahoo.
+
+| Model type | Model | How to get it |
+| :--- | :--- | :--- |
+| Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
+
+1. Check the [Basalt hardware requirements](./llm-base-apps.md#basalt). You need an NVIDIA Blackwell GPU with 24 GB of VRAM and driver R580 or later. In exclusive GPU mode, pause any other model using the GPU first.
+2. In Market, search for and install **Glimmer 1.5 NVFP4 (Basalt)**. Open its model console from Launchpad. Wait for the model download to finish and **Engine** to show **Running**.
 
 ## Install TradingAgents
 
@@ -45,12 +52,13 @@ Before upgrading, keep a secure copy of any connection details saved only in the
 Re-enter missing settings during setup or use `/model` and `/login`. After verifying the new configuration, you can delete the old `.env` file, which may contain plaintext keys. If you added skills under `~/.agents/skills` in an older container, back them up before upgrading and restore them afterward.
 :::
 
-## Connect a model through Router {#connect-a-local-model}
+## Connect to Glimmer through Router {#connect-a-local-model}
 
 ### Check the model and address
 
-1. Open **Router** from Launchpad. In **Default models**, check that `default-chat` is **Callable** and points to the chat model you want. For local inference, choose a local model that supports tool calls. Changing this default affects other apps that use the same route.
-2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
+1. Open **Router** from Launchpad and find `default-chat` under **Default models**. Note its current setting. Changing this route affects other apps that use it.
+2. If the route points elsewhere, click **Edit route**. Under **Target model**, select the local `jesdga/Muse-Glimmer-1.5-Basalt:NVFP4` and click **Save**. Verify that the route points to this model and shows **Callable**.
+3. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Configure TradingAgents
 
@@ -90,13 +98,15 @@ To refine the result, ask a follow-up question in the same session. For example,
 3. At **Save to**, press **Enter** to accept the suggested path. In a newly opened web terminal, the default is `/app/data/reports/tradingagents-<session-id>.pdf`.
 4. Wait for the save confirmation. In Files, open **Data** > **tradingagents** > **reports** and open the PDF. Check the question, table and sources.
 
+To restore your previous model after the walkthrough, edit the route again and select its original target or **Automatic**.
+
 ## Troubleshooting
 
 ### The first question exceeds the context window {#context-window}
 
 If the server does not report a window for the selected model ID, TradingAgents assumes 32,768 tokens. Even a short question can exceed that budget because the request includes tool definitions and system instructions. Starting a new session may not help.
 
-1. Check which model serves `default-chat`. For a local model, open **Router** > **LLM** and check **Model card** for the effective context per request. For a cloud model, check the provider's limit.
+1. Check which model serves `default-chat`. For a local model, open **Router** > **LLM** and check **Model card** for the effective context per request. For Glimmer, also check `--max-context` in the Basalt app's [ENGINE_ARGS](./llm-base-apps.md#basalt-tuning). The example uses a server limit of `262144` and a smaller client window of `131072`.
 2. Enter `/exit`. In Files, back up **Data** > **tradingagents** > **tradingagents** > **config.json**.
 3. In the existing `providers` > `openai-compatible` object, add or update `contextWindow`. Keep the existing `baseURL` and other fields. This example shows the relevant part of the file. Keep your own Router URL.
 
