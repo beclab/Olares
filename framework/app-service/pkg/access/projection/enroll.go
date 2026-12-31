@@ -58,6 +58,7 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 		}
 	}
 	receivers := map[string]access.Receiver{}
+	i.receivers = map[types.UID]bool{}
 	for name, set := range c.Sets {
 		target, err := access.Target(set)
 		if err != nil || target.Namespace != i.Namespace {
@@ -91,6 +92,7 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 			c.Sets[name] = updated
 		}
 		receivers[name] = receiver
+		i.receivers[set.GetUID()] = true
 		probes, err := receiverProbes(ctx, r, target, receiver)
 		if err != nil {
 			return err
@@ -117,6 +119,9 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 			var principal access.Instance
 			for ns, uid := range i.Sources {
 				if uid == "" || source.NamespaceType == "Platform" && ns != source.Namespace || source.NamespaceType == "UserSpace" && !strings.HasPrefix(ns, "user-space-") {
+					continue
+				}
+				if source.NamespaceType == "UserSpace" && i.owner != "" && ns != "user-space-"+i.owner {
 					continue
 				}
 				key := source.Key(ns)

@@ -244,6 +244,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		// Admission prevents new outside writers after takeover. Repeat the
 		// inventory on a new leader, namespace generation or plan revision.
 		c.reader = live
+		restore := make(chan event.GenericEvent, 32)
 		c.sweep = func(ctx context.Context, cm *core.ConfigMap, t network.Binding) error {
 			ns := t.Namespace.Name
 			revision := sweepRevision(cm, t)
@@ -251,6 +252,14 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 				return nil
 			}
 			store := projection.Store{Client: mesh, Namespace: ns, UID: t.UID, Installation: installation, Check: func(ctx context.Context) error { return c.check(ctx, cm, t) }}
+			store.Restore = func() error {
+				select {
+				case restore <- event.GenericEvent{Object: t.Namespace}:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 			if err := store.PruneLegacy(ctx); err != nil {
 				return err
 			}
@@ -290,7 +299,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			Registry:     access.Registry{Client: k, Dynamic: declarations},
 			Installation: installation, Executor: account, Automatic: mode == "automatic",
 		}
-		if err := projection.Register(mgr, mesh, requests, c.release.namespaces, c.meshTenants); err != nil {
+		if err := projection.Register(mgr, mesh, requests, c.release.namespaces, projection.Scope{Receiver: c.receiver, Tenants: c.meshTenants, Restore: restore}); err != nil {
 			return err
 		}
 	}
