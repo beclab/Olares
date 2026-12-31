@@ -185,7 +185,7 @@ Yes. You can run local models for chat, writing, coding, research, and media cre
 | Document Q&A | A local LLM works with documents retrieved from your knowledge base | [LobeHub](../use-cases/lobechat.md) |
 | Research reports with citations | A local LLM analyzes sources retrieved through SearXNG | [Local Deep Research](../use-cases/local-deep-research.md) |
 | Writing and testing code | A local model works with an agent that edits files and runs tests | [OpenCode](../use-cases/opencode.md), [Claude Code](../use-cases/claude-code.md), or [Codex CLI](../use-cases/codex-cli.md) |
-| Image and video creation | A workflow calls local models to generate or edit images and videos | [FlowStudio](../use-cases/flowstudio.md) or [ComfyUI](../use-cases/comfyui.md) |
+| Image and video creation | A workflow calls local models to generate or edit images and videos | [Qwen Image 2.1](../use-cases/qwen-image-2.1.md), [MiniMax H3](../use-cases/minimax-h3.md), or [ComfyUI](../use-cases/comfyui.md) |
 | Music creation | Local music models generate songs from lyrics and style prompts | [YuE2 Studio](../use-cases/yue2-studio.md) |
 
 Browse [Olares Market](https://www.olares.com/market/) for more apps and models.

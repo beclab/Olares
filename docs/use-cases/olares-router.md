@@ -47,6 +47,15 @@ Router organizes models and services into four capability pages:
 
 A shared gateway does not make every capability available through the same request format. Your app must support the Router API for the capability it uses. For example, a chat connection alone does not configure web search or speech synthesis.
 
+### Test a page reader {#test-page-reader}
+
+A search service finds links. A page reader retrieves the content at a specific URL. To check that Router can read a page before you connect an app, use the URL test in Router 2.8.0 or later.
+
+1. Open **Tools** > **Manage providers** and select Firecrawl, Crawl4AI, or Jina.
+2. For a local service, copy its endpoint from **Settings** > **Applications** > **[App name]** > **Entrances** in Olares. Enter the endpoint and any credentials required by the provider.
+3. In the URL test, enter a public page you want to read, such as `https://example.com/`. Run the test and check the response time and extracted character count. If the count is zero or the test fails, check the error details and try another public page to rule out a problem with the site.
+4. Enable the provider. If your app uses `default-scrape`, check that this route is **Callable** under **Default models**.
+
 ## Choose a model name
 
 Use a default system name when you want an app to follow Router's default selection. Use the full model name when you want that app to keep using a specific model.

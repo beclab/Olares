@@ -1,19 +1,15 @@
 package upgrade
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/beclab/Olares/daemon/cmd/terminusd/version"
@@ -60,37 +56,6 @@ func getCurrentDaemonVersion() (*semver.Version, error) {
 	}
 
 	return v, nil
-}
-
-func downloadFile(ctx context.Context, url, destPath string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := (&http.Client{Timeout: 15 * time.Minute}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("bad status: %s", resp.Status)
-	}
-
-	out, err := os.CreateTemp(filepath.Dir(destPath), ".olares-cli-download-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(out.Name())
-
-	if _, err = io.Copy(out, resp.Body); err != nil {
-		out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	return os.Rename(out.Name(), destPath)
 }
 
 func extractTarGz(tarFile, destDir string) error {

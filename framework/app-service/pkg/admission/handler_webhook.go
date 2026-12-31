@@ -24,7 +24,7 @@ import (
 	wfv1alpha1 "github.com/argoproj/argo-workflows/v3/pkg/apis/workflow/v1alpha1"
 	appcfg_mod "github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
-	"github.com/containerd/containerd/reference/docker"
+	"github.com/distribution/reference"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/google/uuid"
 	admissionv1 "k8s.io/api/admission/v1"
@@ -913,7 +913,7 @@ func (h *Handler) cronWorkflowMutate(ctx context.Context, req *admissionv1.Admis
 		if t.Container == nil || t.Container.Image == "" {
 			continue
 		}
-		ref, err := docker.ParseDockerRef(t.Container.Image)
+		ref, err := reference.ParseDockerRef(t.Container.Image)
 		if err != nil {
 			continue
 		}

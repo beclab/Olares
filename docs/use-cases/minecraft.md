@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Minecraft, Minecraft Java, game server, Forge, Fabric, mods, offline mode, clone, Overlay gateway, VPN, Games
-app_version: "0.1.22"
-doc_version: "2.0"
-doc_updated: "2026-10-10"
+app_version: "0.1.25"
+doc_version: "2.1"
+doc_updated: "2026-12-30"
 ---
 
 # Play Minecraft Java Edition with friends on Olares
@@ -25,7 +25,7 @@ In this guide, you will learn how to:
 
 ## Prerequisites
 
-- Olares 1.12.6 or later.
+- Olares 1.12.7 or later.
 - Minecraft Java Edition installed on each player's computer. Bedrock, console, and mobile editions cannot connect directly.
 
 :::info Match the client to the server

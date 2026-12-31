@@ -88,7 +88,11 @@ func Bootstrap(ctx context.Context, req BootstrapRequest) error {
 	if err != nil {
 		return fmt.Errorf("invalid target version %q: %v", req.Version, err)
 	}
-	if bootstrapped(v) {
+	target := state.UpgradeTarget{Version: *v, CliURL: req.CliURL, WizardURL: req.WizardURL}
+	daemon, daemonErr := runningDaemonVersion()
+	daemonReady := daemonErr == nil && daemon.Equal(v)
+	current, cliErr := installedCLI()
+	if daemonReady && cliErr == nil && cliMatches(target, current, cli.TERMINUS_CLI) {
 		klog.Infof("olaresd and olares-cli are already %s, nothing to bootstrap", v.Original())
 		return nil
 	}
@@ -97,7 +101,6 @@ func Bootstrap(ctx context.Context, req BootstrapRequest) error {
 	if cdn == "" {
 		cdn = commands.OLARES_CDN_SERVICE
 	}
-	target := state.UpgradeTarget{Version: *v, CliURL: req.CliURL, WizardURL: req.WizardURL}
 	download := &downloadCLI{
 		Operation:        commands.Operation{Name: commands.DownloadCLI},
 		installedVersion: installedCLI,
@@ -109,6 +112,10 @@ func Bootstrap(ctx context.Context, req BootstrapRequest) error {
 		}
 	}
 
+	// Refreshing a same-version CLI does not require another daemon restart.
+	if daemonReady {
+		return nil
+	}
 	args := BootstrapNodeArgs(BootstrapRequest{Version: v.Original(), WizardURL: req.WizardURL, CDN: cdn},
 		commands.TERMINUS_BASE_DIR)
 	klog.Infof("bootstrapping olaresd to %s", v.Original())
@@ -130,13 +137,4 @@ func LocalVersions(context.Context) (daemon, cli string, err error) {
 		return d.Original(), "", err
 	}
 	return d.Original(), c.Original(), nil
-}
-
-func bootstrapped(target *semver.Version) bool {
-	daemon, err := runningDaemonVersion()
-	if err != nil || !daemon.Equal(target) {
-		return false
-	}
-	installed, err := installedCLI()
-	return err == nil && installed.Equal(target)
 }

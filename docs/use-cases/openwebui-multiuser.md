@@ -5,14 +5,18 @@ head:
   - - meta
     - name: keywords
       content: Olares, Open WebUI, multi-user, shared access, local LLM
-app_version: "1.0.38"
-doc_version: "2.0"
-doc_updated: "2026-07-30"
+app_version: "1.0.56"
+doc_version: "2.1"
+doc_updated: "2026-12-30"
 ---
 
 # Set up multi-user access in Open WebUI
 
 Configure additional user accounts in Open WebUI to share your local models and AI resources. This configuration enables multiple people to use the same Open WebUI instance on your Olares device using their own separate accounts.
+
+:::warning Shared memories
+In Open WebUI 0.14.2, all members of a shared folder can read its memories. Remove private information before inviting anyone.
+:::
 
 ## Learning objectives
 

@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Lares, Olares Router, 本地 AI 智能体, AI 助手, MCP, 自然语言, Olares 1.12.7
-app_version: "0.26.60"
-doc_version: "2.0"
-doc_updated: "2026-11-07"
+app_version: "0.28.0"
+doc_version: "2.1"
+doc_updated: "2026-12-30"
 ---
 
 :::warning
@@ -31,7 +31,7 @@ Lares 是 Olares 官方 AI 助手。它使用 Router 连接的模型，并通过
 ## 前提条件
 
 - Olares 1.12.7 或更高版本。
-- 已从 Market 安装 Lares 0.26.60 和 Router。
+- 已从应用市场安装 Lares 0.28.0 和 Router。
 - 已安装支持工具调用的对话模型，且模型在 Router 中可用。本指南使用 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
 ## 了解 Lares 如何连接 Olares
@@ -73,6 +73,14 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 在 Olares One 上运行本地对话模型并与媒体应用共用 GPU 时，请等待当前请求完成，再启动另一个模型或媒体生成任务。并发工作负载可能争用内存，导致模型无响应。
 :::
 
+## 在对话中生成语音
+
+1. 打开 Router 的 **Audio** 页面，确认有可用的语音合成模型。在 **Default models** 中确认 `default-tts` 显示 **Callable**。
+2. 向 Lares 发送以下请求。
+
+   > 请用语音朗读这句话：“大家早上好，欢迎收听今天的简报。”
+3. 播放回复中附带的音频。
+
 ## 添加所需能力
 
 围绕要完成的任务配置 Lares。以下每篇指南都包含所需应用、连接方法和第一个实用结果。
@@ -80,7 +88,6 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 - [使用 Lares 开展联网研究](lares-web-research.md)：查找公开来源，并在对话中综合信息。
 - [使用 Lares 创建 Blender 场景](blender-lares.md)：搭建并渲染 3D 场景。
 - [使用 Lares 生成图片和视频](lares-creative-studio.md)：在对话中描述图片或视频需求，并使用本地 Studio 应用生成。
-- [通过 Lares 使用 FlowStudio](flowstudio-lares.md)：通过预设工作流生成图片和视频。
 - [通过 Lares 使用 YuE2 Studio 创作歌曲](yue2-studio-lares.md)：通过 YuE2 Studio MCP 服务生成歌曲。
 
 应用专属指南是端点、身份验证、就绪检查和输出位置的准确信息来源。不要复用其他应用的 MCP 地址或令牌。

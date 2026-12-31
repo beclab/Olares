@@ -13,7 +13,7 @@ require (
 	github.com/alecthomas/assert/v2 v2.11.0
 	github.com/beclab/Olares/framework/app-gateway v0.0.0-20260726095421-227ff69bef01
 	github.com/beclab/Olares/framework/app-service v0.0.0-20260311124303-23a6533bc2ad
-	github.com/beclab/api v0.0.28
+	github.com/beclab/api v0.0.29-0.20261222113036-0a2bdc7d2299
 	github.com/beclab/backup/sdk v0.2.0
 	github.com/beclab/oac v0.0.3
 	github.com/cavaliergopher/grab/v3 v3.0.1

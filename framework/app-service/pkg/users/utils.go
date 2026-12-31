@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
-	"github.com/thoas/go-funk"
+	"github.com/beclab/api/users/reserved"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -23,29 +23,8 @@ const (
 	userAnnotationRoleKey         = "bytetrade.io/owner-role"
 )
 
-var SystemReservedKeyWords = []string{
-	"user",
-	"system",
-	"space",
-	"default",
-	"os",
-	"kubesphere",
-	"kube",
-	"kubekey",
-	"kubernetes",
-	"gpu",
-	"tapr",
-	"bfl",
-	"bytetrade",
-	"project",
-	"pod",
-}
-
 func CheckUsername(user *iamv1alpha2.User) error {
-	if funk.Contains(SystemReservedKeyWords, user.Name) {
-		return fmt.Errorf("user create: %q is a system reserved keyword and cannot be set as a username", user.Name)
-	}
-	return nil
+	return reserved.ValidateUsername(user.Name)
 }
 
 func CheckUserRole(user *iamv1alpha2.User) error {

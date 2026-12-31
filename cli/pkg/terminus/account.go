@@ -1,8 +1,10 @@
 package terminus
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net/mail"
 	"os"
 	"path"
@@ -89,38 +91,42 @@ LOOP:
 	return domainName, nil
 }
 
+func parseInstallationUsername(input string) string {
+	username, _, _ := strings.Cut(input, "@")
+	return strings.TrimSpace(username)
+}
+
 func (s *GetUserInfo) getUserName() (string, error) {
-	userName := s.KubeConf.Arg.User.UserName
-	if strings.Contains(userName, "@") {
-		userName = strings.Split(userName, "@")[0]
-	}
-	userName = strings.TrimSpace(userName)
-	if len(userName) > 0 {
-		if err := utils.ValidateUserName(userName); err != nil {
-			return "", fmt.Errorf("invalid username \"%s\": %s, please reset", userName, err.Error())
+	return readInstallationUsername(s.KubeConf.Arg.User.UserName, utils.GetBufIOReaderOfTerminalInput)
+}
+
+func readInstallationUsername(configuredName string, openInput func() (*bufio.Reader, error)) (string, error) {
+	if username := parseInstallationUsername(configuredName); username != "" {
+		if err := utils.ValidateUserName(username); err != nil {
+			return "", fmt.Errorf("invalid username %q: %w, please reset", username, err)
 		}
-		return userName, nil
+		return username, nil
 	}
-	reader, err := utils.GetBufIOReaderOfTerminalInput()
+	reader, err := openInput()
 	if err != nil {
 		return "", errors.Wrap(err, "failed to get terminal input reader")
 	}
-LOOP:
-	fmt.Printf("\nEnter the Olares ID (which you registered in the LarePass app): ")
-	userName, err = reader.ReadString('\n')
-	if err != nil && err.Error() != "EOF" {
-		return "", errors.Wrap(errors.WithStack(err), "read username failed")
+	for {
+		fmt.Printf("\nEnter the Olares ID (which you registered in the LarePass app): ")
+		input, readErr := reader.ReadString('\n')
+		if readErr != nil && readErr != io.EOF {
+			return "", errors.Wrap(readErr, "read username failed")
+		}
+		username := parseInstallationUsername(input)
+		validationErr := utils.ValidateUserName(username)
+		if validationErr == nil {
+			return username, nil
+		}
+		if readErr == io.EOF {
+			return "", fmt.Errorf("invalid username: %w", validationErr)
+		}
+		fmt.Printf("\ninvalid username: %s, please try again", validationErr)
 	}
-	if strings.Contains(userName, "@") {
-		userName = strings.Split(userName, "@")[0]
-	}
-	userName = strings.TrimSpace(userName)
-	if err := utils.ValidateUserName(userName); err != nil {
-		fmt.Printf("\ninvalid username: %s, please try again", err.Error())
-		goto LOOP
-	}
-
-	return userName, nil
 }
 
 func (s *GetUserInfo) getUserEmail() (string, error) {

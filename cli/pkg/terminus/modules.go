@@ -115,19 +115,26 @@ type CheckPreparedModule struct {
 func (m *CheckPreparedModule) Init() {
 	m.Name = "CheckPrepared"
 
-	checkPrepared := &task.LocalTask{
-		Name:   "CheckPrepared",
-		Action: &CheckPrepared{Force: m.Force, ForJoin: m.ForJoin},
+	m.Tasks = []task.Interface{
+		&task.LocalTask{
+			Name:   "CheckPrepared",
+			Action: &CheckPrepared{Force: m.Force, ForJoin: m.ForJoin},
+		},
 	}
+}
 
-	checkTimeSync := &task.LocalTask{
-		Name:   "CheckTimeSynced",
-		Action: &WaitTimeSyncTask{},
-	}
+type WaitTimeSyncModule struct {
+	common.KubeModule
+}
+
+func (m *WaitTimeSyncModule) Init() {
+	m.Name = "WaitTimeSync"
 
 	m.Tasks = []task.Interface{
-		checkPrepared,
-		checkTimeSync,
+		&task.LocalTask{
+			Name:   "CheckTimeSynced",
+			Action: &WaitTimeSyncTask{},
+		},
 	}
 }
 

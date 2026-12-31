@@ -588,9 +588,10 @@ func TestBuildMultiUserHTTPSListener_CustomDomainChainIsolated(t *testing.T) {
 		Routes:  []*ir.HTTPRouteIR{{Name: "desktop", PathPrefix: "/", Cluster: "nonapp_desktop_alice"}},
 	}
 	customVH := &ir.VirtualHostIR{
-		Name:    "custom_alice_myapp_web",
-		Domains: []string{"aaa.com"},
-		Routes:  []*ir.HTTPRouteIR{{Name: "custom", PathPrefix: "/", Cluster: "custom_alice_myapp_web"}},
+		Name:           "custom_alice_myapp_web",
+		Domains:        []string{"aaa.com"},
+		IsCustomDomain: true,
+		Routes:         []*ir.HTTPRouteIR{{Name: "custom", PathPrefix: "/", Cluster: "custom_alice_myapp_web"}},
 	}
 	defaultResp := &ir.DirectResponseIR{Status: 421, Body: "olares", ContentType: "text/html"}
 
@@ -648,16 +649,21 @@ func TestBuildMultiUserHTTPSListener_CustomDomainChainIsolated(t *testing.T) {
 	require.Equal(t, "https_443_alice_alice_example_com_routes", zoneRC.Name)
 	require.Equal(t, "https_443_alice_custom_aaa_com_routes", customRC.Name)
 
-	assert.Equal(t, "nonapp_desktop_alice", vhostFor(zoneRC, "desktop.alice.example.com").Name)
+	desktop := vhostFor(zoneRC, "desktop.alice.example.com")
+	assert.Equal(t, "nonapp_desktop_alice", desktop.Name)
+	assert.Equal(t, robotsTagValue, robotsTagValueOf(desktop), "zone vhost must carry X-Robots-Tag")
 
 	forged := vhostFor(customRC, "desktop.alice.example.com")
 	require.NotNil(t, forged)
 	assert.Equal(t, "default_https_443_alice_custom_aaa_com", forged.Name)
+	assert.Equal(t, robotsTagValue, robotsTagValueOf(forged), "default vhost must carry X-Robots-Tag")
 	last := forged.Routes[len(forged.Routes)-1]
 	require.NotNil(t, last.GetDirectResponse())
 	assert.Equal(t, uint32(421), last.GetDirectResponse().Status)
 
-	assert.Equal(t, "custom_alice_myapp_web", vhostFor(customRC, "aaa.com").Name)
+	custom := vhostFor(customRC, "aaa.com")
+	assert.Equal(t, "custom_alice_myapp_web", custom.Name)
+	assert.Empty(t, robotsTagValueOf(custom), "app custom-domain vhost must not carry X-Robots-Tag")
 }
 
 // Chains for distinct SNIs must all be preserved.
@@ -1238,6 +1244,32 @@ func TestTranslateVirtualHost_CORSFileserverOnly(t *testing.T) {
 		Domains: []string{"vault.alice.example.com"},
 	}, nil)
 	assert.False(t, hasCORSOrigin(other), "non-fileserver vhost must not carry allow-origin")
+}
+
+func robotsTagValueOf(vh *routev3.VirtualHost) string {
+	for _, h := range vh.GetResponseHeadersToAdd() {
+		if h.GetHeader().GetKey() == robotsTagHeader {
+			return h.GetHeader().GetValue()
+		}
+	}
+	return ""
+}
+
+// TestTranslateVirtualHost_RobotsTagExceptCustomDomain pins the invariant that
+// every platform vhost emits X-Robots-Tag, while app custom-domain vhosts do not.
+func TestTranslateVirtualHost_RobotsTagExceptCustomDomain(t *testing.T) {
+	platform := translateVirtualHost(&ir.VirtualHostIR{
+		Name:    "app_alice_vault_vault-frontend",
+		Domains: []string{"vault.alice.example.com"},
+	}, nil)
+	assert.Equal(t, robotsTagValue, robotsTagValueOf(platform), "platform vhost must carry X-Robots-Tag")
+
+	custom := translateVirtualHost(&ir.VirtualHostIR{
+		Name:           "custom_alice_myapp_web",
+		Domains:        []string{"myapp.custom.io"},
+		IsCustomDomain: true,
+	}, nil)
+	assert.Empty(t, robotsTagValueOf(custom), "app custom-domain vhost must not carry X-Robots-Tag")
 }
 
 func TestSubFilterLuaScript_RewritesSetCookieDomain(t *testing.T) {

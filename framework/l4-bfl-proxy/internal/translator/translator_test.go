@@ -721,6 +721,7 @@ func TestBuildCustomDomainVirtualHosts_SharedApp_ExtAuth(t *testing.T) {
 	vhosts := tr.buildCustomDomainVirtualHosts(user, makeSharedAppWithCustom(), clusterSet)
 	require.Len(t, vhosts, 1)
 	require.Len(t, vhosts[0].Routes, 1)
+	assert.True(t, vhosts[0].IsCustomDomain, "custom-domain vhosts must be flagged so X-Robots-Tag is omitted")
 	r := vhosts[0].Routes[0]
 	require.NotNil(t, r.ExtAuth, "shared apps must stay gated even on a custom domain")
 	assert.Equal(t, "authelia_backend_alice", r.ExtAuth.Cluster)
@@ -746,6 +747,7 @@ func TestBuildAppVirtualHosts_NonSharedApp(t *testing.T) {
 	}
 	vhosts := tr.buildAppVirtualHosts(user, app, "alice.example.com", false, clusterSet)
 	require.Len(t, vhosts, 1)
+	assert.False(t, vhosts[0].IsCustomDomain, "zone app vhosts are not custom-domain vhosts")
 	require.Len(t, vhosts[0].Routes, 1)
 	r := vhosts[0].Routes[0]
 	assert.Nil(t, r.DirectResponse)

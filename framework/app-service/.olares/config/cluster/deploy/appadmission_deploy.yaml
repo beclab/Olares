@@ -84,7 +84,7 @@ spec:
             mountPath: /etc/certs
       containers:
       - name: app-admission
-        image: beclab/app-admission:1.12.9-26c28ec00
+        image: beclab/app-admission:1.12.9-233f836c1
         ports:
         - name: webhook
           containerPort: 8433

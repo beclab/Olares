@@ -5,13 +5,17 @@ import { useData, withBase } from "vitepress";
 const { frontmatter, lang, page } = useData();
 const picker = ref<HTMLDetailsElement | null>(null);
 const isZh = computed(() => lang.value.startsWith("zh"));
-const current = computed(() => frontmatter.value.connectionVersion ?? "1.12.7");
+// The first version uses the canonical page. Older versions use suffixed paths.
+const versions = computed<string[]>(() => frontmatter.value.connectionVersions ?? ["1.12.7", "1.12.6"]);
+const current = computed(() => frontmatter.value.connectionVersion ?? versions.value[0]);
+const displayVersion = (version: string) => version === versions.value[0] ? `${version}+` : version;
 const latestPath = computed(() => frontmatter.value.connectionLatestPath as string);
 const label = computed(() => isZh.value ? "适用 Olares 版本" : "Olares version");
-const options = computed(() => [
-  { value: "1.12.7", label: "Olares 1.12.7+", href: withBase(latestPath.value) },
-  { value: "1.12.6", label: "Olares 1.12.6", href: withBase(`${latestPath.value}-1.12.6`) },
-]);
+const options = computed(() => versions.value.map((value, index) => ({
+  value,
+  label: `Olares ${displayVersion(value)}`,
+  href: withBase(index === 0 ? latestPath.value : `${latestPath.value}-${value}`),
+})));
 function closePicker() {
   if (picker.value) picker.value.open = false;
 }
@@ -44,7 +48,7 @@ watch(() => page.value.relativePath, closePicker);
       @focusout="onFocusOut"
     >
       <summary class="version-route-select__trigger">
-        <span>{{ label }}: {{ current === '1.12.7' ? '1.12.7+' : current }}</span>
+        <span>{{ label }}: {{ displayVersion(current) }}</span>
         <span aria-hidden="true">▾</span>
       </summary>
       <div class="version-route-select__menu">

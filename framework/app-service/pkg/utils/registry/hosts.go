@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/containerd/containerd/remotes"
-	"github.com/containerd/containerd/remotes/docker"
-	"github.com/containerd/containerd/remotes/docker/config"
+	"github.com/containerd/containerd/v2/core/remotes"
+	"github.com/containerd/containerd/v2/core/remotes/docker"
+	"github.com/containerd/containerd/v2/core/remotes/docker/config"
 )
 
 const HostsDir = "/etc/containerd/certs.d"
@@ -34,8 +34,8 @@ func registryHosts(ctx context.Context, root string) docker.RegistryHosts {
 				return nil, err
 			}
 			if found {
-				// Basic credentials must also participate in Bearer token challenges
-				// (GitLab/GHCR); sending only a static header cannot do this.
+				// Keep the configured Basic header for direct node pulls from Zot.
+				// The authorizer can replace it after a Bearer challenge.
 				hostname := h.Host
 				h.Authorizer = docker.NewDockerAuthorizer(docker.WithAuthClient(h.Client), docker.WithAuthCreds(func(host string) (string, string, error) {
 					if host != hostname {
@@ -43,7 +43,6 @@ func registryHosts(ctx context.Context, root string) docker.RegistryHosts {
 					}
 					return username, password, nil
 				}))
-				h.Header.Del("Authorization")
 			}
 		}
 		return configured, nil

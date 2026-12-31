@@ -37,28 +37,40 @@ func (i *installCLI) Execute(ctx context.Context, p any) (res any, err error) {
 		return nil, errors.New("invalid param")
 	}
 
+	if err := installSelectedCLI(ctx, target, cli.TERMINUS_CLI); err != nil {
+		return nil, err
+	}
+	return newExecutionRes(true, nil), nil
+}
+
+func installSelectedCLI(ctx context.Context, target state.UpgradeTarget, destination string) error {
 	// Only the exact target may be used to derive the upgrade plan. The
 	// adopt sequence is deliberately reentrant — it runs again after the
 	// olaresd it installs restarts this process. Both binaries must describe
 	// the selected release, even when a failed later upgrade left a newer
 	// binary installed.
-	if current, err := installedCLIVersion(); err != nil {
+	if current, err := cliVersionAt(ctx, destination); err != nil {
 		klog.Warningf("Failed to read the installed olares-cli version: %v, installing anyway", err)
-	} else if current.Equal(&target.Version) {
-		return newExecutionRes(true, nil), nil
+	} else if cliMatches(target, current, destination) {
+		return nil
 	}
 
-	preDownloadedPath := filepath.Join(commands.TERMINUS_BASE_DIR, "pkg", "components", fmt.Sprintf("olares-cli-v%s", target.Version.Original()))
-	if _, err := os.Stat(preDownloadedPath); err != nil {
-		klog.Warningf("Failed to find pre-downloaded binary path %s: %v", preDownloadedPath, err)
-		return newExecutionRes(false, nil), err
+	source := cliSource(target)
+	// A daemon from before release stamps may have prepared the target
+	// before restarting. Never adopt an unverified binary for a pinned URL.
+	if source.URL != "" {
+		if err := stageCLI(ctx, target, target.CDN); err != nil {
+			return err
+		}
 	}
-
-	if err := installCLIFile(ctx, preDownloadedPath, cli.TERMINUS_CLI, &target.Version); err != nil {
-		return nil, fmt.Errorf("failed to install olares-cli: %w", err)
+	if err := installCLIFile(ctx, source.Path, destination, &target.Version); err != nil {
+		// A bad archive must not poison every later attempt at this URL.
+		if source.URL != "" {
+			source.Invalidate()
+		}
+		return fmt.Errorf("failed to install olares-cli: %w", err)
 	}
-
-	return newExecutionRes(true, nil), nil
+	return nil
 }
 
 // Stage and validate on the destination filesystem before replacing the running

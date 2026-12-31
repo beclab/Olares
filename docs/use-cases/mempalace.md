@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, MemPalace, AI memory, MCP, Hermes Agent, OpenClaw, semantic search, local memory
 app_version: "0.0.12"
-doc_version: "1.1"
-doc_updated: "2026-11-18"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # Share project memory across AI agents with MemPalace
@@ -27,11 +27,11 @@ This guide follows a fictional kitchen renovation project called Lakeview. You w
 
 ## Prerequisites
 
-- **Olares OS:** Version 1.12.7 or later.
+MemPalace requires Olares 1.12.7 or later.
 
 To make project information easier to organize and find with AI agents, set up these apps before following their sections:
 
-- **Hermes Agent:** Follow the [Hermes Agent setup guide](hermes.md#configure-hermes-agent) and select Router's `default-chat` model.
+- **Hermes Agent:** [Set up Hermes Agent](hermes.md) on Olares 1.12.8 or later and choose Router’s `default-chat` model.
 - **OpenClaw:** Follow the [OpenClaw setup guide](openclaw.md#initialize-openclaw) with OpenClaw 2026.10.5 or later, using Router's `default-chat` model.
 
 ## How MemPalace organizes memory
@@ -100,7 +100,7 @@ Use the same wing for later imports of the Lakeview brief.
 
 ## Connect Hermes Agent to the same memory
 
-You can use Hermes CLI without a messaging channel. This section shows Hermes reading the imported brief, then saving a note for later conversations.
+Use the Hermes terminal to search the brief and save a meeting note. You can do this without connecting a messaging app.
 
 ### Copy the MCP endpoint
 
@@ -113,39 +113,19 @@ You can use Hermes CLI without a messaging channel. This section shows Hermes re
 
 ### Add the connection in Hermes
 
-1. Open Olares Files and locate **Data** > **hermesagent** > **home** > `config.yaml`.
-2. Click <i class="material-symbols-outlined">edit_square</i> to edit.
-3. Add the `mempalace` entry under `mcp_servers`. Replace `<mempalace-endpoint-url>` with the full URL copied above:
+1. Open **Hermes Agent** from Launchpad. In a chat, expand the right sidebar and click **+** > **Terminal**.
+2. Replace `<mempalace-endpoint-url>` with the endpoint you copied. Keep `/mcp` at the end of the URL. Run the command in the terminal.
 
-   ```yaml
-   mcp_servers:
-     mempalace:
-       url: "<mempalace-endpoint-url>/mcp"
-       tools:
-         include:
-           - mempalace_status
-           - mempalace_search
-           - mempalace_add_drawer
-           - mempalace_get_drawer
-           - mempalace_diary_write
+   ```bash
+   hermes mcp add mempalace --url "<mempalace-endpoint-url>/mcp"
    ```
 
-4. Add `mcp-mempalace` to the existing `platform_toolsets.cli` list:
-
-   ```yaml
-   platform_toolsets:
-     cli:
-       - hermes-cli
-       - mcp-mempalace
-   ```
-
-   Add these entries to the existing lists in `config.yaml` without removing your other MCP servers or CLI toolsets.
-
-5. Click <i class="material-symbols-outlined">save</i> to save the changes.
+3. When asked whether the server requires authentication, enter `n` for the default Olares setup.
+4. At the prompt to enable all tools, enter `select`. Keep only `mempalace_status`, `mempalace_search`, `mempalace_add_drawer`, `mempalace_get_drawer`, `mempalace_diary_write` selected and confirm.
 
 ### Read the imported brief
 
-1. Start a new conversation in Hermes CLI:
+1. Start a new chat in the terminal.
 
    ```bash
    hermes chat
@@ -166,7 +146,7 @@ You can use Hermes CLI without a messaging channel. This section shows Hermes re
 
 The meeting note repeats the delivery details from the brief and adds a project reference.
 
-1. In your current Hermes CLI conversation, ask Hermes to save the meeting note:
+1. In your current chat, ask Hermes to save the meeting note:
 
    ```text
    Use MemPalace to save this exact project note in wing lakeview-agent,
@@ -180,7 +160,7 @@ The meeting note repeats the delivery details from the brief and adds a project 
 
    ![Hermes confirms the Lakeview meeting note was saved in MemPalace](/images/manual/use-cases/mempalace-hermes-chat2.png#bordered)
 
-2. Type `/exit` and press **Enter** to leave Hermes CLI. Then run `hermes chat` to start a fresh conversation.
+2. Type `/exit` and press **Enter** to end the chat. Then run `hermes chat` to start a fresh conversation.
 
 3. In the new conversation, ask Hermes to search the shared memory:
 

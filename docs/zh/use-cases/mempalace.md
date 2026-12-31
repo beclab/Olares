@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, MemPalace, AI 记忆, MCP, Hermes Agent, OpenClaw, 语义搜索, 本地记忆
 app_version: "0.0.12"
-doc_version: "1.1"
-doc_updated: "2026-11-18"
+doc_version: "1.2"
+doc_updated: "2026-12-30"
 ---
 
 # 使用 MemPalace 在不同 AI Agent 之间共享项目记忆
@@ -27,11 +27,11 @@ MemPalace 是面向 AI Agent 的本地记忆服务。它按原文保存笔记和
 
 ## 前提条件
 
-- **Olares OS：** 1.12.7 或更高版本。
+安装 MemPalace 需要 Olares 1.12.7 或更高版本。
 
 如需借助 AI Agent 整理和查找项目信息，请在阅读相应章节前配置好以下应用：
 
-- **Hermes Agent：** 按照 [Hermes Agent 配置指南](hermes.md#配置-hermes-agent)完成配置，并选择 Router 的 `default-chat` 模型。
+- **Hermes Agent**：在 Olares 1.12.8 或更高版本上[配置 Hermes Agent](hermes.md)，选择 Router 的 `default-chat` 模型。
 - **OpenClaw：** 按照 [OpenClaw 配置指南](openclaw.md#初始化-openclaw)完成配置，使用 OpenClaw 2026.10.5 或更高版本，并选择 Router 的 `default-chat` 模型。
 
 ## MemPalace 如何组织记忆
@@ -100,7 +100,7 @@ MemPalace 将保存的文本分为三个层级：
 
 ## 让 Hermes Agent 使用同一个记忆库
 
-无需配置消息平台，也可以使用 Hermes CLI。本节先让 Hermes 阅读导入的简报，再保存一条供后续会话查找的笔记。
+你可以直接在 Hermes 终端中查询项目简报、保存会议笔记，无需连接消息平台。
 
 ### 复制 MCP Endpoint
 
@@ -113,39 +113,19 @@ MemPalace 将保存的文本分为三个层级：
 
 ### 在 Hermes 中添加连接
 
-1. 打开 Olares Files，找到 **Data** > **hermesagent** > **home** > `config.yaml`。
-2. 点击 <i class="material-symbols-outlined">edit_square</i> 进入编辑。
-3. 在 `mcp_servers` 下添加 `mempalace`。将 `<mempalace-endpoint-url>` 替换为上一步复制的完整 URL：
+1. 从启动台打开 **Hermes Agent**。在对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
+2. 将 `<mempalace-endpoint-url>` 替换为刚复制的端点地址，保留末尾的 `/mcp`。在终端中运行以下命令。
 
-   ```yaml
-   mcp_servers:
-     mempalace:
-       url: "<mempalace-endpoint-url>/mcp"
-       tools:
-         include:
-           - mempalace_status
-           - mempalace_search
-           - mempalace_add_drawer
-           - mempalace_get_drawer
-           - mempalace_diary_write
+   ```bash
+   hermes mcp add mempalace --url "<mempalace-endpoint-url>/mcp"
    ```
 
-4. 在现有的 `platform_toolsets.cli` 列表中添加 `mcp-mempalace`：
-
-   ```yaml
-   platform_toolsets:
-     cli:
-       - hermes-cli
-       - mcp-mempalace
-   ```
-
-   将上述内容加入 `config.yaml` 中已有的列表，不要删除其他 MCP 服务或 CLI 工具集。
-
-5. 点击 <i class="material-symbols-outlined">save</i> 保存更改。
+3. Olares 默认配置无需认证。当终端询问是否需要认证时，输入 `n`。
+4. 当终端询问是否启用全部工具时，输入 `select`。只勾选 `mempalace_status`、`mempalace_search`、`mempalace_add_drawer`、`mempalace_get_drawer`、`mempalace_diary_write`，然后确认。
 
 ### 阅读导入的简报
 
-1. 在 Hermes CLI 中开始新会话：
+1. 在终端中运行以下命令，开始新会话：
 
    ```bash
    hermes chat
@@ -166,7 +146,7 @@ MemPalace 将保存的文本分为三个层级：
 
 这条会议笔记重复了简报中的送货信息，并增加了项目编号。
 
-1. 在当前 Hermes CLI 会话中，让 Hermes 保存会议笔记：
+1. 在当前会话中，让 Hermes 保存会议笔记：
 
    ```text
    Use MemPalace to save this exact project note in wing lakeview-agent,
@@ -180,7 +160,7 @@ MemPalace 将保存的文本分为三个层级：
 
    ![Hermes 确认已将 Lakeview 会议笔记保存到 MemPalace](/images/manual/use-cases/mempalace-hermes-chat2.png#bordered)
 
-2. 输入 `/exit` 并按 **Enter** 退出 Hermes CLI，然后运行 `hermes chat` 开始新会话。
+2. 输入 `/exit` 并按 **Enter** 退出当前对话，然后运行 `hermes chat` 开始新会话。
 
 3. 在新会话中，让 Hermes 搜索共享记忆：
 

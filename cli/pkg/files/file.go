@@ -37,8 +37,8 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/common"
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/release/download"
 	"github.com/beclab/Olares/cli/pkg/utils"
-	"github.com/cavaliergopher/grab/v3"
 	"github.com/pkg/errors"
 )
 
@@ -517,36 +517,18 @@ func (b *KubeBinary) GetFileSize() (int64, error) {
 
 func (b *KubeBinary) Download() error {
 	for i := 5; i > 0; i-- {
-
-		client := grab.NewClient()
-		req, _ := grab.NewRequest(fmt.Sprintf("%s/%s", b.BaseDir, b.FileName), b.Url)
-		// req.RateLimiter = NewLimiter(50 * 1024) // todo
-		req.HTTPRequest = req.HTTPRequest.WithContext(context.Background())
-		ctx, cancel := context.WithTimeout(req.HTTPRequest.Context(), 10*time.Minute)
-		defer cancel()
-
-		req.HTTPRequest = req.HTTPRequest.WithContext(ctx)
-		resp := client.Do(req)
-
-		size := resp.Size()
-		bar := progressbar.DefaultBytes(size)
-
-		t := time.NewTicker(100 * time.Millisecond)
-		defer t.Stop()
-
-	Loop:
-		for {
-			select {
-			case <-t.C:
-				bar.Set64(resp.BytesComplete())
-			case <-resp.Done:
-				bar.Clear()
-				break Loop
+		var bar *progressbar.ProgressBar
+		err := download.Fetch(context.Background(), b.Url, b.Path(), func(received, size int64) {
+			if bar == nil {
+				bar = progressbar.DefaultBytes(size)
 			}
+			_ = bar.Set64(received)
+		})
+		if bar != nil {
+			_ = bar.Clear()
 		}
-
-		if err := resp.Err(); err != nil {
-			logger.Errorf("Download failed: %v", err)
+		if err != nil {
+			logger.Errorf("Download failed: %v (attempt %d/5)", err, 6-i)
 			if i == 1 {
 				logger.Error("All download attempts failed")
 				return err

@@ -8,8 +8,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, run LLM locally
-doc_version: "2.4"
-doc_updated: "2026-12-15"
+doc_version: "2.5"
+doc_updated: "2026-12-30"
 ---
 
 # Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, Strata, and Basalt
@@ -260,6 +260,19 @@ OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAM
 
 </details>
 
+:::warning Before you delete a model tag
+New Ollama instances share downloaded models and tags. Deleting a tag removes it from every instance that shares it. Check which instances use the tag first.
+:::
+
+:::tip Access a private model
+Each new instance has its own key pair. After you create the instance:
+
+1. In Files, open **Data** and select the instance's directory.
+2. Copy the contents of `ollama/id_ed25519.pub` and add the public key to the model registry.
+
+Keep the private key (`id_ed25519`) on your device.
+:::
+
 ### Configure SGLang for Hugging Face models {#sglang}
 
 Choose a Hugging Face repository with `.safetensors` weights supported by SGLang. `<repo>` includes the user or organization and repository name.
@@ -306,6 +319,18 @@ This example uses `--reasoning-parser qwen3` to extract reasoning and `--tool-ca
 </details>
 
 ### Configure vLLM for Hugging Face models {#vllm}
+
+New vLLM instances support NVIDIA GPUs and discrete AMD and Intel GPUs.
+
+:::info Reuse settings from an existing instance
+Updating the base app leaves existing instances unchanged. New instances share model files but have separate settings. To reuse settings from the old instance's Cache directory, apply them to the new instance.
+
+For vLLM 0.35.0 on NVIDIA, check the following before you start the instance:
+
+- Choose a supported model. Mamba1 and DBRX are no longer supported.
+- Remove `--mamba-cache-mode`, `--disable-cascade-attn`, and `--log-config-file` from `ENGINE_ARGS`.
+- If you use custom Python 3.12 binary extensions, rebuild them for Python 3.14.
+:::
 
 Choose a Hugging Face repository with `.safetensors` weights supported by vLLM. `<repo>` includes the user or organization and repository name.
 
@@ -426,6 +451,8 @@ The budget is informed by Strata's [Hy4 memory planner](https://github.com/Niko1
 
 :::info Check your GPU
 Basalt requires an NVIDIA GeForce RTX 50 Series or RTX PRO Blackwell GPU. Olares One's RTX 5090 Mobile meets this requirement. To find your GPU model, open **Settings** > **Accelerator**. See [View accelerator resources](/manual/olares/settings/gpu-resource.md#view-accelerator-resources).
+
+The prebuilt Glimmer 1.5 NVFP4 apps for Basalt and llama.cpp both require an NVIDIA Blackwell GPU with 24 GB of VRAM. The Basalt app also requires NVIDIA driver R580 or later.
 
 For a custom Olares installation, use a 64-bit Intel or AMD computer with an NVIDIA driver compatible with CUDA 13. Basalt cannot run on the CPU alone.
 :::

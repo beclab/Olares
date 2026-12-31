@@ -45,7 +45,7 @@ Through a visual interface, you can create and refine videos without building Co
 3. Click **Open the Model Console** to check the model download progress.
 4. Wait until the console shows **Ready** and the generation service is ready before submitting a task.
 
-FastH3 shares model files with other ComfyUI apps and FlowStudio on your Olares, allowing existing model files to be reused.
+FastH3 shares model files with other ComfyUI apps on your Olares, allowing existing model files to be reused.
 
 FastH3 is a [shared app](../manual/olares/market/shared-apps.md). An administrator only needs to install it once for all users on the same Olares. Each user's personal generation queue, uploads, and results remain private.
 
@@ -260,7 +260,7 @@ FastH3 provides two model weight formats:
 | NVFP4 | Approximately 47 GB | The default model set, optimized for faster generation. |
 | INT8 | Approximately 63 GB | An alternative model weight format. |
 
-Before deleting a model set, check whether other ComfyUI apps or FlowStudio need its weights. Deleting the set removes its weights from the shared model folder even if another app uses them.
+Before deleting a model set, check whether other ComfyUI apps need its weights. Deleting the set removes its weights from the shared model folder even if another app uses them.
 
 1. In FastH3, go to **Settings** > **Models**.
 2. Check the installation status of each model set.

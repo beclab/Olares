@@ -25,6 +25,7 @@ func (l *linuxInstallPhaseBuilder) base() phase {
 	m := []module.Module{
 		&plugins.CopyEmbed{},
 		&terminus.CheckPreparedModule{Force: true},
+		&terminus.WaitTimeSyncModule{},
 	}
 
 	return m

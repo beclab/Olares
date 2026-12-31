@@ -14,6 +14,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
+	"github.com/beclab/api/users/reserved"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -124,12 +125,15 @@ func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	username := strings.ToLower(userReq.Name)
-	// get terminusName
+	username, _, _ := strings.Cut(userReq.Name, "@")
+	if err := reserved.ValidateUsername(username); err != nil {
+		api.HandleBadRequest(resp, req, fmt.Errorf("user create: %w", err))
+		return
+	}
+
 	var olaresName users.OlaresName
-	if strings.Contains(username, "@") {
-		olaresName = users.OlaresName(username)
-		username = strings.Split(username, "@")[0]
+	if strings.Contains(userReq.Name, "@") {
+		olaresName = users.OlaresName(strings.ToLower(userReq.Name))
 	} else {
 		olares, err := utils.GetTerminus(req.Request.Context(), h.ctrlClient)
 		if err != nil {
@@ -150,7 +154,7 @@ func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
 			Kind:       iamv1alpha2.ResourceKindUser,
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: userReq.Name,
+			Name: username,
 			Annotations: map[string]string{
 				"iam.kubesphere.io/uninitialized":   "true",
 				users.AnnotationUserCreator:         owner,
@@ -185,7 +189,7 @@ func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
 		"data": map[string]string{
-			"name": userReq.Name,
+			"name": username,
 		},
 	})
 	return

@@ -784,6 +784,15 @@
               }
             }
           ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            }
+          ],
           "typedPerFilterConfig": {
             "envoy.filters.http.ext_authz": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
@@ -826,6 +835,15 @@
               ]
             }
           ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            }
+          ],
           "typedPerFilterConfig": {
             "envoy.filters.http.ext_authz": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
@@ -863,6 +881,15 @@
                   "checkSettings": {}
                 }
               }
+            }
+          ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
             }
           ],
           "typedPerFilterConfig": {
@@ -907,6 +934,15 @@
               ]
             }
           ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            }
+          ],
           "typedPerFilterConfig": {
             "envoy.filters.http.ext_authz": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
@@ -947,6 +983,15 @@
                   "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
                 }
               ]
+            }
+          ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
             }
           ],
           "typedPerFilterConfig": {
@@ -1025,6 +1070,13 @@
                 "value": "*"
               },
               "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            },
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
             }
           ],
           "typedPerFilterConfig": {
@@ -1097,6 +1149,15 @@
               }
             }
           ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            }
+          ],
           "typedPerFilterConfig": {
             "envoy.filters.http.ext_authz": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
@@ -1139,6 +1200,15 @@
               ]
             }
           ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            }
+          ],
           "typedPerFilterConfig": {
             "envoy.filters.http.ext_authz": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
@@ -1176,6 +1246,15 @@
                   "checkSettings": {}
                 }
               }
+            }
+          ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
             }
           ],
           "typedPerFilterConfig": {
@@ -1220,6 +1299,15 @@
               ]
             }
           ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            }
+          ],
           "typedPerFilterConfig": {
             "envoy.filters.http.ext_authz": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
@@ -1260,6 +1348,15 @@
                   "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
                 }
               ]
+            }
+          ],
+          "responseHeadersToAdd": [
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
             }
           ],
           "typedPerFilterConfig": {
@@ -1336,6 +1433,13 @@
               "header": {
                 "key": "access-control-allow-origin",
                 "value": "*"
+              },
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
+            },
+            {
+              "header": {
+                "key": "X-Robots-Tag",
+                "value": "noindex, nofollow, noarchive, nosnippet"
               },
               "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
             }

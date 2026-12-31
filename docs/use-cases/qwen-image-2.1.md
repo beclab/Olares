@@ -248,5 +248,7 @@ Read the failed task's error message, then try generating at **1K** with fewer r
 
 ## Learn more
 
+- [Create videos with sound using MiniMax H3](minimax-h3.md): Animate your images or create videos from text and reference media.
+- [Create images and videos with Lares](lares-creative-studio.md): Use Qwen Image 2.1 and MiniMax H3 in a conversation.
 - [Run local LLMs with Engine Base apps](llm-base-apps.md): Prepare another local chat model for prompt enhancement.
 - [Olares Router](olares-router.md): Manage the models available to Olares apps.
