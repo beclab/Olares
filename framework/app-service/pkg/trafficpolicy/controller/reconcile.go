@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	core "k8s.io/api/core/v1"
@@ -326,7 +327,7 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	if err != nil {
 		return result, err
 	}
-	if activationErr == nil && c.sweep != nil && name != "os-framework" && name != "os-protected" {
+	if activationErr == nil && c.sweep != nil && !projection.LegacyTakeover(name) {
 		if err = c.sweep(ctx, cm, target); err != nil {
 			return result, err
 		}

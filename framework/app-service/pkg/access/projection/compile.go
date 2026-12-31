@@ -13,14 +13,15 @@ import (
 
 // Caller describes a verified workload in the installation registry.
 type Caller struct {
-	role     string
-	Instance access.Instance
-	Selector map[string]string
+	role      string
+	addresses map[string]bool
+	Instance  access.Instance
+	Selector  map[string]string
 }
 
 func (c Caller) grant(l Listener, m access.HTTPMatch, managedReset bool) Grant {
 	i := c.Instance
-	g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account}
+	g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account, addresses: c.addresses}
 	if managedReset && i.Application == "olares-app" && i.Account == "system-frontend" &&
 		l.Selector["app"] == "authelia-backend" && l.Port == 9091 &&
 		m.Method == "POST" && m.Path == tenantReset && g.tenant() != "" {
@@ -166,6 +167,17 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 			}
 			for _, m := range matches {
 				g := caller.grant(l, m, managedReset)
+				if b.Approval != nil && access.Standalone(b.Set) && g.tenant() == "" {
+					// All approved callers can use the declared Service without
+					// identity headers. Preserve the existing optional AppID match
+					// for platform callers, bound to their own mTLS identity.
+					g.service = r.Service
+					if i.NamespaceType == "Platform" {
+						grants = append(grants, g)
+						result.routes[id] = append(result.routes[id], g.routeName())
+						g.application = i.Application
+					}
+				}
 				grants = append(grants, g)
 				name := g.routeName()
 				result.routes[id] = append(result.routes[id], name)

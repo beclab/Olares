@@ -1,0 +1,15 @@
+# Bind the allocator in os-framework, after settings has installed both
+# admission policies. Helm sorts RBAC bindings before policies within a chart.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-overlay-application}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-overlay-application}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-overlay-lease, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-overlay-lease}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}

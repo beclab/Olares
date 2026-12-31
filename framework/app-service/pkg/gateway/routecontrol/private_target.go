@@ -13,6 +13,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/sharedreceiver"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -111,7 +112,7 @@ func (b EntryBinding) PreparePrivate(now, until time.Time, r *srr.SharedRouteReg
 		return nil, invalid
 	}
 	e := a.Spec.Entrances[index]
-	if (e.AuthLevel != "private" && e.AuthLevel != "") || e.Host != source.Name || e.Port != r.Spec.Upstream.Port {
+	if entranceAuthLevel(e.AuthLevel) != constants.AuthorizationLevelOfPrivate || e.Host != source.Name || e.Port != r.Spec.Upstream.Port {
 		return nil, invalid
 	}
 	union, routes, err := gateway.SharedViewerAuthorities(a, index, viewers)

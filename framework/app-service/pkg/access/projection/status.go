@@ -23,6 +23,19 @@ var policies = schema.GroupVersionResource{Group: access.Group, Version: access.
 // Native sidecars and receiver endpoints have already been checked by binding.
 // A route shared by multiple grants needs only one Linkerd status check.
 func (out Output) readiness(live, want meshObjects) map[types.UID]bool {
+	dependencies := map[string][]string{}
+	for key, obj := range want {
+		if obj.GetKind() != "AuthorizationPolicy" {
+			continue
+		}
+		route := value(obj, "spec", "targetRef", "name")
+		dependencies[route] = append(dependencies[route], key)
+		for _, kind := range []string{"MeshTLSAuthentication/", "NetworkAuthentication/"} {
+			if auth := kind + obj.GetName(); want[auth] != nil {
+				dependencies[route] = append(dependencies[route], auth)
+			}
+		}
+	}
 	accepted := map[string]bool{}
 	ready := map[types.UID]bool{}
 	for id, routes := range out.routes {
@@ -33,10 +46,11 @@ func (out Output) readiness(live, want meshObjects) map[types.UID]bool {
 				parent := access.AcceptedServer(live["HTTPRoute/"+name])
 				server := "Server/" + parent
 				ok = parent != "" && sameMesh(live[server], want[server])
-				for _, kind := range []string{"HTTPRoute/", "MeshTLSAuthentication/", "AuthorizationPolicy/"} {
-					key := kind + name
+				ok = ok && sameMesh(live["HTTPRoute/"+name], want["HTTPRoute/"+name])
+				for _, key := range dependencies[name] {
 					ok = ok && sameMesh(live[key], want[key])
 				}
+				ok = ok && len(dependencies[name]) > 0
 				accepted[name] = ok
 			}
 			if !ok {

@@ -166,7 +166,7 @@ func capabilityIndex(set *unstructured.Unstructured) (map[string]capability, err
 		if err != nil {
 			return nil, fmt.Errorf("invalid capability %q: %w", name, err)
 		}
-		sources, err := allowedSources(def)
+		sources, err := allowedSources(def, Standalone(set))
 		if err != nil {
 			return nil, fmt.Errorf("invalid capability %q: %w", name, err)
 		}
@@ -195,7 +195,11 @@ func resolveFor(set *unstructured.Unstructured, names []string, source *sourceRu
 		if !found {
 			return nil, fmt.Errorf("unknown or repeated capability %q", name)
 		}
-		if source != nil && !m.allows(*source) {
+		if source != nil && Standalone(set) {
+			if _, exact := m.sources[*source]; !exact {
+				return nil, fmt.Errorf("%w %q", ErrSourceNotAllowed, name)
+			}
+		} else if source != nil && !m.allows(*source) {
 			return nil, fmt.Errorf("%w %q", ErrSourceNotAllowed, name)
 		}
 		routes = append(routes, m.match)

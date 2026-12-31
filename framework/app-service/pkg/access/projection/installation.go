@@ -27,14 +27,19 @@ type Tenant struct {
 
 // Installation only contains enrollment data from the protected registry.
 type Installation struct {
-	tenants       map[string]Tenant
-	probes        []Grant
-	projection    string
-	ready         map[types.UID]bool
-	Namespace     string
-	UID           types.UID
-	Listeners     []Listener
-	Registrations []Registration
+	overlays          map[string]overlay
+	publishAfterApply []func(context.Context) error
+	pending           bool
+	owner             string
+	receivers         map[types.UID]bool
+	tenants           map[string]Tenant
+	probes            []Grant
+	projection        string
+	ready             map[types.UID]bool
+	Namespace         string
+	UID               types.UID
+	Listeners         []Listener
+	Registrations     []Registration
 	// Snapshots from the scoped declaration informers, valid for this pass only.
 	Pins    []*unstructured.Unstructured
 	Sources map[string]types.UID
@@ -100,8 +105,11 @@ func (g Registration) binding(ctx context.Context, r access.Registry, installati
 			return empty, nil
 		}
 		app, err := r.ResolveApplication(ctx, request, installation)
-		if err != nil || app.Source != g.Callers[0].Instance {
+		if err != nil && (!access.Standalone(request) || access.RetryableAPIError(err)) {
 			return empty, err
+		}
+		if err != nil || app.Source != g.Callers[0].Instance {
+			return empty, nil
 		}
 		if _, err := app.InstanceScope(policy, record, approver); err != nil {
 			return empty, nil
@@ -113,7 +121,20 @@ func (g Registration) binding(ctx context.Context, r access.Registry, installati
 		if selector, found := seen.callers[c.Instance]; g.Request == nil && found && maps.Equal(selector, c.Selector) {
 			ok = true
 		} else if g.Request != nil && c.Instance.NamespaceType == "" {
-			_, ok, err = c.Instance.ObserveApplication(ctx, r.Client, c.Selector, nil, g.Target)
+			var live access.Endpoints
+			live, ok, err = c.Instance.ObserveApplication(ctx, r.Client, c.Selector, nil, g.Target)
+			if ok && c.Instance.Account == "default" {
+				c.addresses = map[string]bool{}
+				for _, p := range live.Pods {
+					if len(p.Status.PodIPs) == 0 {
+						ok = false
+					}
+					for _, ip := range p.Status.PodIPs {
+						addHost(c.addresses, ip.IP)
+					}
+				}
+				ok = ok && len(c.addresses) > 0
+			}
 		} else {
 			_, ok, err = c.Instance.Observe(ctx, r.Client, c.Selector, nil)
 		}

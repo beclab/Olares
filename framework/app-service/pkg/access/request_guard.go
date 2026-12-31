@@ -22,6 +22,12 @@ func (w RequestReconciler) AdmitRequest(ctx context.Context, req admission.Admis
 	}
 	human := !strings.HasPrefix(req.UserInfo.Username, "system:")
 	if req.Operation == admission.Create {
+		if Standalone(&next) {
+			return administrator(req) && next.GetLabels()[ReceiverNamespaceKey] != "" && !strings.HasPrefix(req.Name, "install-") && writers.Check(req) == nil
+		}
+		if strings.HasPrefix(stringAt(&next, "spec", "source", "namespace"), "os-") || stringAt(&next, "spec", "source", "serviceAccount") == "default" {
+			return false
+		}
 		return !human && writers[Registrar] != "" && writers[Registrar] != w.Executor && writers.Check(req) == nil
 	}
 	if req.SubResource != "status" || req.Operation != admission.Update || old.UnmarshalJSON(req.OldObject.Raw) != nil ||

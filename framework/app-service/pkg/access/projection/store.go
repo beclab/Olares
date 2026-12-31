@@ -42,6 +42,7 @@ type Store struct {
 	// Check is a live read of namespace, executor and enrollment, also
 	// performed on read-only passes before reporting convergence.
 	Check    func(context.Context) error
+	Restore  func() error
 	takeover bool
 	startup  map[string]bool
 	// Inspect the verified inventory before any grants can be withdrawn.
@@ -95,45 +96,85 @@ func sameMesh(a, b *unstructured.Unstructured) bool {
 	return a != nil && b != nil && a.GetDeletionTimestamp() == nil && a.GetAnnotations()[tenantAnnotation] == b.GetAnnotations()[tenantAnnotation] && reflect.DeepEqual(a.Object["spec"], b.Object["spec"])
 }
 
-// The compiler emits sorted, unique ServiceAccount references. Only a strict
-// superset on the same tenant may retain a live grant. Unknown fields, name
-// changes and removals all take the revoke-first path.
-func addsIdentities(old, next *unstructured.Unstructured) bool {
+// Keep a shared grant attached while its callers change. A mixed change
+// removes departing identities first, then adds new ones after readback.
+// Disjoint sets, tenant changes and other authentication forms revoke first.
+func identityStep(old, next *unstructured.Unstructured) *unstructured.Unstructured {
 	if old == nil || next == nil || old.GetDeletionTimestamp() != nil ||
 		old.GetAnnotations()[tenantAnnotation] != next.GetAnnotations()[tenantAnnotation] {
-		return false
+		return nil
 	}
 	before, _ := old.Object["spec"].(object)
 	after, _ := next.Object["spec"].(object)
 	refs, _ := before["identityRefs"].([]any)
 	want, _ := after["identityRefs"].([]any)
-	if len(before) != 1 || len(after) != 1 || len(refs) == 0 || len(refs) >= len(want) {
-		return false
+	if len(before) != 1 || len(after) != 1 || len(refs) == 0 || len(want) == 0 {
+		return nil
 	}
-	for _, ref := range want {
-		if reflect.DeepEqual(refs[0], ref) {
-			refs = refs[1:]
-			if len(refs) == 0 {
-				return true
-			}
+	// The compiler emits exact, namespace-qualified ServiceAccount refs.
+	current := make(map[types.NamespacedName]bool, len(refs))
+	key := func(raw any) types.NamespacedName {
+		ref, _ := raw.(object)
+		ns, _ := ref["namespace"].(string)
+		name, _ := ref["name"].(string)
+		if len(ref) != 3 || ref["kind"] != "ServiceAccount" || ns == "" || name == "" {
+			return types.NamespacedName{}
 		}
+		return types.NamespacedName{Namespace: ns, Name: name}
 	}
-	return false
+	for _, ref := range refs {
+		id := key(ref)
+		if id.Name == "" || current[id] {
+			return nil
+		}
+		current[id] = true
+	}
+	var keep []any
+	for _, ref := range want {
+		id := key(ref)
+		retain, seen := current[id]
+		if id.Name == "" || seen && !retain {
+			return nil
+		}
+		if retain {
+			keep = append(keep, ref)
+		}
+		current[id] = false
+	}
+	if len(keep) == 0 {
+		return nil
+	}
+	if len(keep) == len(refs) {
+		return next
+	}
+	reduced := next.DeepCopy()
+	reduced.Object["spec"] = object{"identityRefs": keep}
+	return reduced
 }
 
-func unchangedListener(route *unstructured.Unstructured, live, want meshObjects) bool {
+// Updating a shared authenticator is safe only while the same policy,
+// listener and route stay in place. Per-instance IP grants are excluded.
+func sharedTarget(name, target string, live, want meshObjects) bool {
+	route := want[target]
+	if route.GetKind() == "Server" {
+		return name == "entry-"+route.GetName() && route.GetAnnotations()[entryServer] == "true" &&
+			live[target] != nil && live[target].GetAnnotations()[entryServer] == "true"
+	}
+	if target != "HTTPRoute/"+name {
+		return false
+	}
 	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
 	if len(parents) != 1 {
 		return false
 	}
 	parent, _ := parents[0].(object)
-	name, _ := parent["name"].(string)
-	key := "Server/" + name
+	server, _ := parent["name"].(string)
+	key := "Server/" + server
 	return parent["kind"] == "Server" && parent["group"] == policyGroup && sameMesh(live[key], want[key])
 }
 
 // Apply never writes NetworkPolicies. Read back each layer before granting
-// access. Revoke first unless adding callers to an unchanged route and server.
+// access. Only an unchanged listener can retain a shared identity grant.
 func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (bool, error) {
 	if s.Namespace == "" || s.UID == "" || s.Installation == "" || s.Check == nil {
 		return false, errors.New("missing mesh enrollment")
@@ -163,7 +204,8 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 	}
 	// Servers survive loss of every caller. A retired listener requires a
 	// separate workload retirement, never a transient grant reconciliation.
-	growth := map[string]bool{}
+	inPlace := map[string]bool{}
+	var reductions []*unstructured.Unstructured
 	liveKeys := slices.Sorted(maps.Keys(live))
 	for _, kind := range []string{"AuthorizationPolicy", "HTTPRoute", "MeshTLSAuthentication", "NetworkAuthentication"} {
 		removed := 0
@@ -172,19 +214,32 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 			if o.GetKind() != kind {
 				continue
 			}
-			stable := sameMesh(o, want[key]) || growth[key]
+			stable := sameMesh(o, want[key]) || inPlace[key]
 			if kind == "AuthorizationPolicy" {
 				// Kubelet and mTLS grants may target the same exact HTTPRoute.
-				route := "HTTPRoute/" + value(o, "spec", "targetRef", "name")
+				route := value(o, "spec", "targetRef", "kind") + "/" + value(o, "spec", "targetRef", "name")
 				auth := "MeshTLSAuthentication/" + o.GetName()
-				if want["NetworkAuthentication/"+o.GetName()] != nil {
-					auth = "NetworkAuthentication/" + o.GetName()
+				if network := "NetworkAuthentication/" + o.GetName(); want[network] != nil {
+					if want[auth] != nil {
+						stable = stable && sameMesh(live[auth], want[auth])
+					}
+					auth = network
 				}
-				stable = stable && sameMesh(live[route], want[route])
-				if stable && auth == "MeshTLSAuthentication/"+o.GetName() && route == "HTTPRoute/"+o.GetName() && addsIdentities(live[auth], want[auth]) {
-					growth[auth] = unchangedListener(want[route], live, want)
+				// Existing entry identities are staged before attaching a new
+				// entry Server, so the original entrance never lacks a grant.
+				staged := live[route] == nil && want[route] != nil && want[route].GetAnnotations()[entryServer] == "true"
+				stable = stable && (staged || sameMesh(live[route], want[route]))
+				if stable && !sameMesh(live[auth], want[auth]) {
+					stable = false
+					if auth == "MeshTLSAuthentication/"+o.GetName() && sharedTarget(o.GetName(), route, live, want) {
+						step := identityStep(live[auth], want[auth])
+						stable = step != nil
+						inPlace[auth] = stable
+						if stable && step != want[auth] {
+							reductions = append(reductions, step)
+						}
+					}
 				}
-				stable = stable && (growth[auth] || sameMesh(live[auth], want[auth]))
 			}
 			if stable {
 				continue
@@ -201,14 +256,36 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 				return false, nil
 			}
 		}
+		if kind == "AuthorizationPolicy" && len(reductions) > 0 {
+			return false, s.writeLayer(ctx, live, reductions[:min(len(reductions), maxRemovals)], createWorkers)
+		}
 		if removed > 0 {
 			return false, nil
+		}
+	}
+	// Linkerd disallows identical selectors on a replacement Server. Retire
+	// only a managed entry whose exact deny rule is being replaced, after
+	// every grant to the old workload has gone.
+	for _, key := range liveKeys {
+		old := live[key]
+		if old.GetKind() != "Server" || old.GetAnnotations()[entryServer] != "true" || want[key] != nil {
+			continue
+		}
+		for target, next := range want {
+			if next.GetKind() != "Server" {
+				continue
+			}
+			replacement := next.GetAnnotations()[entryServer] == "true" && sameMesh(old, next)
+			if replacement || retiredFilesEntry(old, next) && sameMesh(live[target], next) {
+				uid, rv := old.GetUID(), old.GetResourceVersion()
+				return false, s.api("Server").Delete(ctx, old.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+			}
 		}
 	}
 	// Authentication and route resources are independent. Never install the
 	// allow rule until both have been read back in a fresh reconciliation.
 	type layer struct{ dependencies, grants []*unstructured.Unstructured }
-	var listeners []*unstructured.Unstructured
+	var listeners, entries []*unstructured.Unstructured
 	var startup, ordinary layer
 	// Keep batch membership deterministic when a layer exceeds the limit.
 	for _, key := range slices.Backward(slices.Sorted(maps.Keys(want))) {
@@ -222,14 +299,18 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 		}
 		switch o.GetKind() {
 		case "Server":
-			listeners = append(listeners, o)
+			if o.GetAnnotations()[entryServer] == "true" && live[key] == nil {
+				entries = append(entries, o)
+			} else {
+				listeners = append(listeners, o)
+			}
 		case "AuthorizationPolicy":
 			next.grants = append(next.grants, o)
 		default:
 			next.dependencies = append(next.dependencies, o)
 		}
 	}
-	for _, batch := range [][]*unstructured.Unstructured{listeners, startup.dependencies, startup.grants, ordinary.dependencies, ordinary.grants} {
+	for _, batch := range [][]*unstructured.Unstructured{listeners, startup.dependencies, startup.grants, ordinary.dependencies, ordinary.grants, entries} {
 		if len(batch) == 0 {
 			continue
 		}
@@ -258,7 +339,7 @@ func (s Store) writeLayer(ctx context.Context, live meshObjects, batch []*unstru
 			}
 			kind := o.GetKind()
 			if curr := live[kind+"/"+o.GetName()]; curr != nil {
-				canUpdate := kind == "Server" || kind == "MeshTLSAuthentication" && addsIdentities(curr, o)
+				canUpdate := kind == "Server" || kind == "MeshTLSAuthentication" && sameMesh(identityStep(curr, o), o)
 				if !canUpdate || curr.GetDeletionTimestamp() != nil {
 					return errors.New("unstable mesh dependency")
 				}

@@ -59,6 +59,9 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 	if err != nil {
 		return zero, err
 	}
+	if Standalone(req) && (!Standalone(set) || target.Namespace == src["namespace"] || req.GetLabels()[ReceiverNamespaceKey] != target.Namespace) {
+		return zero, fmt.Errorf("receiver namespace mismatch")
+	}
 	readNS := func(name string) (*core.Namespace, error) {
 		n, err := r.Client.CoreV1().Namespaces().Get(ctx, name, meta.GetOptions{})
 		if err != nil {
@@ -73,15 +76,26 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 	if err != nil {
 		return zero, err
 	}
+	src["serviceAccount"] = accountName(ns.Name, src["serviceAccount"])
+	if src["serviceAccount"] == "default" && !Standalone(req) {
+		return zero, ErrSourceNotAllowed
+	}
 	owner := ns.Labels["bytetrade.io/ns-owner"]
-	if len(validation.IsDNS1123Label(owner)) != 0 {
+	platform := Standalone(req) && owner == "" && requestPlatform(ns.Name, src["application"], src["serviceAccount"])
+	if platform && !platformIdentity(ns.Name, src["application"], src["serviceAccount"]) &&
+		(ns.Annotations[Group+"/network-role"] != "peer" && ns.Name != "os-protected" ||
+			ns.Labels["app.kubernetes.io/managed-by"] != "Helm" || ns.Annotations["meta.helm.sh/release-name"] != "settings" ||
+			ns.Annotations["meta.helm.sh/release-namespace"] != "default") {
+		return zero, ErrSourceNotAllowed
+	}
+	if !platform && len(validation.IsDNS1123Label(owner)) != 0 {
 		return zero, fmt.Errorf("unknown owner")
 	}
 	dst, err := readNS(target.Namespace)
 	if err != nil {
 		return zero, err
 	}
-	if dst.UID != target.NamespaceUID || dst.Labels["bytetrade.io/ns-owner"] != owner && !(strings.HasPrefix(dst.Name, "os-") && dst.Labels["bytetrade.io/ns-owner"] == "") {
+	if dst.UID != target.NamespaceUID || !platform && dst.Labels["bytetrade.io/ns-owner"] != owner && !(strings.HasPrefix(dst.Name, "os-") && dst.Labels["bytetrade.io/ns-owner"] == "") {
 		return zero, fmt.Errorf("receiver outside tenant")
 	}
 	live, err := r.Receiver(ctx, set, dst.UID)
@@ -90,6 +104,27 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 	}
 	if !reflect.DeepEqual(live.Pin(), target.Pin()) {
 		return zero, fmt.Errorf("stale receiver")
+	}
+	if platform {
+		if strings.HasPrefix(req.GetName(), "install-") || dst.Labels["bytetrade.io/ns-owner"] == "" {
+			return zero, fmt.Errorf("expected an application receiver")
+		}
+		src["namespaceType"] = "Platform"
+		caller, err := r.Source(ctx, ns.Name, ns.UID, src)
+		if err != nil {
+			return zero, err
+		}
+		// Platform applications have no tenant ApplicationManager. Bind the
+		// review to the actual destination tenant and the platform controller.
+		user, err := r.Dynamic.Resource(iam.SchemeGroupVersion.WithResource("users")).Get(ctx, dst.Labels["bytetrade.io/ns-owner"], meta.GetOptions{})
+		if err != nil {
+			return zero, err
+		}
+		if user.GetUID() == "" || user.GetDeletionTimestamp() != nil || user.GetName() != dst.Labels["bytetrade.io/ns-owner"] {
+			return zero, fmt.Errorf("invalid receiver tenant")
+		}
+		a := Application{Request: req, Set: set, Target: target, Source: caller.Instance, Selector: caller.Selector, OwnerUID: user.GetUID(), ManagerUID: caller.Instance.WorkloadUID}
+		return a, a.validate()
 	}
 	user, err := r.Dynamic.Resource(iam.SchemeGroupVersion.WithResource("users")).Get(ctx, owner, meta.GetOptions{})
 	if err != nil {

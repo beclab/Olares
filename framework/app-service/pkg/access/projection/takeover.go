@@ -13,6 +13,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// LegacyTakeover distinguishes the original bootstrap migration from
+// ordinary receiver projection. Other namespaces keep their baseline owner.
+func LegacyTakeover(ns string) bool { return ns == "os-framework" || ns == "os-protected" }
+
 var egressNetworks = schema.GroupVersionResource{Group: policyGroup, Version: "v1alpha1", Resource: "egressnetworks"}
 
 // Revoke grants before removing their authenticators and deny listeners.
@@ -86,6 +90,7 @@ func (s Store) PruneLegacy(ctx context.Context) error {
 		version    string
 		finalizing bool
 	}
+	restore := false
 	var stale []removal
 	var outbound []*unstructured.Unstructured
 	for _, gvr := range takeoverResources {
@@ -99,6 +104,11 @@ func (s Store) PruneLegacy(ctx context.Context) error {
 		}
 		for i := range list.Items {
 			obj := &list.Items[i]
+			// The last declaration may have disappeared while there was no leader.
+			// Reuse the existing startup inventory, excluding retained deny servers.
+			if (gvr != resources["Server"] || obj.GetAnnotations()[entryServer] == "true") && gvr != egressNetworks && obj.GetLabels()[ownerLabel] == access.Executor && s.keep(obj, wizard) {
+				restore = true
+			}
 			if gvr.Group == gatewayGroup && !meshRoute(obj) || s.keep(obj, wizard) {
 				continue
 			}
@@ -112,6 +122,11 @@ func (s Store) PruneLegacy(ctx context.Context) error {
 				continue
 			}
 			stale = append(stale, removal{gvr, obj.GetName(), uid, rv, len(obj.GetFinalizers()) > 0})
+		}
+	}
+	if restore && s.Restore != nil {
+		if err := s.Restore(); err != nil {
+			return err
 		}
 	}
 	// An incomplete inventory must never trigger even a partial cleanup.

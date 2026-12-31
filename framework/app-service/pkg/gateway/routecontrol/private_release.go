@@ -38,6 +38,17 @@ func reportMatches(cm *core.ConfigMap, pin types.UID, p *core.Pod, receipt *Priv
 	return true
 }
 
+// Older receipts can carry an empty level. Enrollment and publication must
+// interpret the same receipt identically, including during an upgrade.
+func decodePrivateBinding(raw string) (EntryBinding, error) {
+	var b EntryBinding
+	if issues, err := strict.UnmarshalStrict([]byte(raw), &b); err != nil || len(issues) != 0 {
+		return EntryBinding{}, errPrivateRelease
+	}
+	b.AuthLevel = entranceAuthLevel(b.AuthLevel)
+	return b, nil
+}
+
 // The executor writes only the mounted listener. The gateway independently
 // rebuilds it and compares every process and endpoint before publishing.
 func privatePlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, pin, keys types.UID, stage bool) (entryPlan, error) {
@@ -52,9 +63,8 @@ func privatePlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistr
 		approvals.Data["registry."+r.Name] != string(r.UID) {
 		return reject()
 	}
-	var b EntryBinding
-	if issues, err := strict.UnmarshalStrict([]byte(approvals.Data[string(r.UID)]), &b); err != nil || len(issues) != 0 ||
-		b.NamespaceUID != ns.UID || b.Backend.Manager == "" || b.Backend.Application == "" {
+	b, err := decodePrivateBinding(approvals.Data[string(r.UID)])
+	if err != nil || b.NamespaceUID != ns.UID || b.Backend.Manager == "" || b.Backend.Application == "" {
 		return reject()
 	}
 	m, declared, err := privateManager(ctx, c, &ns)
@@ -78,7 +88,7 @@ func privatePlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistr
 		if gateway.ResourceNameForEntranceApp(a.Spec.Appid, e.Name) != r.Name {
 			continue
 		}
-		if !declaredEntrance(declared, &a, e) || e.AuthLevel != b.AuthLevel ||
+		if !declaredEntrance(declared, &a, e) || entranceAuthLevel(e.AuthLevel) != b.AuthLevel ||
 			e.Host != source.Name || e.Port != r.Spec.Upstream.Port || r.Spec.Upstream.PortName != "" {
 			return reject()
 		}

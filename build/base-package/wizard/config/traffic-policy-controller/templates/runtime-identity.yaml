@@ -68,6 +68,22 @@ spec:
   # Kubernetes 1.33 declares namespaceObject.metadata.UID but supplies the JSON key uid.
   validations:
     - expression: >-
+        variables.role != 'olares-mesh-receiver' ||
+        (request.resource.resource == 'rolebindings' && namespaceObject != null &&
+         !request.namespace.matches('^(kube-|kubesphere-|default$|kubekey-system$|os-app-access$)') &&
+         has(namespaceObject.metadata.annotations) && has(namespaceObject.metadata.labels) &&
+         has(object.metadata.annotations) && has(object.subjects) &&
+         object.metadata.name == variables.role &&
+         namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' &&
+         namespaceObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') == dyn(namespaceObject.metadata)['uid'] &&
+         object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' &&
+         object.metadata.annotations[?'access.olares.io/namespace-uid'].orValue('') == dyn(namespaceObject.metadata)['uid'] &&
+         size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+         object.subjects[0].name == 'olares-traffic-policy-controller' &&
+         object.subjects[0].namespace == 'os-app-access')
+      reason: Forbidden
+      message: Receiver permissions must be local to an enrolled namespace and bound to the traffic controller.
+    - expression: >-
         (!variables.chart && variables.role != 'olares-application-releases') ||
         (request.resource.resource == 'rolebindings' && namespaceObject != null &&
          object.metadata.name == object.roleRef.name &&
@@ -137,7 +153,11 @@ spec:
         object.roleRef.kind != 'ClusterRole' ||
         !(object.roleRef.name in ['olares-network-writer','olares-mesh-observer','olares-shared-listener']) ||
         (request.resource.resource == 'rolebindings' && namespaceObject != null &&
-         object.metadata.name == object.roleRef.name &&
+         (object.metadata.name == object.roleRef.name ||
+          (object.roleRef.name == 'olares-mesh-observer' && object.metadata.name == 'olares-mesh-caller' &&
+           !request.namespace.matches('^(os-|kube-|kubesphere-|user-|default$|kubekey-system$)') &&
+           namespaceObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') == dyn(namespaceObject.metadata)['uid'] &&
+           namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}')) &&
          object.metadata.annotations['access.olares.io/namespace-uid'] == dyn(namespaceObject.metadata)['uid'] &&
          (object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' ||
           (object.roleRef.name != 'olares-network-writer' &&
@@ -202,7 +222,46 @@ spec:
            object.metadata.labels['applications.app.bytetrade.io/install_user'] == object.metadata.labels['bytetrade.io/ns-owner'] &&
            object.metadata.labels['applications.app.bytetrade.io/name'] != '')))
       message: The registrar may enroll only a verified Olares namespace generation.
-{{- range $name := list "olares-receiver-reports" "olares-release-binding" "olares-runtime-tenant" }}
+---
+# Named ports are evaluated on the destination Pod. An application must
+# never map the protected proxy alias to an arbitrary application port.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-mesh-api-port}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: access.olares.io/network-uid, operator: Exists}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchConditions:
+    - name: named-proxy
+      expression: >-
+        object.spec.containers.exists(c, has(c.ports) && c.ports.exists(p, has(p.name) && p.name == 'mesh-api-in')) ||
+        (has(object.spec.initContainers) && object.spec.initContainers.exists(c,
+          has(c.ports) && c.ports.exists(p, has(p.name) && p.name == 'mesh-api-in')))
+  validations:
+    - expression: >-
+        has(object.metadata.annotations) &&
+        object.metadata.annotations[?'config.linkerd.io/default-inbound-policy'].orValue('') == 'deny' &&
+        object.metadata.annotations[?'config.linkerd.io/skip-inbound-ports'].orValue('') == '' &&
+        object.metadata.annotations[?'config.linkerd.io/skip-subnets'].orValue('') == '' &&
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        has(object.spec.initContainers) &&
+        object.spec.initContainers.exists(c, c.name == 'linkerd-proxy' && has(c.restartPolicy) &&
+          c.restartPolicy == 'Always' && has(c.ports) &&
+          c.ports.exists(p, p.containerPort == 4143 && p.protocol == 'TCP')) &&
+        object.spec.initContainers.all(c, !has(c.ports) || c.ports.all(p, !has(p.name) || p.name != 'mesh-api-in')) &&
+        object.spec.containers.all(c, !has(c.ports) ||
+          c.ports.all(p, !has(p.name) || p.name != 'mesh-api-in' || (p.containerPort == 4143 && p.protocol == 'TCP')))
+      reason: Forbidden
+      message: The mesh API port must be the default-deny native inbound proxy.
+{{- range $name := list "olares-mesh-api-port" "olares-receiver-reports" "olares-release-binding" "olares-runtime-tenant" }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

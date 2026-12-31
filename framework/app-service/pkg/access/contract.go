@@ -11,6 +11,13 @@ const (
 	Namespace  = "os-app-access"
 )
 
+// Standalone declarations are submitted by the installation administrator.
+// Admission reserves this marker. It never constitutes approval of a request.
+func Standalone(o *unstructured.Unstructured) bool {
+	return o != nil && o.GetLabels()["app.kubernetes.io/managed-by"] == "olares-access" &&
+		o.GetAnnotations()["meta.helm.sh/release-name"] == ""
+}
+
 // Current checks the object envelope before resolving any references. The
 // caller must still validate the schema, provenance and registered UID.
 func Current(obj *unstructured.Unstructured, kind string) bool {

@@ -4,8 +4,9 @@
   {{- if not (and (eq $system.trafficMiddleware true) (eq $system.traffic.entryMTLS true) (eq $system.traffic.verifyUsers true)) -}}
     {{- fail "incomplete system traffic protection" -}}
   {{- end -}}
+  {{- /* Early writers require an installation UID. Additional receivers are bound on demand. */ -}}
   {{- range $ns, $grant := .Values.platformNamespaces -}}
-    {{- if ne (default false $grant.meshWriter) (has $ns (list "os-framework" "os-protected")) -}}
+    {{- if and $grant.meshWriter (not (index (default dict $.Values.namespaceUIDs) $ns)) -}}
       {{- fail (printf "invalid mesh writer in %s" $ns) -}}
     {{- end -}}
   {{- end -}}

@@ -38,12 +38,16 @@ spec:
         variables.system ?
           request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $installer }}' &&
           [oldObject, object].all(o, o == null || (
-            has(o.metadata.labels) && has(o.metadata.annotations) &&
+            has(o.metadata.labels) && (
+            (request.kind.kind == 'AppCapabilitySet' &&
+             o.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') == 'olares-access' &&
+             (!has(o.metadata.annotations) || !('meta.helm.sh/release-name' in o.metadata.annotations))) ||
+            (has(o.metadata.annotations) &&
             o.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') == 'Helm' &&
             o.metadata.annotations[?'meta.helm.sh/release-name'].orValue('') == 'os-framework' &&
             o.metadata.annotations[?'meta.helm.sh/release-namespace'].orValue('') == 'os-framework' &&
             (!('access.olares.io/network-installation' in o.metadata.annotations) ||
-             o.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}')
+             o.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}')))
           )) :
         request.operation == 'DELETE' || variables.executor
       message: System declarations require the framework installer. Only the enrolled controller can issue grants or report status.
