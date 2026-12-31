@@ -116,7 +116,20 @@ func (g Registration) binding(ctx context.Context, r access.Registry, installati
 		if selector, found := seen.callers[c.Instance]; g.Request == nil && found && maps.Equal(selector, c.Selector) {
 			ok = true
 		} else if g.Request != nil && c.Instance.NamespaceType == "" {
-			_, ok, err = c.Instance.ObserveApplication(ctx, r.Client, c.Selector, nil, g.Target)
+			var live access.Endpoints
+			live, ok, err = c.Instance.ObserveApplication(ctx, r.Client, c.Selector, nil, g.Target)
+			if ok && c.Instance.Account == "default" {
+				c.addresses = map[string]bool{}
+				for _, p := range live.Pods {
+					if len(p.Status.PodIPs) == 0 {
+						ok = false
+					}
+					for _, ip := range p.Status.PodIPs {
+						addHost(c.addresses, ip.IP)
+					}
+				}
+				ok = ok && len(c.addresses) > 0
+			}
 		} else {
 			_, ok, err = c.Instance.Observe(ctx, r.Client, c.Selector, nil)
 		}

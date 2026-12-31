@@ -13,14 +13,15 @@ import (
 
 // Caller describes a verified workload in the installation registry.
 type Caller struct {
-	role     string
-	Instance access.Instance
-	Selector map[string]string
+	role      string
+	addresses map[string]bool
+	Instance  access.Instance
+	Selector  map[string]string
 }
 
 func (c Caller) grant(l Listener, m access.HTTPMatch, managedReset bool) Grant {
 	i := c.Instance
-	g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account}
+	g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account, addresses: c.addresses}
 	if managedReset && i.Application == "olares-app" && i.Account == "system-frontend" &&
 		l.Selector["app"] == "authelia-backend" && l.Port == 9091 &&
 		m.Method == "POST" && m.Path == tenantReset && g.tenant() != "" {

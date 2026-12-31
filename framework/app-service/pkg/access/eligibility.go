@@ -43,13 +43,16 @@ func allowedSources(def map[string]any, standalone bool) (map[sourceRule]struct{
 		rule.application, _ = fields["application"].(string)
 		rule.account, _ = fields["serviceAccount"].(string)
 		rule.namespace, _ = fields["namespace"].(string)
+		if rule.kind == "AppInstance" {
+			rule.account = accountName(rule.namespace, rule.account)
+		}
 		valid := false
 		switch rule.kind {
 		case "AnySystemApp", "AnyUserApp":
 			valid = len(fields) == 1
 		case "SystemApp", "AppInstance", "Platform":
 			valid = len(validation.IsDNS1123Subdomain(rule.application)) == 0 &&
-				len(validation.IsDNS1123Subdomain(rule.account)) == 0 && rule.account != "default"
+				len(validation.IsDNS1123Subdomain(rule.account)) == 0 && (rule.account != "default" || rule.kind == "AppInstance" && applicationAccount(rule.namespace, rule.application))
 			if rule.kind == "Platform" {
 				valid = valid && len(fields) == 4 && len(validation.IsDNS1123Label(rule.namespace)) == 0 &&
 					(platformIdentity(rule.namespace, rule.application, rule.account) || standalone && requestPlatform(rule.namespace, rule.application, rule.account))

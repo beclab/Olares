@@ -168,8 +168,10 @@ func verifyRelease(ctx context.Context, k kubernetes.Interface, t access.TargetS
 	ns := t.Namespace
 	release := obj.GetAnnotations()["meta.helm.sh/release-name"]
 	scope := obj.GetAnnotations()["meta.helm.sh/release-namespace"]
+	shared := t.Account == "default"
 	if release == "" || !helmOwned(obj, release, scope) || tpl.Spec.HostNetwork ||
-		tpl.Spec.ServiceAccountName != t.Account || tpl.Annotations["linkerd.io/inject"] != "enabled" ||
+		tpl.Spec.ServiceAccountName != t.Account && !(shared && tpl.Spec.ServiceAccountName == "") ||
+		!shared && tpl.Annotations["linkerd.io/inject"] != "enabled" ||
 		tpl.Labels["linkerd.io/control-plane-component"] != "" || ns == "os-mesh" && release == "linkerd" {
 		return fmt.Errorf("unverified receiver workload")
 	}
@@ -192,7 +194,10 @@ func verifyRelease(ctx context.Context, k kubernetes.Interface, t access.TargetS
 	if err != nil {
 		return err
 	}
-	if !helmOwned(svc, release, scope) || !helmOwned(sa, release, scope) {
+	if shared && (space.Labels[constants.AppSharedLabel] != constants.AppSharedTrue || space.Annotations["linkerd.io/inject"] != "enabled" || release != obj.GetName() || tpl.Annotations["linkerd.io/inject"] == "disabled") {
+		return fmt.Errorf("unverified shared receiver")
+	}
+	if !helmOwned(svc, release, scope) || !shared && !helmOwned(sa, release, scope) {
 		return fmt.Errorf("receiver resources belong to different releases")
 	}
 	return nil
