@@ -105,6 +105,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/use-cases/hermes-files",
                     },
                     {
+                      text: "Manage skills and plugins",
+                      link: "/use-cases/hermes-skills",
+                    },
+                    {
                       text: "Manage Olares with Hermes Agent",
                       link: "/use-cases/hermes-olares-skills",
                     },

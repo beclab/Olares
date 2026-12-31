@@ -1,13 +1,13 @@
 ---
 outline: [2, 3]
-description: 解决在 Olares 上使用 Hermes Agent 时遇到的对话无回复、网页终端报错、网关重启、Discord 配对和 Gateway API 访问问题。
+description: 查看 Hermes Agent 的模型和沙盒设置，修改配置文件，并排查对话无回复、网页终端报错、网关重启、Discord 配对及 Gateway API 访问问题。
 head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, 故障排查, 网关, Gateway API, 常见问题
-app_version: "3.0.0"
-doc_version: "1.0"
-doc_updated: "2026-12-25"
+app_version: "3.0.1"
+doc_version: "1.1"
+doc_updated: "2026-12-31"
 ---
 
 :::warning
@@ -28,11 +28,49 @@ doc_updated: "2026-12-25"
 2. 如果当前模型不可用，等待模型启动，或[选择一个正在运行的模型](olares-router.md#选择系统默认名)。更换 `default-chat` 对应的模型会影响所有使用它的应用。
 3. 等状态变为 **Callable** 后，返回 Hermes 重新发送消息。
 
+## 如何查看 Hermes 使用的默认模型？
+
+1. 在 Hermes 对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
+2. 运行以下命令，查看默认模型。
+
+   ```bash
+   hermes config get model.default
+   ```
+
+3. 如果输出为默认值 `default-chat`，打开 Router，进入 **Default models**，查看 `default-chat` 对应的模型。
+
 ## 为什么网页终端会报 503 错误？
 
 如果你可以正常与 Hermes 对话，但网页终端返回 `503` 错误，请退出 Olares 账号，重新登录后从启动台再次打开 Hermes Agent。
 
 如果问题仍然存在，请联系管理员，确认应用的 Ingress 服务能否正常解析应用域名并通过 HTTPS 访问该域名。
+
+## 为什么 Hermes 用不了我在网页终端中安装的工具？
+
+网页终端和 Hermes 执行命令的沙盒是两个独立的环境。在网页终端中安装的工具不一定能在沙盒中使用。
+
+1. 在 Hermes 对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
+2. 运行以下命令，查看 Hermes 的命令执行环境。
+
+   ```bash
+   hermes config get terminal.backend
+   ```
+
+   请保留默认值 `ssh`，让 Hermes 在沙盒中执行命令。
+
+3. 回到对话，让 Hermes 在沙盒中检查工具是否可用。例如，要检查 Homebrew，发送以下消息。
+
+   > 请在沙盒中运行 `brew --version`，把输出发给我。
+
+4. 查看 Hermes 的回复。如果输出中有 Homebrew 的版本号，说明沙盒中可以使用 Homebrew。
+
+## 如何查看和修改 Hermes 的配置文件？
+
+1. 在 Hermes 对话中展开右侧边栏，点击 **+**，选择 **Terminal**。
+2. 运行 `hermes config path`，查看配置文件路径。
+3. 打开该路径下的文件，查看当前配置。
+4. 如需修改，先备份配置文件，再运行 `hermes config edit` 编辑并保存配置。
+5. 运行 `hermes config check` 检查配置。如果发现问题，请根据提示修改后再次检查。
 
 ## 如何重启 Hermes 网关？
 

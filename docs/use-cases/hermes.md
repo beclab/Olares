@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, skills, subagents, Discord, Gateway API, Open WebUI
-app_version: "3.0.0"
-doc_version: "1.0"
-doc_updated: "2026-12-25"
+app_version: "3.0.1"
+doc_version: "1.1"
+doc_updated: "2026-12-31"
 ---
 
 # Run Hermes Agent on Olares
@@ -226,6 +226,8 @@ In the [previous example](#complete-complex-tasks-with-subagents), Hermes compar
    ![Hermes loads family-trip-planner in a new chat about Spain and applies the preferences for art, local food, and short walks](/images/manual/use-cases/hermes-reuse-skill.png#bordered)
 
 5. Review the recommendation and see how Hermes applied your saved preferences.
+
+To install a skill someone else has written or enable a plugin such as QQ Bot, see [Manage Hermes Agent skills and plugins](hermes-skills.md).
 
 ## Connect Hermes Agent to other applications
 

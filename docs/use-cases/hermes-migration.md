@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Hermes Agent (Legacy), Lares, Olares CLI, data migration, chat history, backup, rollback
-app_version: "3.0.0"
+app_version: "3.0.1"
 doc_version: "1.0"
-doc_updated: "2026-12-28"
+doc_updated: "2026-12-31"
 ---
 
 # Migrate data from Hermes Agent (Legacy)
@@ -21,10 +21,10 @@ To continue using your existing data, you can migrate your chat history, attachm
 ## Prerequisites
 
 - **Hermes Agent (Legacy)** (chart 2.x.x) contains the data you want to migrate. Earlier versions of the legacy app (chart 1.x.x) may still appear as **Hermes Agent** in Market.
-- You've [installed the new **Hermes Agent**](hermes.md#install-hermes-agent) (chart 3.x.x) and opened it at least once.
+- You've [installed the new **Hermes Agent**](hermes.md#install-hermes-agent) (chart 3.x.x) and opened it at least once. Before migrating, update the new Hermes Agent app to the latest version.
 - Both apps are installed on the same Olares device. Clones aren't supported.
 - Your Olares account can manage both apps and access their files and settings.
-- The legacy app's `Data/hermesagent/home/` folder, which the migration copies, has no more than 20,000 files and folders in total, and its size is no more than 1 GiB both before and after compression.
+- The ZIP archive of the legacy app's `Data/hermesagent/home/` folder must be no larger than 5 GiB. The new app skips dependency caches during import, but they still count toward the ZIP size if included. The new app can import up to 100,000 files totaling no more than 5 GiB after extraction. Leave extra space for extraction and the rollback copy.
 
 ## Prepare for migration
 
@@ -57,10 +57,10 @@ The backups can contain credentials, so store them in a private folder outside b
 ## Migrate your data
 
 :::warning Migration replaces data and settings in the new app
-Migration copies your legacy data over the new app's existing data and settings instead of merging them. Your legacy chats replace the new app's existing chats.
+Migration replaces the new app's existing data and settings with those from the legacy app. The two apps' data won't be merged. The legacy app keeps its original data.
 :::
 
-Once you've checked both backups, you can migrate your data from the legacy app to the new app in a [Lares](#option-1-use-lares) chat or from your terminal with [Olares CLI](#option-2-use-olares-cli).
+Once you've checked both backups, you can migrate your data from the legacy app to the new app in a [Lares](#option-1-use-lares) chat or from your terminal with [Olares CLI](#option-2-use-olares-cli). Use only one migration method at a time.
 
 Both methods show a preview first with the source and destination apps. Review the preview, then confirm to start transferring data or cancel without changing anything.
 
@@ -76,7 +76,7 @@ Both methods show a preview first with the source and destination apps. Review t
 3. If Lares asks you to identify the apps, select `hermesagent` as the source and `hermesagent2` as the destination. This only sets the direction.
 4. Wait for Lares to verify the migration script against the new app's Market listing. Stop if verification fails or Lares proposes copying the data manually.
 5. On the confirmation card, check that the source is `hermesagent` and the destination is `hermesagent2`. Review the warning about replacing the new app's data and settings. Credentials, messaging channels, and scheduled tasks can also transfer.
-6. To proceed, select **Confirm migration** and click **Submit** within 10 minutes of the preview.
+6. To proceed, select **Confirm migration** and click **Submit** within 10 minutes of the preview. If the card is missing or has expired, ask Lares to check the migration status before requesting a new preview. You can't confirm the migration with a text reply.
 
    If the direction is wrong or unclear, or you only want a preview, select **Cancel** and click **Submit**. Once Lares confirms cancellation, you can restart the legacy app in Market and leave the new app stopped.
 
@@ -96,7 +96,7 @@ Both methods show a preview first with the source and destination apps. Review t
    python3 migrate.py hermes status
    ```
 
-   For a first migration, look for `Status: FRESH pending: False`. If you see `pending: True`, wait for the previous command to finish. If it stopped unexpectedly, [check the migration status before retrying](#recover-from-an-interrupted-migration).
+   For a first migration, look for `Status: FRESH pending: False`. If you see `pending: True`, wait for the previous command to finish. If the command was interrupted or timed out, [check the migration status](#recover-from-an-interrupted-migration) before proceeding.
 
 4. Run the following command to preview the migration. The tool waits for your confirmation.
 
@@ -104,7 +104,7 @@ Both methods show a preview first with the source and destination apps. Review t
    python3 migrate.py hermes migrate
    ```
 
-5. Review the migration preview. Check that the app ID on the **Source** line is `hermesagent` and the app ID on the **Target** line is `hermesagent2`. In the following example, `<version>` stands for each app's chart version.
+5. Look for `MARKET VERIFIED` in the terminal to confirm that the migration script passed verification. If verification fails, stop. In the preview, check that the app ID on the **Source** line is `hermesagent` and the app ID on the **Target** line is `hermesagent2`. In the following example, `<version>` stands for each app's chart version.
 
    ```text
    Source: Hermes Agent (Legacy) hermesagent <version> stopped
@@ -135,7 +135,7 @@ After migration, the new app starts and the legacy app stays stopped to avoid du
 
 1. In Market, open **My Olares** and check that the new app is running and the legacy app is stopped.
 2. In Files, open `Data/hermesagent2/migration/result.json`. Check the session and message counts under `history`. Look under `review` for conflicts, missing permissions, or settings that need attention.
-3. Open the new Hermes Agent and check the features you used in the legacy app, such as chat, file access, memory, custom skills, and scheduled tasks.
+3. Open the new Hermes Agent app and check the features you normally use, such as chat, file access, memory, and custom skills.
 
 :::details Check channel permissions and API keys
 - If you use messaging channels, check that your bots are connected and only authorized users can access them.
@@ -152,8 +152,13 @@ If the migration doesn't finish, check the migration status to determine what to
 Ask Lares to check the migration status or run `python3 migrate.py hermes status` in the migration tool's `scripts` folder.
 
 - **The migration stopped during the initial checks.** No data was transferred. If you use Olares CLI, you may see `Stopped during preflight` in the terminal. Check your account permissions, app versions and sources, the script's SHA-256 checksum, and the legacy chat database.
-- **The migration was interrupted during data transfer.** Don't uninstall either app or delete any migration files until the issue is resolved. Check your network connection, available storage, and both apps' status in Market. Retry only after the previous attempt has ended and you've resolved the issue.
-- **The migration was rejected or the receipt didn't match.** If you see `REJECTED` or `Receipt mismatch`, stop retrying and keep all migration files. A receipt mismatch means the migration script couldn't verify that the result belongs to this migration. Contact support and share only the failed step and status. Keep archives, keys, and full logs private.
+- **The migration was interrupted or timed out.** The new app may still be importing data. Keep both apps and all migration files. Check your network connection, available storage, and both apps' status in Market. Don't start another migration while the first one is running.
+  - If you see `IMPORTED` with `pending: False`, [check your data in the new app](#check-your-data-in-hermes-agent).
+  - If you see `IMPORTED` with `pending: True`, wait for the previous command to finish and the new app to finish starting. Check the status again. If it still shows `IMPORTED` with `pending: True`, run the same migration command again to verify the receipt and finish cleanup. This won't import the data again.
+- **The new app rejected the import (`REJECTED`).** Open `Data/hermesagent2/migration/result.json` in Files. If you see `previousFailure: native`, check `failedReason` first. If validation fails, the new app tries to restore its pre-migration data. A successful restore doesn't mean the migration succeeded.
+
+  If the new app rejected the import before switching to the imported data, fix the reported problem, then upgrade the new app or restart it once. Check the status again. The app won't retry automatically. Only when you see `FRESH` with `pending: False` should you back up both apps again, then start and confirm a new migration with Lares or Olares CLI.
+- **The import is rejected again or you see `Receipt mismatch`.** Stop retrying and keep all migration files. A receipt mismatch means the migration script couldn't verify that the result belongs to this migration. Contact support and share only the failed step and status. Keep archives, keys, and full logs private.
 
 ## Switch back or roll back
 
@@ -166,7 +171,7 @@ If you prefer the legacy app and still have it installed with its original data,
 When you reopen the legacy app, you'll see the data it had before migration. Any changes you make in one app after migration stay in that app and don't sync to the other.
 
 1. Open Market, go to **My Olares**, and stop the new **Hermes Agent** app.
-2. Once the new app shows **Stopped**, start **Hermes Agent (Legacy)**.
+2. Once the new app shows **Stopped**, start the legacy app.
 
 ### Roll back the migration
 
