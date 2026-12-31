@@ -90,13 +90,21 @@ func workloadPolicies(in Inputs) ([]net.NetworkPolicy, error) {
 	if !system {
 		// Only the authenticated gateway may enter application proxies.
 		// Shared entrances have a separate direct-access fence.
-		target := maps.Clone(proxy)
+		target := selector{}
 		if shared || in.Workload.SharedChart {
 			target[constants.AppSharedEntrancesLabel] = "true"
 		} else if len(in.Workload.Entrances) == 0 {
 			return out, nil
-		} else if len(in.Workload.Entrances) == 1 {
-			target = meshed(in.Workload.Entrances[0])
+		} else {
+			// Multiple ports on the same backend must not expose unrelated Pods.
+			first := in.Workload.Entrances[0]
+			target = first
+			for _, sel := range in.Workload.Entrances[1:] {
+				if !maps.Equal(first, sel) {
+					target = selector{}
+					break
+				}
+			}
 		}
 		p := policy(ns, "mesh-inbound", target)
 		p.Spec = GatewayTransport(target)
