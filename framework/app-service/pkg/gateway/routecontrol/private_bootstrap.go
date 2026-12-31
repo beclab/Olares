@@ -42,8 +42,8 @@ func applicationNamespace(ns string) bool {
 	return ns != "" && !strings.HasPrefix(ns, "os-") && !strings.HasPrefix(ns, "user-") && !strings.HasPrefix(ns, "kube-") && ns != "default"
 }
 
-// Admission has no write side effects. The independent bootstrap pass below
-// can see a Pending Pod before its first ConfigMap volume is mounted.
+// InjectPrivate reports whether admission should mark the Pod as a Shared
+// entrance. Only private entrances need an additional receiver.
 func InjectPrivate(ctx context.Context, c client.Reader, namespace string, pod *core.Pod) (bool, error) {
 	if os.Getenv(privateKeyEnv) == "" {
 		return false, nil
@@ -59,9 +59,12 @@ func InjectPrivate(ctx context.Context, c client.Reader, namespace string, pod *
 	}
 	copy := pod.DeepCopy()
 	copy.Namespace = namespace
-	d, _, err := podReceiver(ctx, c, &ns, m, cfg, copy)
-	if err != nil || d == nil {
+	d, source, err := podReceiver(ctx, c, &ns, m, cfg, copy)
+	if err != nil {
 		return false, err
+	}
+	if d == nil {
+		return source != nil, nil
 	}
 	if os.Getenv("TRAFFIC_SHARED_OBSERVER_IMAGE") == "" {
 		return false, errPrivateRelease
@@ -98,8 +101,12 @@ func privateManager(ctx context.Context, c client.Reader, ns *core.Namespace) (*
 }
 
 func podReceiver(ctx context.Context, c client.Reader, ns *core.Namespace, m *app.ApplicationManager, cfg *appcfg.ApplicationConfig, pod *core.Pod) (*sharedreceiver.Deployment, *core.Service, error) {
-	private := func(e app.Entrance) bool { return e.AuthLevel != "public" && e.AuthLevel != "internal" }
-	if !slices.ContainsFunc(cfg.Entrances, private) {
+	// A browser-only Service may select different Pods from sharedEntrances.
+	// Classify it for the same gateway-only transport, without granting API access.
+	pin := os.Getenv("TRAFFIC_GUARD_UID")
+	direct := pin != "" && ns.Annotations[sharedInstall] == pin && ns.Annotations[managerPin] == string(m.UID) &&
+		pod.Spec.ServiceAccountName == "default" && !pod.Spec.HostNetwork
+	if !direct && !slices.ContainsFunc(cfg.Entrances, needsPrivateReceiver) {
 		return nil, nil, nil
 	}
 	var source *core.Service
@@ -112,28 +119,35 @@ func podReceiver(ctx context.Context, c client.Reader, ns *core.Namespace, m *ap
 		if len(svc.Spec.Selector) == 0 || !labels.SelectorFromSet(svc.Spec.Selector).Matches(labels.Set(pod.Labels)) {
 			continue
 		}
-		if source != nil && !private(e) && !private(entrance) {
+		if source != nil && !needsPrivateReceiver(e) && !needsPrivateReceiver(entrance) {
 			continue
 		}
-		if source != nil || (private(e) && !releaseObject(&svc, m.Spec.AppName)) {
+		if source != nil || (needsPrivateReceiver(e) && !releaseObject(&svc, m.Spec.AppName)) {
 			return nil, nil, errPrivateRelease
 		}
 		source, entrance = &svc, e
 	}
-	if source == nil || !private(entrance) {
+	if source == nil {
 		return nil, nil, nil
 	}
-	if entrance.AuthLevel != "" && entrance.AuthLevel != "private" {
-		return nil, nil, errPrivateRelease
+	browser := !needsPrivateReceiver(entrance)
+	if browser && (!direct || !releaseObject(source, m.Spec.AppName) || !sharedBrowserService(source)) {
+		return nil, nil, nil
 	}
 	var selector map[string]string
 	if _, err := backendController(ctx, c, pod, ns, m.Spec.AppName, &selector); err != nil {
 		return nil, nil, err
 	}
+	if !browser && entrance.AuthLevel != "" && entrance.AuthLevel != "private" {
+		return nil, nil, errPrivateRelease
+	}
 	var backend int32
 	for _, p := range source.Spec.Ports {
 		if p.Port != entrance.Port || p.Protocol != core.ProtocolTCP {
 			continue
+		}
+		if browser {
+			return nil, source, nil
 		}
 		backend = p.TargetPort.IntVal
 		if p.TargetPort.Type == intstr.String {
@@ -145,6 +159,9 @@ func podReceiver(ctx context.Context, c client.Reader, ns *core.Namespace, m *ap
 		} else if backend == 0 {
 			backend = p.Port
 		}
+	}
+	if browser {
+		return nil, nil, nil
 	}
 	d, err := sharedreceiver.Bootstrap(source, entrance.Port, backend, privatePort, m.UID, pod.Spec.ServiceAccountName)
 	if err == nil {

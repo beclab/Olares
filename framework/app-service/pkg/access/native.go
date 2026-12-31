@@ -8,7 +8,6 @@ import (
 
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	core "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -75,11 +74,11 @@ func (r Registry) resolveWorkload(ctx context.Context, i Instance, name string, 
 		}
 	}
 	d, err := k.AppsV1().Deployments(i.Namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
+	if err != nil && !MissingObject(err, "apps", "deployments", name) {
 		return out, err
 	}
 	s, err := k.AppsV1().StatefulSets(i.Namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
+	if err != nil && !MissingObject(err, "apps", "statefulsets", name) {
 		return out, err
 	}
 	var spec *core.PodTemplateSpec

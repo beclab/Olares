@@ -2,11 +2,13 @@ package routecontrol
 
 import (
 	"context"
+	"errors"
 	"os"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -24,6 +26,45 @@ import (
 type SharedRouteReconciler struct {
 	Client client.Client
 	entry  client.Client
+}
+
+// Keep the original API failure when a nested identity check returns a
+// generic rejection. Each observation belongs to one synchronous reconcile.
+type entryObservation struct {
+	client.Client
+	retry error
+}
+
+func (c *entryObservation) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	err := c.Client.Get(ctx, key, obj, opts...)
+	if err == nil || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		return err
+	}
+	if apierrors.IsNotFound(err) {
+		// A missing API endpoint is not proof that the named object was deleted.
+		var status apierrors.APIStatus
+		if errors.As(err, &status) && !apierrors.IsUnexpectedServerError(err) {
+			if d := status.Status().Details; d != nil && d.Name == key.Name && key.Name != "" {
+				return err
+			}
+		}
+		err = access.InventoryError("entry lookup", nil)
+	}
+	c.retry = err
+	return err
+}
+
+// Only the uncached entry client is used here. The controller-runtime
+// informer reader doesn't implement pagination.
+func (c *entryObservation) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	err := c.Client.List(ctx, list, opts...)
+	if remaining := list.GetRemainingItemCount(); err == nil && (list.GetContinue() != "" || remaining != nil && *remaining != 0) {
+		err = access.InventoryError("entry inventory", nil)
+	}
+	if err != nil && !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err) {
+		c.retry = err
+	}
+	return err
 }
 
 // Reconcile applies the route objects for one SRR.
@@ -55,11 +96,7 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		if err := r.entry.Get(ctx, req.NamespacedName, &live); err != nil {
 			return reconcile.Result{}, client.IgnoreNotFound(err)
 		}
-		if appcfg.IsShared(&ns) {
-			return reconcilePrivate(ctx, r.entry, &live)
-		}
-		plan, err := applicationPlan(ctx, r.entry, &ns, &live)
-		return reconcileApplicationPlan(ctx, r.entry, &live, plan, err)
+		return reconcileApplication(ctx, r.entry, &ns, &live)
 	}
 	res, rerr := ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
 	if rerr != nil {

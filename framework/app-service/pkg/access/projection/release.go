@@ -29,7 +29,7 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 		list.SetKind(kind + "List")
 		if err := w.declarations.List(ctx, &list, client.InNamespace(access.Namespace),
 			client.MatchingLabels{"app.kubernetes.io/managed-by": "Helm"}); err != nil {
-			return err
+			return access.InventoryError(kind+" list", err)
 		}
 		for n := range list.Items {
 			o := &list.Items[n]
@@ -41,7 +41,11 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 					continue
 				}
 				sets[o.GetName()] = true
-				if l, ok := w.listener(ctx, plan, o); ok && !slices.ContainsFunc(plan.Listeners, func(x Listener) bool {
+				l, err := w.listener(ctx, plan, o)
+				if access.RetryableAPIError(err) {
+					return err
+				}
+				if err == nil && !slices.ContainsFunc(plan.Listeners, func(x Listener) bool {
 					return x.Workload == l.Workload && x.Port == l.Port
 				}) {
 					plan.Listeners = append(plan.Listeners, l)
@@ -69,16 +73,15 @@ func (w Worker) resolve(ctx context.Context, plan *Installation) error {
 	return nil
 }
 
-func (w Worker) listener(ctx context.Context, plan *Installation, o *unstructured.Unstructured) (Listener, bool) {
+func (w Worker) listener(ctx context.Context, plan *Installation, o *unstructured.Unstructured) (Listener, error) {
 	if !access.Published(o) {
-		l, err := receiverListener(ctx, w.Registry.Client, plan.Namespace, o)
-		return l, err == nil
+		return receiverListener(ctx, w.Registry.Client, plan.Namespace, o)
 	}
 	receiver, err := access.PublishedReceiver(o)
 	if err != nil || receiver.Namespace != plan.Namespace || receiver.NamespaceUID != plan.UID {
-		return Listener{}, false
+		return Listener{}, fmt.Errorf("invalid published receiver")
 	}
-	return Listener{Namespace: plan.Namespace, Workload: receiver.WorkloadUID, Port: receiver.TargetPort, Selector: receiver.Selector}, true
+	return Listener{Namespace: plan.Namespace, Workload: receiver.WorkloadUID, Port: receiver.TargetPort, Selector: receiver.Selector}, nil
 }
 
 func receiverListener(ctx context.Context, k kubernetes.Interface, ns string, o *unstructured.Unstructured) (Listener, error) {

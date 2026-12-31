@@ -85,7 +85,10 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 		return zero, fmt.Errorf("receiver outside tenant")
 	}
 	live, err := r.Receiver(ctx, set, dst.UID)
-	if err != nil || !reflect.DeepEqual(live.Pin(), target.Pin()) {
+	if err != nil {
+		return zero, err
+	}
+	if !reflect.DeepEqual(live.Pin(), target.Pin()) {
 		return zero, fmt.Errorf("stale receiver")
 	}
 	user, err := r.Dynamic.Resource(iam.SchemeGroupVersion.WithResource("users")).Get(ctx, owner, meta.GetOptions{})
@@ -98,8 +101,11 @@ func (r Registry) ResolveApplication(ctx context.Context, req *unstructured.Unst
 	key := apps.AppResourceName(src["application"], ns.Name)
 	if strings.HasPrefix(req.GetName(), "install-") {
 		registered, err := r.Dynamic.Resource(Applications).Get(ctx, key, meta.GetOptions{})
+		if err != nil {
+			return zero, err
+		}
 		revision := req.GetAnnotations()[RequestRevisionKey]
-		if err != nil || revision == "" || registered.GetAnnotations()[RequestRevisionKey] != revision || string(registered.GetUID()) != req.GetAnnotations()[Group+"/source-uid"] || req.GetLabels()[ReceiverNamespaceKey] != target.Namespace {
+		if revision == "" || registered.GetAnnotations()[RequestRevisionKey] != revision || string(registered.GetUID()) != req.GetAnnotations()[Group+"/source-uid"] || req.GetLabels()[ReceiverNamespaceKey] != target.Namespace {
 			return zero, fmt.Errorf("withdrawn provider registration")
 		}
 	}

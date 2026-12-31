@@ -77,11 +77,8 @@ func (r Registry) platformSource(ctx context.Context, ns string, uid types.UID, 
 			return none, nil
 		}
 		list, err := r.Client.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{LabelSelector: gatewayLabels.String()})
-		if err != nil {
-			return none, err
-		}
-		if list.Continue != "" || list.ResourceVersion == "" {
-			return none, fmt.Errorf("incomplete gateway deployment list")
+		if err != nil || !CompleteList(list) {
+			return none, InventoryError("gateway deployment list", err)
 		}
 		if len(list.Items) != 1 {
 			return none, nil

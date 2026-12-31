@@ -66,8 +66,7 @@ func privatePlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistr
 	var source core.Service
 	var account core.ServiceAccount
 	if c.Get(ctx, client.ObjectKey{Name: m.Name}, &a) != nil || a.UID != b.Backend.Application ||
-		a.Annotations[access.WorkloadKey] != string(b.Backend.Controller) ||
-		a.Annotations[access.AccountKey] != string(b.Backend.Account) ||
+		!b.matchesSharedIdentity(&a) ||
 		c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: r.Spec.Upstream.ServiceName}, &source) != nil || !releaseObject(&source, a.Spec.Name) ||
 		c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: b.AccountName}, &account) != nil || account.UID != b.Backend.Account ||
 		account.DeletionTimestamp != nil || source.UID != b.ServiceUID || a.DeletionTimestamp != nil || a.Spec.Namespace != ns.Name ||
@@ -79,7 +78,8 @@ func privatePlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistr
 		if gateway.ResourceNameForEntranceApp(a.Spec.Appid, e.Name) != r.Name {
 			continue
 		}
-		if index != -1 || !declaredEntrance(declared, e) || e.AuthLevel != b.AuthLevel || e.Host != source.Name || e.Port != r.Spec.Upstream.Port {
+		if !declaredEntrance(declared, &a, e) || e.AuthLevel != b.AuthLevel ||
+			e.Host != source.Name || e.Port != r.Spec.Upstream.Port || r.Spec.Upstream.PortName != "" {
 			return reject()
 		}
 		index = i
@@ -207,23 +207,34 @@ func pruneViewers(ctx context.Context, c client.Client, r *srr.SharedRouteRegist
 	}
 	return nil
 }
-func reconcilePrivate(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry) (reconcile.Result, error) {
-	p, err := privatePlan(ctx, c, r, types.UID(os.Getenv("TRAFFIC_GUARD_UID")), types.UID(os.Getenv(privateKeyEnv)), false)
-	return reconcileApplicationPlan(ctx, c, r, p, err)
-}
 
-func reconcileApplicationPlan(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, p entryPlan, err error) (reconcile.Result, error) {
+func reconcileApplication(ctx context.Context, c client.Client, ns *core.Namespace, r *srr.SharedRouteRegistry) (reconcile.Result, error) {
+	observation := &entryObservation{Client: c}
+	var p entryPlan
+	var err error
+	if appcfg.IsShared(ns) {
+		p, err = privatePlan(ctx, observation, r, types.UID(os.Getenv("TRAFFIC_GUARD_UID")), types.UID(os.Getenv(privateKeyEnv)), false)
+	} else {
+		p, err = applicationPlan(ctx, observation, ns, r)
+	}
+	// Only a complete observation can authorize publication or withdrawal.
+	if observation.retry != nil {
+		return reconcile.Result{}, observation.retry
+	}
+	if access.RetryableAPIError(err) {
+		return reconcile.Result{}, err
+	}
 	result := ReconcileResult{Status: meta.ConditionFalse, Reason: "AwaitingReceiver", Message: "Waiting for verified listener"}
 	retry := reconcile.Result{RequeueAfter: 10 * time.Second}
-	if stale := pruneViewers(ctx, c, r, desiredEntryNames(p)); stale != nil {
-		return retry, stale
+	if stale := pruneViewers(ctx, observation, r, desiredEntryNames(p)); stale != nil {
+		return reconcile.Result{}, stale
 	}
 	if err == nil {
 		ready := true
 		for _, set := range p.sets() {
-			ok, err := publishEntry(ctx, c, set)
+			ok, err := publishEntry(ctx, observation, set)
 			if err != nil {
-				return retry, err
+				return reconcile.Result{}, err
 			}
 			ready = ready && ok
 		}
@@ -243,8 +254,7 @@ func sharedApplicationPlan(ctx context.Context, c client.Client, ns *core.Namesp
 		!meta.IsControlledBy(r, a) || len(r.OwnerReferences) != 1 || r.Name != b.Registry ||
 		r.Annotations["gateway.olares.io/extauth-user"] != b.Owner ||
 		r.Spec.Upstream.ServiceNamespace != "" && r.Spec.Upstream.ServiceNamespace != ns.Name ||
-		svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || svc.Spec.ClusterIP == core.ClusterIPNone ||
-		len(svc.Spec.ExternalIPs) > 0 || len(svc.Spec.Selector) == 0 {
+		!sharedBrowserService(svc) {
 		return bad()
 	}
 	if err := bindSharedEndpoints(ctx, c, svc, r, a, ns, &b); err != nil {

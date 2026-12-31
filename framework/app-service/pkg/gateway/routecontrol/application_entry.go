@@ -45,7 +45,8 @@ func applicationRoute(ns *core.Namespace, a *app.Application, m *app.Application
 		if r.Name != gateway.ResourceNameForEntranceApp(strings.ToLower(a.Spec.Appid), e.Name) {
 			continue
 		}
-		if !declaredEntrance(&cfg, e) || e.Host == "" || e.Host != r.Spec.Upstream.ServiceName || e.Port < 1 || e.Port > 65535 || e.Port != r.Spec.Upstream.Port {
+		if !declaredEntrance(&cfg, a, e) ||
+			e.Host != r.Spec.Upstream.ServiceName || e.Port != r.Spec.Upstream.Port {
 			return bad()
 		}
 		hosts, err := gateway.ApplicationAuthorities(a, i, b.Zone)
@@ -116,13 +117,16 @@ func applicationPlan(ctx context.Context, c client.Client, ns *core.Namespace, r
 	grant.SetAnnotations(map[string]string{installationKey: pin, namespacePin: string(ns.UID), ownerPin: string(user.UID), managerPin: string(manager.UID), authPin: string(auth)})
 	grant.SetOwnerReferences([]meta.OwnerReference{{APIVersion: "app.bytetrade.io/v1alpha1", Kind: "ApplicationManager", Name: manager.Name, UID: manager.UID}})
 	grant.Object["spec"] = entryGrantSpec(ns.Name)
-	if err = ensurePrivateObject(ctx, c, grant); err != nil || grant.GetUID() == "" {
+	if err = ensurePrivateObject(ctx, c, grant); err != nil {
+		return entryPlan{}, err
+	}
+	if grant.GetUID() == "" {
 		return bad()
 	}
 	if ns.Labels[entryNamespaceLabel] != "true" {
 		ns.Labels[entryNamespaceLabel] = "true"
 		if err = c.Update(ctx, ns); err != nil {
-			return bad()
+			return entryPlan{}, err
 		}
 	}
 	return plan, nil

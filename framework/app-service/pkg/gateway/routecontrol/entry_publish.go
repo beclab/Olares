@@ -108,7 +108,7 @@ func withdrawEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegis
 	return nil
 }
 
-func publishEntry(ctx context.Context, c client.Client, p entryPlan) (bool, error) {
+func publishEntry(ctx context.Context, c *entryObservation, p entryPlan) (bool, error) {
 	// A policy can report Accepted only after its target exists. While it
 	// converges publish a route with no backend, including on drift.
 	ready := true
@@ -122,6 +122,11 @@ func publishEntry(ctx context.Context, c client.Client, p entryPlan) (bool, erro
 			continue
 		}
 		ok, err := syncEntry(ctx, c, item.obj, item.section, false)
+		// Preserve an accepted route only if no missing or changed dependency
+		// has already been observed. A failed policy write still fails closed.
+		if ready && c.retry != nil {
+			return false, c.retry
+		}
 		if err != nil {
 			_, withdrawErr := syncEntry(ctx, c, p.business, businessSection, true)
 			return false, errors.Join(err, withdrawErr)
@@ -152,12 +157,19 @@ func acceptedEntry(name string) ReconcileResult {
 func reconcileSystemEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry) (reconcile.Result, error) {
 	retry := reconcile.Result{RequeueAfter: 15 * time.Second}
 	result := ReconcileResult{Status: metav1.ConditionFalse, Reason: "AwaitingDataPlane", Message: "Entry dependencies are not ready"}
-	plan, err := liveEntry(ctx, c, r)
+	observation := &entryObservation{Client: c}
+	plan, err := liveEntry(ctx, observation, r)
+	if observation.retry != nil {
+		return reconcile.Result{}, observation.retry
+	}
 	if err != nil {
 		err = withdrawEntry(ctx, c, r)
 	} else {
 		var ready bool
-		ready, err = publishEntry(ctx, c, plan)
+		ready, err = publishEntry(ctx, observation, plan)
+		if observation.retry != nil {
+			return reconcile.Result{}, observation.retry
+		}
 		if ready && err == nil {
 			result = acceptedEntry(r.Name)
 		}

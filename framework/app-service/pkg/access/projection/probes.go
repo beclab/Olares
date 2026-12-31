@@ -12,27 +12,33 @@ import (
 
 // A probe must work before a receiver has a Ready EndpointSlice. Only the
 // pinned Helm workload may nominate health paths, never an individual Pod.
-func receiverProbes(ctx context.Context, r access.Registry, target access.TargetSpec, receiver access.Receiver) []Grant {
+func receiverProbes(ctx context.Context, r access.Registry, target access.TargetSpec, receiver access.Receiver) ([]Grant, error) {
 	ref := target.Workload
 	if receiver.Namespace != "os-framework" || ref == nil || !ref.Static() || ref.Kind != "Deployment" || ref.Name != receiver.Account ||
 		!(ref.Name == "authelia-backend" && receiver.TargetPort == 9091 || ref.Name == "device" && receiver.TargetPort == 8080) {
-		return nil
+		return nil, nil
 	}
 	ns := receiver.Namespace
 	d, err := r.Client.AppsV1().Deployments(ns).Get(ctx, ref.Name, meta.GetOptions{})
+	if access.RetryableAPIError(err) {
+		return nil, err
+	}
 	if err != nil || d.UID == "" || d.UID != receiver.WorkloadUID || d.DeletionTimestamp != nil || !helmOwned(d, ns, ns) ||
 		len(receiver.Selector) == 0 || d.Spec.Selector == nil || len(d.Spec.Selector.MatchExpressions) != 0 || !maps.Equal(d.Spec.Selector.MatchLabels, receiver.Selector) {
-		return nil
+		return nil, nil
 	}
 	template := &d.Spec.Template
 	if template.Spec.ServiceAccountName != receiver.Account || template.Spec.HostNetwork ||
 		template.Annotations["linkerd.io/inject"] != "enabled" || template.Annotations["config.linkerd.io/skip-inbound-ports"] != "" ||
 		!labels.SelectorFromSet(receiver.Selector).Matches(labels.Set(template.Labels)) {
-		return nil
+		return nil, nil
 	}
 	sa, err := r.Client.CoreV1().ServiceAccounts(ns).Get(ctx, receiver.Account, meta.GetOptions{})
+	if access.RetryableAPIError(err) {
+		return nil, err
+	}
 	if err != nil || sa.UID == "" || sa.UID != receiver.AccountUID || sa.DeletionTimestamp != nil {
-		return nil
+		return nil, nil
 	}
 	l := Listener{Namespace: ns, Workload: d.UID, Port: receiver.TargetPort, Selector: receiver.Selector}
 	var grants []Grant
@@ -51,7 +57,7 @@ func receiverProbes(ctx context.Context, r access.Registry, target access.Target
 			}
 		}
 	}
-	return grants
+	return grants, nil
 }
 
 // Share a route with an existing GET (Device readiness), but keep the

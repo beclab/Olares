@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -137,7 +138,11 @@ func resolve(key string, src, dst Binding) (path, error) {
 	}
 	if key == "mesh-inbound" {
 		switch role(dst) {
-		case "os-framework", "os-platform", "os-gateway", "user-space", "shared", "application":
+		case "os-framework":
+			if src.Owner != "" && role(src) != "user-space" && (role(src) != "shared" || !SharedProviderCaller(src.Namespace)) {
+				return path{}, fmt.Errorf("unverified provider caller %s", src.Namespace.Name)
+			}
+		case "os-platform", "os-gateway", "user-space", "shared", "application":
 		default:
 			return path{}, fmt.Errorf("dedicated transport selector required")
 		}
@@ -168,6 +173,24 @@ func peer(b Binding, pods selector) net.NetworkPolicyPeer {
 		m[typeLabel] = t
 	}
 	return net.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{MatchLabels: m}, PodSelector: &meta.LabelSelector{MatchLabels: maps.Clone(pods)}}
+}
+
+// SharedProviderCaller narrows an enrolled workload to a shared Mesh caller.
+// The Provider still checks the original service account and API permission.
+func SharedProviderCaller(ns *core.Namespace) bool {
+	return ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue &&
+		ns.Labels[security.NamespaceSharedLabel] == "true" && ns.Labels[security.NamespaceInClusterCallerLabel] == "true" &&
+		ns.Labels[constants.ApplicationNameLabel] != "" && ns.Labels[ownerLabel] != "" &&
+		ns.Labels[constants.ApplicationInstallUserLabel] == ns.Labels[ownerLabel]
+}
+
+func providerPeer(b Binding) net.NetworkPolicyPeer {
+	app := b.Namespace.Labels[constants.ApplicationNameLabel]
+	p := peer(b, meshed(selector{"io.bytetrade.app": "true", constants.ApplicationNameLabel: app, constants.ApplicationOwnerLabel: b.Owner}))
+	for _, key := range []string{constants.AppSharedLabel, security.NamespaceSharedLabel, security.NamespaceInClusterCallerLabel, constants.ApplicationNameLabel, constants.ApplicationInstallUserLabel} {
+		p.NamespaceSelector.MatchLabels[key] = b.Namespace.Labels[key]
+	}
+	return p
 }
 
 func dependencies(dst Binding, deps []Dependency) ([]net.NetworkPolicy, error) {
@@ -225,15 +248,22 @@ func dependencies(dst Binding, deps []Dependency) ([]net.NetworkPolicy, error) {
 				p.Spec.PodSelector.MatchExpressions = []meta.LabelSelectorRequirement{{Key: "linkerd.io/control-plane-component", Operator: meta.LabelSelectorOpIn, Values: []string{"identity", "destination"}}}
 				rule.Ports = append(rule.Ports, namedPorts("ident-grpc", "dest-grpc", "policy-grpc")...)
 			}
-			// Only tapr-middleware declares this alias for its proxy. Keep
-			// tenant frontends off every other os-platform listener.
-			var middleware net.NetworkPolicyIngressRule
+			// Named ports restrict these callers to one receiver's proxy.
+			// Never add them to the namespace-wide numeric 4143 rule.
+			var restricted net.NetworkPolicyIngressRule
+			var alias string
 			for _, name := range names {
-				if key == "mesh-inbound" && dst.Namespace.Name == "os-platform" && role(group[name]) == "user-space" {
-					middleware.From = append(middleware.From, peer(group[name], desktop))
-					continue
+				src := group[name]
+				switch {
+				case key == "mesh-inbound" && dst.Namespace.Name == "os-platform" && role(src) == "user-space":
+					alias = "middleware-in"
+					restricted.From = append(restricted.From, peer(src, desktop))
+				case key == "mesh-inbound" && dst.Namespace.Name == "os-framework" && role(src) == "shared":
+					alias = "provider-in"
+					restricted.From = append(restricted.From, providerPeer(src))
+				default:
+					rule.From = append(rule.From, peer(src, path.from))
 				}
-				rule.From = append(rule.From, peer(group[name], path.from))
 			}
 			if path.target == "os-protected" {
 				switch path.to["app"] {
@@ -255,9 +285,9 @@ func dependencies(dst Binding, deps []Dependency) ([]net.NetworkPolicy, error) {
 			if len(rule.From) > 0 {
 				p.Spec.Ingress = []net.NetworkPolicyIngressRule{rule}
 			}
-			if len(middleware.From) > 0 {
-				middleware.Ports = namedPorts("middleware-in")
-				p.Spec.Ingress = append(p.Spec.Ingress, middleware)
+			if len(restricted.From) > 0 {
+				restricted.Ports = namedPorts(alias)
+				p.Spec.Ingress = append(p.Spec.Ingress, restricted)
 			}
 			out = append(out, p)
 		}
