@@ -99,12 +99,15 @@ func newCallMusicCommand(f *cmdutil.Factory) *cobra.Command {
 		Short: "generate a track",
 		Long: `Generate music from a description.
 
-The default route uses the configured music model. For vocals, pass --lyrics
-once and put only the style description after --, or pipe the style on stdin.
-Without lyrics or --instrumental, ACE Music generates an instrumental track.
-Use --title to name the track and --out to choose the destination.
-If no local music model is available, ask an administrator to install or
-upgrade ACE Music V1 Flash to 0.3.10 or later.
+For a song with vocals on ACE Music V1 Flash 0.3.14 or later, use
+--instrumental=false and pass the full request verbatim after --. Preserve
+the original language and any requested singing language. The built-in
+writer creates the lyrics and arrangement description. With supplied words,
+pass --lyrics once and put only the style after -- to keep the lyrics intact.
+Use --instrumental for instrumental music. Omitting both flags and lyrics
+also keeps the instrumental default. Use --title to name the track.
+Collect with --out and -o json to save the audio and read effective_lyrics
+and effective_prompt. JSON without --out only returns metadata.
 
 Use --no-wait to get an ID, then --id to collect the same track later.
 If submission loses its receipt, retry the identical request with the original
@@ -114,9 +117,10 @@ Choose a compatible --model for format, draft or --repaint with --audio.
 Use music alignment <id> to read a supported track's lyric timeline.
 
 Examples:
+  olares-cli router call music --instrumental=false -- "帮我生成一首摇滚风格的歌曲"
   olares-cli router call music --duration 30 --instrumental -- "slow piano waltz"
-  olares-cli router call music --title "Rain" --format wav --no-wait --idempotency-key rain-1 -o json --lyrics "$(cat lyrics.txt)" -- "a soft piano ballad"
-  olares-cli router call music --id <generation-id> --out rain.wav
+  olares-cli router call music --instrumental=false --title "Rain" --format wav --no-wait --idempotency-key rain-1 -o json --lyrics "$(cat lyrics.txt)" -- "a soft piano ballad"
+  olares-cli router call music --id <generation-id> --out rain.wav -o json
   olares-cli router call music --model FlowStudio/ace-step --repaint --audio take1.mp3 -- "brighter chorus"
 `,
 		Args: cobra.ArbitraryArgs,
@@ -153,6 +157,9 @@ Examples:
 			if flags.repaint {
 				hint = "say what to change about the --" + flagAudioIn
 			}
+			if c.Flags().Changed(flagLyrics) && strings.TrimSpace(flags.lyrics) == "" {
+				return fmt.Errorf("--lyrics cannot be blank. Omit --lyrics and use --instrumental=false for automatic lyrics")
+			}
 			vocals := !legacy && flags.lyrics != ""
 			if vocals && containsString(args, flags.lyrics) {
 				return fmt.Errorf("lyrics repeated in the prompt. Pass the words only via --lyrics and the style alone after --")
@@ -176,7 +183,11 @@ Examples:
 			}
 			err = runMedia(c.Context(), f, kind, run)
 			if re := routerErrorOf(err); !legacy && re != nil && (re.Code == "no_default_model" || re.Code == "model_not_found") {
-				return fmt.Errorf("%w\nFor local music, check that ACE Music V1 Flash 0.3.10 or later is installed and ready.", err)
+				minimum := "0.3.10"
+				if c.Flags().Changed(flagInstrumental) && !flags.instrumental && flags.lyrics == "" {
+					minimum = "0.3.14"
+				}
+				return fmt.Errorf("%w\nFor local music, check that ACE Music V1 Flash %s or later is installed and ready.", err, minimum)
 			}
 			return err
 		},
@@ -196,6 +207,27 @@ Examples:
 	cmd.AddCommand(newCallMusicAlignmentCommand(f))
 	cmd.AddCommand(newCallMusicCancelCommand(f))
 	return cmd
+}
+
+// Never echo credentials or the original submission in a recovery command.
+func musicPickupError(err error, id string, opts mediaOptions, format Format) error {
+	quote := func(value string) string {
+		if value != "" && strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./") == "" {
+			return value
+		}
+		return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+	}
+	command := "olares-cli router call music --id " + quote(id)
+	if out := strings.TrimSpace(opts.Out); out != "" {
+		command += " --out " + quote(out)
+	}
+	if output := strings.TrimSpace(opts.OutputID); output != "" {
+		command += " --output-id " + quote(output)
+	}
+	if format == FormatJSON {
+		command += " -o json"
+	}
+	return fmt.Errorf("%w\nResume with the same credentials: %s", err, command)
 }
 
 // musicAlignment is where each line lands in the finished track.

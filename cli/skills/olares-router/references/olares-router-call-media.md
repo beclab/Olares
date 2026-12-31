@@ -9,8 +9,9 @@ olares-cli router call image "a red bicycle" --out bike.png
 olares-cli router call image "make it blue" --model OpenAI/gpt-image-1 --operation edit --image bike.png --out blue.png
 olares-cli router call video "a bicycle rolling downhill" --out clip.mp4
 olares-cli router call music --instrumental --duration 30 --format mp3 --out waltz.mp3 -- "a slow waltz"
-olares-cli router call music --duration 45 --format wav --no-wait --idempotency-key song-1 -o json --lyrics "$(cat lyrics.txt)" -- "a soft piano ballad"
-olares-cli router call music --id <generation-id> --out song.wav
+olares-cli router call music --instrumental=false --format wav --no-wait --idempotency-key song-1 -o json -- "帮我生成一首摇滚风格的歌曲"
+olares-cli router call music --instrumental=false --no-wait --idempotency-key song-2 -o json --lyrics "$lyrics" -- "a soft piano ballad"
+olares-cli router call music --id <generation-id> --out outputs/song.wav -o json
 olares-cli router call music format "a slow waltz" --model FlowStudio/<workflow> --lyrics "…" --vocal-language en
 olares-cli router call music draft "a defiant closing credits song" --model FlowStudio/<workflow>
 olares-cli router call music alignment <generation-id>
@@ -20,7 +21,7 @@ olares-cli router call 3d --model FlowStudio/<workflow> --image lantern.png --ou
 
 ## Work that outlives the request
 
-Use `--out` for a file, `--no-wait` to get a receipt, `--id <id>` to collect later and `--output-id` to select an output. The wait defaults are five minutes for images, twenty for video and fifteen for music and 3D. A timeout stops local waiting and leaves the job running. JSON output returns metadata only. Omit `-o json` when downloading the file.
+Use `--out` for a file, `--no-wait` to get a receipt, `--id <id>` to collect later and `--output-id` to select an output. The wait defaults are five minutes for images, twenty for video and fifteen for music and 3D. A timeout stops local waiting and leaves the job running. For music, combine `--out` with `-o json` to save the track and print metadata. For other media, omit `-o json` when downloading the file.
 
 The generation is anchored on `(user, key)`, so a `--no-wait` submission and the `--id` that collects it have to run under the same credential — see [the calling contract](olares-router-calling.md#the-identity-is-also-the-anchor).
 
@@ -36,13 +37,13 @@ An explicit image operation is the exception. `call image --operation edit --ima
 
 ## Music
 
-Use `router call music` without `--model` for `default-music-generation`. If the local route is missing, check `router model list --mode music_generation` and ask the administrator to install or upgrade ACE Music V1 Flash to 0.3.10 or later.
+Use `router call music` without `--model` for `default-music-generation`. Native writing requires ACE Music V1 Flash 0.3.14 or later with the built-in 9B writer. If unavailable, report the problem and check `router model list --mode music_generation`.
 
-- For vocals, pass all the words once as the value of `--lyrics`. Put only the musical style after `--` as one nonempty quoted argument.
-- If the user requests vocals without words, compose original lyrics in their requested language. Fit the lines to the duration, allowing time for the intro and ending. For 45 seconds, aim for two short lines under `[Verse]` and two under `[Chorus]`. In Chinese, aim for 6–8 characters per line. Shorten the verse first so the chorus fits.
-- Preserve user-supplied lyrics verbatim, including internal whitespace and line breaks. Skip format and draft for supplied lyrics.
-- With neither lyrics nor a vocal preference, ACE Music produces an instrumental. Use `--instrumental` for an explicit instrumental. Never combine it with lyrics. Explicit `--instrumental=false` requires singable words.
-- Save the exact request and a unique stable `idempotency_key` in the workspace before each new submission. Use `--no-wait --idempotency-key <key> -o json`, then immediately persist the returned `id` as `generation_id` alongside that key. After a timeout or interruption, resume with `router call music --id <id> --out <file>` using the same identity. Only if there is no receipt, repeat the identical request on the same route with its original key.
+- Treat a song request as vocal unless the user explicitly asks for instrumental music. For a new song without supplied lyrics, use `--instrumental=false` and copy the full request verbatim after `--` as one safely quoted argument. Preserve the theme, style and constraints. Default to the language of the request unless the user specifies another singing language. Keep that instruction in the original text. Never translate or shorten it to genre tags. For follow-ups, apply the requested changes to the original brief. Use `--duration` when specified. Leave lyrics and the arrangement description to ACE Music. Do not run format, draft, or a separate writing step.
+- With supplied words, keep `--instrumental=false` and end with `--lyrics "$lyrics" -- "$style"`. Preserve the exact words, spaces and line breaks. Send only the style or other musical requirements in the prompt. ACE Music generates just the description.
+- Use `--instrumental` alone for explicit instrumentals. Omitting both lyrics and the flag retains the instrumental default for existing callers. Never retry a failed vocal request as instrumental or write replacement lyrics.
+- Save the exact request and a unique stable `idempotency_key` in the workspace before each new submission. Use `--no-wait --idempotency-key <key> -o json`, then immediately persist the returned `id` as `generation_id` alongside that key. After a timeout or interruption, resume with `router call music --id <id> --out <file> -o json` using the same identity. Save the audio and use the returned `effective_lyrics` and `effective_prompt` as the final lyrics and arrangement description. Only if there is no receipt, repeat the identical request on the same route with its original key.
+- The CLI creates missing parent directories for `--out` and retries temporary lookup and download failures with the same track ID. If retries run out, resume with the same `--id` and `--out` after the service recovers. Never submit another song to recover an existing track.
 - `music cancel <id>` requests cancellation. For `in_progress`, check `music --id <id> --no-wait -o json` until terminal. ACE Music records zero cost for canceled tracks. A track that finishes first can still be collected.
 
 ### Provider-specific tools
