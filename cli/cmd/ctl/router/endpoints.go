@@ -343,8 +343,7 @@ func epVideoContent(id string) string { return epVideo(id) + "/content" }
 
 // The unified media route. It creates into the same table the two routes above
 // do and answers with the same record, so the difference is the request rather
-// than the resource: this one takes the canonical body as written, and it is the
-// only route music and 3D have.
+// than the resource: this one takes the canonical body as written.
 //
 // It is always a receipt. There is no synchronous branch, which is why an image
 // stays on the released route -- a provider that keeps no generations answers
@@ -355,19 +354,13 @@ func epGeneration(id string) string { return epGenerations + "/" + url.PathEscap
 
 func epGenerationContent(id string) string { return epGeneration(id) + "/content" }
 
-// Music. The same table and the same record as the unified route above, on a
-// surface of its own, because a track is asked for in a shape the canonical
-// body has no room for: a flat request with a title and words, and two things
-// that happen before any audio is generated at all.
+// Dedicated music routes for legacy providers, repaint and text passes.
 //
 // A format pass runs a model's own language model over a caption and lyrics and
 // hands back what it would actually sing, so the words can be confirmed before
 // the minutes of compute; a draft writes both from one sentence. Neither is a
 // generation to download, and both are asynchronous, which is why they are
 // resources rather than fields.
-//
-// Cancel is here and nowhere else in this tree: a track is the one family whose
-// upstream can be stopped mid-run and settled at what it used.
 const (
 	epMusicGenerations = dataPlaneAPI + "/music/generations"
 	epMusicFormats     = dataPlaneAPI + "/music/formats"

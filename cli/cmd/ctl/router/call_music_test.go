@@ -3,8 +3,16 @@ package router
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -14,41 +22,213 @@ func musicCommand(t *testing.T, line ...string) (*cobra.Command, *mediaFlags) {
 	return mediaCommand(t, musicFields, line...)
 }
 
-// A track is created on the music routes and read back from them. The record
-// exists in the same table as every other generation, but it is not
-// addressable on the unified route, so a mismatch here is a submission that
-// succeeds and an id that cannot be collected.
-func TestMusicUsesItsOwnRoutes(t *testing.T) {
-	if musicKind.submitPath != epMusicGenerations {
-		t.Errorf("music submits to %s", musicKind.submitPath)
+func TestMusicGenerationRoutesAndBody(t *testing.T) {
+	t.Setenv(dataPlaneURLEnv, "")
+	direct := audioGenerationKind("music", "track", ".mp3", "")
+	if direct.submitPath != "/v2/generations" || direct.get("gen_1") != "/v2/generations/gen_1" || direct.content("gen_1") != "/v2/generations/gen_1/content" {
+		t.Fatalf("unexpected routes: %+v", direct)
 	}
-	if got := musicKind.get("gen_1"); got != epMusicGeneration("gen_1") {
-		t.Errorf("music reads from %s", got)
-	}
-	if got := musicKind.content("gen_1"); got != epMusicGenerationContent("gen_1") {
-		t.Errorf("music downloads from %s", got)
+	const lyrics = "  [Verse]\n海风  随船\n[Chorus]\n回家  "
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if r.Method != "POST" || r.Header.Get("Idempotency-Key") != "song-1" || r.Header.Get("Prefer") != "respond-async" {
+			t.Errorf("unexpected submission: %s %s", r.Method, r.URL.Path)
+		}
+		switch r.URL.Path {
+		case "/llm/media-cli/v1/generations":
+			want := map[string]any{
+				"model": "default-music-generation", "operation": "generate", "prompt": "piano", "seed": float64(0),
+				"negative_prompt": "noise", "provider_options": map[string]any{"steps": float64(8)},
+				"music":  map[string]any{"title": "Rain", "lyrics": lyrics, "instrumental": false},
+				"output": map[string]any{"format": "wav", "duration_seconds": float64(30)},
+			}
+			if !reflect.DeepEqual(body, want) {
+				t.Errorf("body = %#v", body)
+			}
+		case "/llm/media-cli/v1/music/generations":
+			want := map[string]any{
+				"model": "FlowStudio/ace-step", "prompt": "piano", "seed": float64(0),
+				"negative_prompt": "noise", "provider_options": map[string]any{"steps": float64(8)},
+				"title": "Rain", "lyrics": lyrics, "instrumental": false, "output_format": "wav", "duration_seconds": float64(30),
+			}
+			if !reflect.DeepEqual(body, want) {
+				t.Errorf("legacy body = %#v", body)
+			}
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"music","status":"queued"}`)
+	})
+	for _, model := range []string{"", "FlowStudio/ace-step"} {
+		cmd := newCallMusicCommand(nil)
+		if timeout, err := cmd.Flags().GetDuration("timeout"); err != nil || timeout != 15*time.Minute {
+			t.Fatalf("timeout=%v err=%v", timeout, err)
+		}
+		args := []string{
+			"--no-wait", "--idempotency-key", "song-1", "--title", "Rain", "--lyrics", lyrics,
+			"--instrumental=false", "--format", "wav", "--duration", "30", "--seed", "0",
+			"--negative", "noise", "--provider-option", "steps=8",
+		}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		args = append(args, "--", "piano")
+		if err := runVerb(t, cmd, args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-// The music route refuses a field it does not know, so the canonical nesting
-// every other family sends would be rejected whole rather than partly honored.
-func TestATrackIsSpelledFlatTheWayItsRouteReadsIt(t *testing.T) {
-	cmd, flags := musicCommand(t,
-		"--duration", "30", "--format", "mp3", "--title", "Rain",
-		"--lyrics", "la la", "--instrumental=false",
-	)
-	body, err := musicBody(cmd, "FlowStudio/ace-step", "a waltz", flags)
-	if err != nil {
-		t.Fatalf("build: %v", err)
+func TestMusicVocalsRequireASeparateStylePrompt(t *testing.T) {
+	const lyrics = "[Verse]\n海风  随船\n[Chorus]\n回家"
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("invalid prompt reached %s", r.URL.Path)
+	})
+	for _, args := range [][]string{
+		{"--lyrics", lyrics},
+		{"--lyrics", lyrics, "soft pop", lyrics},
+	} {
+		err := runVerb(t, newCallMusicCommand(nil), args...)
+		if err == nil || !strings.Contains(err.Error(), "--lyrics") || !strings.Contains(err.Error(), "style") {
+			t.Errorf("args %q: expected style prompt guidance, got %v", args, err)
+		}
 	}
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("encode: %v", err)
+}
+
+func TestMusicRecoveryDoesNotSubmitWithBlankIdentifiers(t *testing.T) {
+	for _, flag := range []string{"--id", "--idempotency-key"} {
+		err := runVerb(t, newCallMusicCommand(nil), flag, "  ", "piano")
+		if err == nil || !strings.Contains(err.Error(), flag) {
+			t.Fatalf("%s: %v", flag, err)
+		}
 	}
-	const want = `{"model":"FlowStudio/ace-step","prompt":"a waltz","title":"Rain",` +
-		`"lyrics":"la la","instrumental":false,"duration_seconds":30,"output_format":"mp3"}`
-	if string(encoded) != want {
-		t.Errorf("body:\n got %s\nwant %s", encoded, want)
+}
+
+func TestMusicRejectsExplicitBlankLyrics(t *testing.T) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("blank lyrics reached Router")
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	for _, lyrics := range []string{"", " \n\t　"} {
+		err := runVerb(t, newCallMusicCommand(nil), "--instrumental=false", "--lyrics", lyrics, "--", "摇滚")
+		if err == nil || !strings.Contains(err.Error(), "--lyrics") {
+			t.Errorf("lyrics %q: %v", lyrics, err)
+		}
+	}
+}
+
+func TestMusicRejectsChangedTypeWhilePolling(t *testing.T) {
+	var requests atomic.Int32
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		switch requests.Add(1) {
+		case 1:
+			_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"music","status":"queued"}`)
+		case 2:
+			_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"image","status":"completed"}`)
+		default:
+			t.Error("attempted to download a different media type")
+		}
+	})
+	target := filepath.Join(t.TempDir(), "track.mp3")
+	err := runVerb(t, newCallMusicCommand(nil), "--id", "gen_1", "--out", target, "-o", "json")
+	if err == nil || !strings.Contains(err.Error(), "requires a music generation") || requests.Load() != 2 {
+		t.Fatalf("unexpected collection result: %v", err)
+	}
+}
+
+func TestMusicRejectsInvalidContentBeforeReplacingTrack(t *testing.T) {
+	for _, tc := range []struct {
+		name, mime, data string
+		status           int
+	}{
+		{"login", "text/html", "<html>login</html>", 200},
+		{"mislabeled", "audio/mpeg", "<html>login</html>", 200},
+		{"empty", "audio/mpeg", "", 200},
+		{"no content", "audio/mpeg", "", 204},
+		{"unsolicited range", "audio/wav", string(testWAV([]byte("clip"))), 206},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/content") {
+					_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"music","status":"completed"}`)
+					return
+				}
+				w.Header().Set("Content-Type", tc.mime)
+				if tc.status == 206 {
+					w.Header().Set("Content-Range", "bytes 0-15/1024")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.data)
+			})
+			dir := t.TempDir()
+			target := filepath.Join(dir, "track.mp3")
+			if err := os.WriteFile(target, []byte("previous"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := runVerb(t, newCallMusicCommand(nil), "--id", "gen_1", "--out", target, "-o", "json")
+			data, readErr := os.ReadFile(target)
+			files, listErr := os.ReadDir(dir)
+			if err == nil || readErr != nil || string(data) != "previous" || listErr != nil || len(files) != 1 {
+				t.Fatalf("err=%v target=%q files=%v", err, data, files)
+			}
+		})
+	}
+}
+
+func TestMusicInterruptedDownloadPreservesPickup(t *testing.T) {
+	var submissions, downloads atomic.Int32
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			submissions.Add(1)
+			_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"music","status":"completed"}`)
+			return
+		}
+		downloads.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		w.Header().Set("Content-Length", "1024")
+		_, _ = io.WriteString(w, "ID3")
+	})
+	target := filepath.Join(t.TempDir(), "my track.mp3")
+	err := runVerb(t, newCallMusicCommand(nil), "--out", target, "--output-id", "second", "-o", "json", "--instrumental=false", "--", "摇滚")
+	if err == nil || !strings.Contains(err.Error(), "router call music --id gen_1") ||
+		!strings.Contains(err.Error(), target) || !strings.Contains(err.Error(), "--output-id") ||
+		!strings.Contains(err.Error(), "-o json") || submissions.Load() != 1 || downloads.Load() != 3 {
+		t.Fatalf("submissions=%d downloads=%d err=%v", submissions.Load(), downloads.Load(), err)
+	}
+}
+
+func TestMusicMissingDefaultSuggestsCompatibleVersion(t *testing.T) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"no_default_model","message":"empty category"}}`)
+	})
+	err := runVerb(t, newCallMusicCommand(nil), "piano")
+	if err == nil || !strings.Contains(err.Error(), "ACE Music V1 Flash 0.3.10") {
+		t.Fatalf("missing installation hint: %v", err)
+	}
+}
+
+func TestMusicCancellationPending(t *testing.T) {
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "DELETE" || r.URL.Path != "/llm/media-cli/v1/music/generations/gen_1" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"gen_1","status":"in_progress"}`)
+	})
+	var out bytes.Buffer
+	cmd := newCallMusicCancelCommand(nil)
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"gen_1"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "pending") || !strings.Contains(out.String(), "--id gen_1 --no-wait -o json") || strings.Contains(out.String(), "billed") {
+		t.Fatalf("unexpected reply: %s", out.String())
 	}
 }
 
@@ -60,28 +240,12 @@ func TestAMusicBodyCarriesOnlyWhatWasAskedFor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	encoded, err := json.Marshal(body)
+	encoded, err := json.Marshal(body.legacyMusic())
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
 	if string(encoded) != `{"model":"FlowStudio/ace-step","prompt":"a waltz"}` {
 		t.Errorf("body carries more than was asked for: %s", encoded)
-	}
-}
-
-// instrumental=false is a track with vocals asked for, not the absence of a
-// preference, and it has to survive.
-func TestAMusicBodyKeepsAZeroTheCallerAskedFor(t *testing.T) {
-	cmd, flags := musicCommand(t, "--seed", "0", "--instrumental=false")
-	body, err := musicBody(cmd, "FlowStudio/ace-step", "a waltz", flags)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	if body.Seed == nil || *body.Seed != 0 {
-		t.Errorf("seed: got %v, want 0", body.Seed)
-	}
-	if body.Instrumental == nil || *body.Instrumental {
-		t.Errorf("instrumental: got %v, want false", body.Instrumental)
 	}
 }
 
@@ -94,8 +258,8 @@ func TestARepaintNeedsARecordingAndARecordingNeedsARepaint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if body.Operation != "repaint" || body.InputAudio == "" {
-		t.Errorf("body: %+v", body)
+	if flat := body.legacyMusic(); flat.Operation != "repaint" || flat.InputAudio == "" {
+		t.Errorf("body: %+v", flat)
 	}
 
 	cmd, flags = musicCommand(t, "--repaint")
@@ -267,5 +431,109 @@ func TestBothSpellingsOfTheLyricsSurviveAFormatPass(t *testing.T) {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("expected %q in:\n%s", want, buf.String())
 		}
+	}
+}
+
+func TestMusicNativeWriterAndCollection(t *testing.T) {
+	const idea = "帮我生成一首摇滚风格的歌曲"
+	const lyrics = " [Verse]\n风中唱\n"
+	wav := testWAV([]byte("test"))
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /llm/media-cli/v1/generations":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["prompt"] != idea || !reflect.DeepEqual(body["music"], map[string]any{"instrumental": false}) {
+				t.Errorf("unexpected song: %v %v", body, err)
+			}
+			w.WriteHeader(202)
+			_, _ = io.WriteString(w, `{"id":"gen_1","status":"queued"}`)
+		case "GET /llm/media-cli/v1/generations/gen_1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "gen_1", "media_type": "music", "status": "completed", "effective_prompt": "Rock", "effective_lyrics": lyrics})
+		case "GET /llm/media-cli/v1/generations/gen_1/content":
+			_, _ = w.Write(wav)
+		default:
+			t.Error(r.URL)
+		}
+	})
+	if err := runVerb(t, newCallMusicCommand(nil), "--instrumental=false", "--no-wait", "--", idea); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	track := filepath.Join(dir, "outputs", "music", "song.wav")
+	out, err := os.CreateTemp(dir, "result")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	saved := os.Stdout
+	defer func() { os.Stdout = saved }()
+	os.Stdout = out
+	if err := runVerb(t, newCallMusicCommand(nil), "--id", "gen_1", "--out", track, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(track)
+	if err != nil || !bytes.Equal(data, wav) {
+		t.Fatal(err, string(data))
+	}
+	result, err := os.ReadFile(out.Name())
+	var record map[string]any
+	if err != nil || json.Unmarshal(result, &record) != nil || record["effective_lyrics"] != lyrics || record["effective_prompt"] != "Rock" {
+		t.Fatal(err, string(result))
+	}
+}
+
+func TestMusicCollectionRecoversOnSameTrack(t *testing.T) {
+	const path = "/llm/media-cli/v1/generations/gen_1"
+	wav := testWAV([]byte("generated-audio"))
+	var lookups, downloads atomic.Int32
+	serveAudioGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + path:
+			switch lookups.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"error":{"code":"auth_lookup_failed","message":"failed to resolve the delegated user"}}`)
+			case 2:
+				_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"music","status":"in_progress"}`)
+			case 3:
+				w.WriteHeader(http.StatusBadGateway)
+			default:
+				_, _ = io.WriteString(w, `{"id":"gen_1","media_type":"music","status":"completed"}`)
+			}
+		case "GET " + path + "/content":
+			n := downloads.Add(1)
+			wantRange := ""
+			if n > 2 {
+				wantRange = "bytes=10-"
+			}
+			if got := r.Header.Get("Range"); got != wantRange {
+				t.Errorf("download %d: Range = %q, want %q", n, got, wantRange)
+			}
+			w.Header().Set("Content-Type", "audio/wav")
+			switch n {
+			case 1:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case 2:
+				w.Header().Set("Content-Length", fmt.Sprint(len(wav)))
+				_, _ = w.Write(wav[:10])
+			case 3:
+				w.WriteHeader(http.StatusGatewayTimeout)
+			default:
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes 10-%d/%d", len(wav)-1, len(wav)))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(wav[10:])
+			}
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	target := filepath.Join(t.TempDir(), "outputs", "song.wav")
+	if err := runVerb(t, newCallMusicCommand(nil), "--id", "gen_1", "--out", target, "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || !bytes.Equal(got, wav) || lookups.Load() != 4 || downloads.Load() != 4 {
+		t.Fatalf("lookups=%d downloads=%d audio=%q err=%v", lookups.Load(), downloads.Load(), got, err)
 	}
 }

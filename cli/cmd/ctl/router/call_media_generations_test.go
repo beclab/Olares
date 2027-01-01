@@ -36,7 +36,7 @@ func TestGenerationDownloadResumesAndAtomicallyPublishesWAV(t *testing.T) {
 		Body:          io.NopCloser(bytes.NewReader(raw[:10])),
 	}
 	resumes := 0
-	written, err := saveGenerationContent(target, first, func(offset int64) (*http.Response, error) {
+	written, err := legacyMusicKind.saveGenerationContent(target, first, func(offset int64) (*http.Response, error) {
 		resumes++
 		if offset != 10 {
 			t.Fatalf("resume offset=%d", offset)
@@ -74,12 +74,44 @@ func TestGenerationDownloadRejectsTruncatedWAVWithoutReplacingTarget(t *testing.
 		Header:        http.Header{"Content-Type": []string{"audio/wav"}},
 		Body:          io.NopCloser(bytes.NewReader(raw[:10])),
 	}
-	if _, err := saveGenerationContent(target, first, nil); err == nil || !strings.Contains(err.Error(), "truncated") {
+	if _, err := legacyMusicKind.saveGenerationContent(target, first, nil); err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("expected truncation error, got %v", err)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil || string(got) != "previous" {
 		t.Fatalf("target was replaced: %q err=%v", got, err)
+	}
+}
+
+func TestMusicRejectsInvalidResume(t *testing.T) {
+	raw := testWAV([]byte("generated-audio"))
+	firstSize := int64(len(raw))
+	for _, tc := range []struct {
+		name, contentType string
+		total             int64
+	}{
+		{"changed total", "audio/wav", firstSize + 1},
+		{"non-audio suffix", "text/html", firstSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "song.wav")
+			first := &http.Response{
+				StatusCode: http.StatusOK, ContentLength: firstSize,
+				Body: io.NopCloser(bytes.NewReader(raw[:12])),
+			}
+			_, err := legacyMusicKind.saveGenerationContent(target, first, func(offset int64) (*http.Response, error) {
+				header := make(http.Header)
+				header.Set("Content-Type", tc.contentType)
+				header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, firstSize-1, tc.total))
+				return &http.Response{
+					StatusCode: http.StatusPartialContent, Header: header, ContentLength: firstSize - offset,
+					Body: io.NopCloser(bytes.NewReader(raw[offset:])),
+				}, nil
+			})
+			if _, statErr := os.Stat(target); err == nil || !os.IsNotExist(statErr) {
+				t.Fatalf("download err=%v, stat err=%v", err, statErr)
+			}
+		})
 	}
 }
 
@@ -120,24 +152,10 @@ func runVerb(t *testing.T, cmd *cobra.Command, args ...string) error {
 	return cmd.Execute()
 }
 
-// Router has no default category for either family, so a call with no --model
-// has to fail here with a reason. Sent as it stands it would resolve nothing and
-// come back as a model that does not exist, which points the reader at their own
-// spelling instead of at an absence.
-func TestMusicAnd3DRefuseToRunWithoutAModel(t *testing.T) {
-	factory := &cmdutil.Factory{}
-	for name, verb := range map[string]*cobra.Command{
-		"music": newCallMusicCommand(factory), "3d": newCall3DCommand(factory),
-	} {
-		err := runVerb(t, verb, "a lantern")
-		if err == nil {
-			t.Errorf("call %s ran with no model", name)
-			continue
-		}
-		if !strings.Contains(err.Error(), "--model is required") ||
-			!strings.Contains(err.Error(), "model list --mode") {
-			t.Errorf("call %s: %v", name, err)
-		}
+func Test3DRefusesToRunWithoutAModel(t *testing.T) {
+	err := runVerb(t, newCall3DCommand(&cmdutil.Factory{}), "a lantern")
+	if err == nil || !strings.Contains(err.Error(), "--model is required") || !strings.Contains(err.Error(), "model list --mode") {
+		t.Fatalf("call 3d: %v", err)
 	}
 }
 

@@ -2,7 +2,6 @@ package router
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -33,15 +32,7 @@ Examples:
 `,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(c *cobra.Command, args []string) error {
-			base := "/v2/generations"
-			if resolveDataPlaneAuth(opts.APIKey).Mode == authHost {
-				base = epGenerations
-			}
-			kind := mediaKind{
-				noun: "speech", verb: "speech", submitPath: base, defaultExt: ".wav",
-				get:     func(id string) string { return base + "/" + url.PathEscape(id) },
-				content: func(id string) string { return base + "/" + url.PathEscape(id) + "/content" },
-			}
+			kind := audioGenerationKind("speech", "speech", ".wav", opts.APIKey)
 			run := opts
 			run.Wait = !noWait
 			run.Idempotent = true

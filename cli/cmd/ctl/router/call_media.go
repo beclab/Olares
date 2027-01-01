@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -25,7 +27,7 @@ import (
 // The media create routes, and the two routes each of them leaves behind:
 // GET …/{id} and GET …/{id}/content.
 //
-// Three routes create: /v1/images/generations, /v1/videos and /v1/generations.
+// Both unified and provider-specific routes create asynchronous generations.
 // They write the same record and answer with the same shape, so everything past
 // the submission is shared — the wait, the download, the file name. Which route
 // a verb uses, and why, is in call_media_canonical.go.
@@ -74,6 +76,9 @@ type generationView struct {
 	Error     *string            `json:"error,omitempty"`
 	CreatedAt time.Time          `json:"created_at"`
 	ExpiresAt time.Time          `json:"expires_at"`
+
+	EffectivePrompt string `json:"effective_prompt,omitempty"`
+	EffectiveLyrics string `json:"effective_lyrics,omitempty"`
 }
 
 // generationOutput is one artifact. A zero measurement means the provider did
@@ -352,9 +357,9 @@ func runLegacyMedia(
 	return runMedia(c.Context(), f, kind, opts)
 }
 
-// mediaKind is the little that differs between the two verbs: where to submit,
-// where to look, and what to call the file.
+// mediaKind describes a generation family and its create, poll and content routes.
 type mediaKind struct {
+	mediaType  string // When set, --id must match this generation family.
 	noun       string
 	verb       string
 	submitPath string
@@ -378,19 +383,23 @@ var videoKind = mediaKind{
 	get: epVideo, content: epVideoContent, defaultExt: ".mp4",
 }
 
-// The two families OpenAI has no API for. They create, poll and download
-// exactly like the other two — the record is the same and so is the content
-// proxy — which is why they are two more rows here rather than surfaces of
-// their own.
-//
-// Music has its own prefix and 3D does not, which is not an inconsistency: the
-// music routes exist because a track carries fields the canonical body has no
-// room for and has two text passes that produce no audio at all. A mesh is
-// described entirely in canonical fields, so /v1/generations says everything
-// there is to say about one.
+// The host proxy exposes its unified endpoint under /v1 and forwards it to V2.
+func audioGenerationKind(mediaType, noun, ext, apiKey string) mediaKind {
+	base := "/v2/generations"
+	if resolveDataPlaneAuth(apiKey).Mode == authHost {
+		base = epGenerations
+	}
+	return mediaKind{
+		mediaType: mediaType, noun: noun, verb: mediaType, submitPath: base, defaultExt: ext,
+		get:     func(id string) string { return base + "/" + url.PathEscape(id) },
+		content: func(id string) string { return base + "/" + url.PathEscape(id) + "/content" },
+	}
+}
+
 var (
-	musicKind = mediaKind{
-		noun: "track", verb: "music", submitPath: epMusicGenerations,
+	legacyMusicKind = mediaKind{
+		mediaType: "music",
+		noun:      "track", verb: "music", submitPath: epMusicGenerations,
 		get: epMusicGeneration, content: epMusicGenerationContent, defaultExt: ".mp3",
 	}
 	model3DKind = mediaKind{
@@ -444,6 +453,19 @@ func runCallVideo(ctx context.Context, f *cmdutil.Factory, opts mediaOptions) er
 	return runMedia(ctx, f, videoKind, opts)
 }
 
+// Content exports can take minutes to start, then stream hundreds of MiB.
+// The polling timeout applies only to waitForGeneration.
+func mediaClient(ctx context.Context, f *cmdutil.Factory, apiKey string) (*routerClient, error) {
+	if auth := resolveDataPlaneAuth(apiKey); auth.Mode == authHost {
+		return newRouterClient(&http.Client{}, auth.Base, ""), nil
+	}
+	pc, err := prepareLongRequest(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return dataPlane(pc, apiKey), nil
+}
+
 func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts mediaOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -452,32 +474,13 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 	if err != nil {
 		return err
 	}
-	// Polling can run for minutes, and generated audio/video artifacts are often
-	// tens or hundreds of MiB.  The standard authenticated client has a 30s
-	// whole-request deadline, which can truncate an otherwise healthy content
-	// download.  Keep authentication and refresh handling, but use the streaming
-	// client whose lifetime is governed by the command context and --timeout.
-	var dp *routerClient
-	if auth := resolveDataPlaneAuth(opts.APIKey); auth.Mode == authHost {
-		dp = newRouterClient(&http.Client{}, auth.Base, "")
-	} else {
-		pc, err := prepareLongRequest(ctx, f)
-		if err != nil {
-			return err
-		}
-		dp = dataPlane(pc, opts.APIKey)
+	dp, err := mediaClient(ctx, f, opts.APIKey)
+	if err != nil {
+		return err
 	}
 
 	var gen generationView
-	switch {
-	case opts.ID != "":
-		if err := dp.doJSON(ctx, "GET", kind.get(opts.ID), nil, &gen); err != nil {
-			return callErr(err)
-		}
-		if kind.noun == "speech" && gen.MediaType != "speech" {
-			return fmt.Errorf("generation %s has media type %q. speech --id requires a speech generation", opts.ID, gen.MediaType)
-		}
-	default:
+	if opts.ID == "" {
 		inline, err := submitMedia(ctx, dp, kind, opts, &gen)
 		if err != nil {
 			return err
@@ -487,6 +490,9 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 			// itself. There is no id to come back for, so --no-wait has nothing
 			// to hand over and the only thing left is to write the file.
 			return writeInlineImage(inline, kind, opts, format)
+		}
+		if kind.mediaType == "music" && (gen.done() || gen.MediaType != "") && gen.MediaType != kind.mediaType {
+			return fmt.Errorf("generation %s has media type %q. Expected music", gen.ID, gen.MediaType)
 		}
 		if !opts.Wait {
 			if format == FormatJSON {
@@ -499,8 +505,8 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 		}
 	}
 
-	if !gen.done() && opts.Wait {
-		if err := waitForGeneration(ctx, dp, kind, &gen, opts.Timeout, format == FormatTable); err != nil {
+	if !gen.done() {
+		if err := waitForGeneration(ctx, dp, kind, &gen, opts, format == FormatTable); err != nil {
 			return err
 		}
 	}
@@ -511,9 +517,7 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 		if format == FormatJSON {
 			return printJSON(os.Stdout, gen)
 		}
-		_, err := fmt.Printf("%s was canceled, so there is no %s to collect. What ran before the cancel "+
-			"was still billed; `olares-cli router usage list --limit 5` says what it came to.\n",
-			gen.ID, kind.noun)
+		_, err := fmt.Printf("%s was canceled, so there is no %s to collect.\n", gen.ID, kind.noun)
 		return err
 	}
 	if !gen.done() {
@@ -524,10 +528,16 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 			gen.ID, nonEmpty(gen.Status), gen.progressNote(), kind.verb, gen.ID)
 		return err
 	}
-	if format == FormatJSON {
+	// An explicit music destination collects the track and its final lyrics
+	// in one poll. JSON alone remains a metadata-only lookup.
+	if format == FormatJSON && (kind.verb != "music" || strings.TrimSpace(opts.Out) == "") {
 		return printJSON(os.Stdout, gen)
 	}
-	return fetchGenerationContent(ctx, dp, kind, &gen, opts)
+	err = fetchGenerationContent(ctx, dp, kind, &gen, opts, format)
+	if err != nil && kind.mediaType == "music" {
+		return musicPickupError(err, gen.ID, opts, format)
+	}
+	return err
 }
 
 // submitMedia posts the request. A non-nil first result is the picture arriving
@@ -550,7 +560,7 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 		async = async.withHeader("Idempotency-Key", key)
 	}
 	status, err := async.doJSONWithStatus(ctx, "POST", kind.submitPath, opts.Body, gen)
-	if kind.noun == "speech" {
+	if opts.Idempotent {
 		if err == nil && strings.TrimSpace(gen.ID) == "" {
 			err = errors.New("generation response has no ID")
 		}
@@ -558,8 +568,9 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 		switch {
 		case errors.As(err, &uncertain):
 			uncertain.IdempotencyKey = key
-		case err != nil && status/100 == 2:
-			err = &WriteUncertainError{Method: "POST", Path: kind.submitPath, Err: err, IdempotencyKey: key}
+		// Either hop can lose the reply after the job was accepted.
+		case err != nil && status/100 == 2, lostGenerationReceipt(routerErrorOf(err)):
+			return nil, &WriteUncertainError{Method: "POST", Path: kind.submitPath, Err: err, IdempotencyKey: key}
 		}
 	}
 	if err == nil {
@@ -578,6 +589,19 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 		return raw, nil
 	}
 	return nil, callErr(err)
+}
+
+func lostGenerationReceipt(re *RouterError) bool {
+	if re == nil {
+		return false
+	}
+	switch re.Status {
+	case http.StatusBadGateway:
+		return re.Type == "upstream_unreachable" || (re.Type == "upstream_error" && re.Code == "upstream_bad_gateway")
+	case http.StatusGatewayTimeout:
+		return re.Type == "upstream_error" && re.Code == "upstream_timeout"
+	}
+	return false
 }
 
 // imageSyncResponse is the OpenAI Images answer, which Router forwards as it
@@ -625,10 +649,94 @@ func writeInlineImage(raw []byte, kind mediaKind, opts mediaOptions, format Form
 	return err
 }
 
+// Only retry reads of an existing track. Replaying a submission could create
+// a second song, even when the first request appeared to fail.
+func (kind mediaKind) readGeneration(ctx context.Context, id string, get func() error) error {
+	err := kind.retryRead(ctx, get)
+	if err != nil && kind.mediaType == "music" && ctx.Err() == nil && transientGenerationError(err) {
+		return fmt.Errorf("could not collect the track. Resume with `olares-cli router call music --id %s` and the original output options: %w", id, err)
+	}
+	return err
+}
+
+func (kind mediaKind) retryRead(ctx context.Context, get func() error) error {
+	// Back off for 1, 2, 4, 8 and 16 seconds. A longer Retry-After must
+	// fit in the same wait budget.
+	budget := 31 * time.Second
+	for backoff := time.Second; ; backoff *= 2 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := get()
+		if err == nil || kind.mediaType != "music" || !transientGenerationError(err) {
+			return callErr(err)
+		}
+		delay := backoff
+		if re := routerErrorOf(err); re != nil {
+			delay = max(delay, re.RetryAfter)
+		}
+		if delay > budget {
+			return callErr(err)
+		}
+		budget -= delay
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+func transientGenerationError(err error) bool {
+	if re := routerErrorOf(err); re != nil {
+		switch re.Status {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway,
+			http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		case http.StatusInternalServerError:
+			return re.Code == "auth_lookup_failed" || re.RetryAfter > 0
+		}
+		return false
+	}
+	var networkError net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) ||
+		(errors.As(err, &networkError) && networkError.Timeout())
+}
+
 func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, gen *generationView,
-	timeout time.Duration, verbose bool) error {
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	opts mediaOptions, verbose bool) error {
+	waitCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
+	// The first lookup and subsequent polls share a deadline. Downloads use ctx.
+	lookup := func(id string) error {
+		return kind.readGeneration(waitCtx, id, func() error {
+			var next generationView
+			if err := dp.doJSON(waitCtx, "GET", kind.get(id), nil, &next); err != nil {
+				return err
+			}
+			if kind.mediaType == "music" && next.ID != id {
+				return fmt.Errorf("expected track %s, got generation %q", id, next.ID)
+			}
+			if kind.mediaType != "" && next.MediaType != kind.mediaType {
+				return fmt.Errorf("generation %s has media type %q. %s --id requires a %s generation", id, next.MediaType, kind.verb, kind.mediaType)
+			}
+			*gen = next
+			return nil
+		})
+	}
+	if opts.ID != "" {
+		if err := lookup(opts.ID); err != nil {
+			if waitCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+				return fmt.Errorf("timed out checking %s --id %s. Retry with the same ID: %w",
+					kind.verb, opts.ID, context.DeadlineExceeded)
+			}
+			return err
+		}
+		if !opts.Wait || gen.done() {
+			return nil
+		}
+	}
 	last := ""
 	for waitCtx.Err() == nil {
 		if verbose {
@@ -643,15 +751,13 @@ func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, ge
 			continue
 		case <-time.After(2 * time.Second):
 		}
-		var next generationView
-		err := dp.doJSON(waitCtx, "GET", kind.get(gen.ID), nil, &next)
+		err := lookup(gen.ID)
 		if waitCtx.Err() != nil {
 			break
 		}
 		if err != nil {
-			return callErr(err)
+			return err
 		}
-		*gen = next
 		if gen.done() {
 			return nil
 		}
@@ -661,36 +767,59 @@ func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, ge
 	}
 	return fmt.Errorf("%s %s is still %s after %s. The provider keeps working on it. "+
 		"Use `olares-cli router call %s --id %s` to collect it: %w",
-		kind.noun, gen.ID, nonEmpty(gen.Status), timeout, kind.verb, gen.ID, context.DeadlineExceeded)
+		kind.noun, gen.ID, nonEmpty(gen.Status), opts.Timeout, kind.verb, gen.ID, context.DeadlineExceeded)
 }
 
 func fetchGenerationContent(ctx context.Context, dp *routerClient, kind mediaKind,
-	gen *generationView, opts mediaOptions) error {
+	gen *generationView, opts mediaOptions, format Format) error {
 	path := kind.content(gen.ID)
 	if id := strings.TrimSpace(opts.OutputID); id != "" {
-		q := url.Values{}
-		q.Set("outputId", id)
-		path = withQuery(path, q)
+		param := "outputId"
+		// The host proxy translates even the dedicated music route to V2.
+		if kind.submitPath == epMusicGenerations && resolveDataPlaneAuth(opts.APIKey).Mode != authHost {
+			param = "output_id"
+		}
+		path = withQuery(path, url.Values{param: {id}})
 	}
-	resp, err := dp.do(ctx, "GET", path, nil, "")
+	openContent := func(client *routerClient) (*http.Response, error) {
+		var resp *http.Response
+		err := kind.retryRead(ctx, func() error {
+			r, err := client.do(ctx, "GET", path, nil, "")
+			if err != nil {
+				return err
+			}
+			if r.StatusCode/100 != 2 {
+				defer r.Body.Close()
+				raw, _ := io.ReadAll(r.Body)
+				return withRetryAfter(client.formatErr("GET", path, r.StatusCode, raw), r.Header)
+			}
+			resp = r
+			return nil
+		})
+		return resp, err
+	}
+	resp, err := openContent(dp)
 	if err != nil {
 		return err
-	}
-	if resp.StatusCode/100 != 2 {
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(resp.Body)
-		return callErr(dp.formatErr("GET", path, resp.StatusCode, raw))
 	}
 
 	target := strings.TrimSpace(opts.Out)
 	if target == "" {
 		target = gen.ID + extForContentType(resp.Header.Get("Content-Type"), kind.defaultExt)
+	} else if kind.mediaType == "music" {
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			_ = resp.Body.Close()
+			return fmt.Errorf("create download directory for %s: %w", target, err)
+		}
 	}
-	written, err := saveGenerationContent(target, resp, func(offset int64) (*http.Response, error) {
-		return dp.withHeader("Range", fmt.Sprintf("bytes=%d-", offset)).do(ctx, "GET", path, nil, "")
+	written, err := kind.saveGenerationContent(target, resp, func(offset int64) (*http.Response, error) {
+		return openContent(dp.withHeader("Range", fmt.Sprintf("bytes=%d-", offset)))
 	})
 	if err != nil {
 		return err
+	}
+	if format == FormatJSON {
+		return printJSON(os.Stdout, gen)
 	}
 	if _, err := fmt.Printf("wrote %s (%s)\n", target, humanBytes(written)); err != nil {
 		return err
@@ -707,7 +836,11 @@ func fetchGenerationContent(ctx context.Context, dp *routerClient, kind mediaKin
 // path. A short read is resumed when the content endpoint supports Range; a
 // server that ignores Range restarts the same temporary file from byte zero.
 // Only a byte-complete payload is atomically renamed into place.
-func saveGenerationContent(target string, first *http.Response, resume func(int64) (*http.Response, error)) (int64, error) {
+func (kind mediaKind) saveGenerationContent(target string, first *http.Response, resume func(int64) (*http.Response, error)) (int64, error) {
+	if kind.mediaType == "music" && (first.StatusCode != http.StatusOK || first.Header.Get("Content-Range") != "") {
+		_ = first.Body.Close()
+		return 0, fmt.Errorf("expected a full track, got HTTP %d", first.StatusCode)
+	}
 	directory := filepath.Dir(target)
 	temporary, err := os.CreateTemp(directory, "."+filepath.Base(target)+"-*.partial")
 	if err != nil {
@@ -727,6 +860,14 @@ func saveGenerationContent(target string, first *http.Response, resume func(int6
 	contentType := response.Header.Get("Content-Type")
 	written := int64(0)
 	for attempt := 0; attempt < 3; attempt++ {
+		if kind.mediaType == "music" {
+			mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+			if mediaType != "" && mediaType != "application/octet-stream" && !strings.HasPrefix(mediaType, "audio/") {
+				_ = response.Body.Close()
+				_ = temporary.Close()
+				return 0, fmt.Errorf("expected audio, got %q", mediaType)
+			}
+		}
 		copied, copyErr := io.Copy(temporary, response.Body)
 		closeErr := response.Body.Close()
 		written += copied
@@ -758,14 +899,22 @@ func saveGenerationContent(target string, first *http.Response, resume func(int6
 		response = next
 		switch response.StatusCode {
 		case http.StatusPartialContent:
-			start, total, ok := parseContentRange(response.Header.Get("Content-Range"))
-			if !ok || start != written {
+			start, end, total, ok := parseContentRange(response.Header.Get("Content-Range"))
+			inconsistent := (expected >= 0 && total != expected) ||
+				(response.ContentLength >= 0 && response.ContentLength != end-start+1)
+			if !ok || start != written || (kind.mediaType == "music" && inconsistent) {
 				_ = response.Body.Close()
 				_ = temporary.Close()
 				return 0, fmt.Errorf("resume %s returned an invalid Content-Range", target)
 			}
 			expected = total
 		case http.StatusOK:
+			if kind.mediaType == "music" && (response.Header.Get("Content-Range") != "" ||
+				(expected >= 0 && response.ContentLength >= 0 && expected != response.ContentLength)) {
+				_ = response.Body.Close()
+				_ = temporary.Close()
+				return 0, fmt.Errorf("restarted track %s has an inconsistent length or range", target)
+			}
 			if err := temporary.Truncate(0); err != nil {
 				_ = response.Body.Close()
 				_ = temporary.Close()
@@ -777,7 +926,12 @@ func saveGenerationContent(target string, first *http.Response, resume func(int6
 				return 0, fmt.Errorf("restart download %s: %w", target, err)
 			}
 			written = 0
-			expected = response.ContentLength
+			if kind.mediaType == "music" {
+				contentType = response.Header.Get("Content-Type")
+			}
+			if response.ContentLength >= 0 || kind.mediaType != "music" {
+				expected = response.ContentLength
+			}
 		default:
 			_ = response.Body.Close()
 			_ = temporary.Close()
@@ -789,7 +943,7 @@ func saveGenerationContent(target string, first *http.Response, resume func(int6
 		_ = temporary.Close()
 		return 0, fmt.Errorf("sync %s: %w", target, err)
 	}
-	if err := validateDownloadedContent(temporary, written, contentType, target); err != nil {
+	if err := kind.validateDownloadedContent(temporary, written, contentType, target); err != nil {
 		_ = temporary.Close()
 		return 0, fmt.Errorf("validate %s: %w", target, err)
 	}
@@ -802,33 +956,58 @@ func saveGenerationContent(target string, first *http.Response, resume func(int6
 	return written, nil
 }
 
-func parseContentRange(value string) (start, total int64, ok bool) {
+func parseContentRange(value string) (start, end, total int64, ok bool) {
 	value = strings.TrimSpace(value)
 	if !strings.HasPrefix(value, "bytes ") {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	rangeAndTotal := strings.Split(strings.TrimPrefix(value, "bytes "), "/")
 	if len(rangeAndTotal) != 2 || rangeAndTotal[1] == "*" {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	bounds := strings.Split(rangeAndTotal[0], "-")
 	if len(bounds) != 2 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	start, errStart := strconv.ParseInt(bounds[0], 10, 64)
 	end, errEnd := strconv.ParseInt(bounds[1], 10, 64)
 	total, errTotal := strconv.ParseInt(rangeAndTotal[1], 10, 64)
-	return start, total, errStart == nil && errEnd == nil && errTotal == nil && start >= 0 && end >= start && total > end
+	return start, end, total, errStart == nil && errEnd == nil && errTotal == nil && start >= 0 && end >= start && total > end
 }
 
-func validateDownloadedContent(file *os.File, size int64, contentType, target string) error {
+func (kind mediaKind) validateDownloadedContent(file *os.File, size int64, contentType, target string) error {
 	mediaType, _, _ := mime.ParseMediaType(contentType)
-	if mediaType != "audio/wav" && mediaType != "audio/x-wav" && !strings.EqualFold(filepath.Ext(target), ".wav") {
+	wav := mediaType == "audio/wav" || mediaType == "audio/x-wav" || strings.EqualFold(filepath.Ext(target), ".wav")
+	if !wav && kind.mediaType != "music" {
 		return nil
 	}
 	header := make([]byte, 12)
 	if _, err := file.ReadAt(header, 0); err != nil {
-		return fmt.Errorf("read WAV header: %w", err)
+		return fmt.Errorf("read audio header: %w", err)
+	}
+	// Proxies can use application/octet-stream. Verify the assembled file
+	// even when its label is absent or incorrectly claims to be audio.
+	if !wav && string(header[:4]) != "RIFF" {
+		switch {
+		case string(header[:4]) == "fLaC" && size > 42, string(header[:5]) == "OggS\x00" && size > 27:
+			return nil
+		case string(header[:3]) == "ID3":
+			// An ID3v2 tag alone contains no audio. Its length uses seven bits per byte.
+			var tagSize int64
+			for _, b := range header[6:10] {
+				if b > 127 {
+					return fmt.Errorf("invalid ID3 tag length")
+				}
+				tagSize = tagSize<<7 | int64(b)
+			}
+			if _, err := file.ReadAt(header, 10+tagSize); err != nil {
+				return fmt.Errorf("read audio after ID3 tag: %w", err)
+			}
+		}
+		if header[0] == 0xff && header[1]&0xe0 == 0xe0 && header[1]&0x06 != 0 {
+			return nil
+		}
+		return fmt.Errorf("unrecognized music file header")
 	}
 	if string(header[:4]) != "RIFF" || string(header[8:12]) != "WAVE" {
 		return fmt.Errorf("response is not a RIFF/WAVE file")

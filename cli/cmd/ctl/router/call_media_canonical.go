@@ -10,7 +10,7 @@ import (
 
 // The body a creative request is spelled in, and the flags that fill it.
 //
-// Router has three media create routes and one contract behind them.
+// Router has multiple media create routes and one contract behind them.
 // /v1/generations takes the canonical body as written; /v1/images/generations
 // and /v1/videos take the OpenAI-derived keys they shipped with and translate
 // them onto the same canonical fields before anything is charged. So a flag
@@ -25,7 +25,7 @@ import (
 //     picture arrives inline. Moving an image to /v1/generations would refuse
 //     the most widely installed provider there is, since that route serves only
 //     a provider whose generations can be polled.
-//   - music and 3D ride /v1/generations, because they have no other route. They
+//   - default music and 3D use the unified generation contract. They
 //     also carry fields no released key spells — a track's lyrics, a mesh's
 //     polygon budget — which is why the canonical body exists here at all.
 //
@@ -33,7 +33,7 @@ import (
 // cannot express has no flag on that verb, so `--fps` is not a thing to give an
 // image and `--lyrics` is not a thing to give a mesh.
 
-// canonicalRequest is the body of a POST /v1/generations.
+// canonicalRequest is the body of a POST to the unified generation endpoint.
 //
 // Pointers mark presence rather than default. Router refuses a field the
 // resolved provider has no parameter for, so "n was omitted" and "n was sent as
@@ -79,9 +79,9 @@ type canonicalOutput struct {
 	TargetPolycount *int  `json:"target_polycount,omitempty"`
 }
 
-// canonicalMusic carries the two things a track is described by that no other
-// family has.
+// canonicalMusic carries track-specific fields.
 type canonicalMusic struct {
+	Title        string `json:"title,omitempty"`
 	Lyrics       string `json:"lyrics,omitempty"`
 	Instrumental *bool  `json:"instrumental,omitempty"`
 }
@@ -322,8 +322,8 @@ func (m *mediaFlags) canonical(cmd *cobra.Command, model, prompt string) (canoni
 	}
 	request.Inputs = inputs
 	request.Output = m.canonicalOutput(cmd)
-	if given(flagLyrics) || given(flagInstrumental) {
-		music := canonicalMusic{}
+	if given(flagTitle) || given(flagLyrics) || given(flagInstrumental) {
+		music := canonicalMusic{Title: m.title}
 		if given(flagLyrics) {
 			music.Lyrics = m.lyrics
 		}

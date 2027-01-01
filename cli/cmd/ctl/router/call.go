@@ -45,8 +45,8 @@ each one currently stands. A category with nothing behind it is refused rather
 than answered by something approximate, so a call with no --model on a fresh
 install fails until a model of that kind exists.
 
-Speech generation, music, 3D and "call responses" require --model. Router
-expects an explicit model for these calls.
+Music uses default-music-generation. Pass --lyrics for vocals.
+Speech generation, 3D and "call responses" require --model.
 
 Credentials resolve on their own. Inside the cluster the platform supplies the
 caller identity and no key is needed; anywhere else this machine keeps one key
@@ -158,6 +158,7 @@ const (
 	categorySearch       = "default-search"
 	categoryScrape       = "default-scrape"
 	categoryImage        = "default-image-generation"
+	categoryMusic        = "default-music-generation"
 	categoryVideo        = "default-video-generation"
 	categoryOCR          = "default-ocr"
 	categorySTT          = "default-stt"
