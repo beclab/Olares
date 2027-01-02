@@ -7,7 +7,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.4.0
 	github.com/apecloud/kubeblocks v1.0.0
 	github.com/argoproj/argo-workflows/v3 v3.7.10
-	github.com/beclab/api v0.0.29-0.20270102092448-20ca8b5e2b04
+	github.com/beclab/api v0.0.29-0.20270102135506-392790fe73b2
 	github.com/beclab/oac v0.0.8
 	github.com/containerd/containerd/v2 v2.1.3
 	github.com/containerd/errdefs v1.0.0
