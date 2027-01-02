@@ -13,10 +13,76 @@ spec:
     port: 8082
     targetPort: 8082
   capabilities:
+    - name: regions
+      method: GET
+      path: '/apis/backup/v1/regions'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: list-plans
       method: GET
       path: '^/apis/backup/v1/plans/(backup|restore)$'
       pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: create-plan
+      method: POST
+      path: '^/apis/backup/v1/plans/(backup|restore)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: read-plan
+      method: GET
+      path: '^/apis/backup/v1/plans/(backup|restore)/(one/)?[0-9a-f-]{36}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: update-plan
+      method: PUT
+      path: '^/apis/backup/v1/plans/backup/[0-9a-f-]{36}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: control-plan
+      method: POST
+      path: '^/apis/backup/v1/plans/backup/[0-9a-f-]{36}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: delete-plan
+      method: DELETE
+      path: '^/apis/backup/v1/plans/(backup|restore)/[0-9a-f-]{36}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: list-snapshots
+      method: GET
+      path: '^/apis/backup/v1/plans/backup/[0-9a-f-]{36}/snapshots$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: create-snapshot
+      method: POST
+      path: '^/apis/backup/v1/plans/backup/[0-9a-f-]{36}/snapshots$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: read-snapshot
+      method: GET
+      path: '^/apis/backup/v1/plans/backup/[0-9a-f-]{36}/snapshots/(one/)?[0-9a-f-]{36}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: cancel-snapshot
+      method: DELETE
+      path: '^/apis/backup/v1/plans/backup/[0-9a-f-]{36}/snapshots/[0-9a-f-]{36}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: check-restore-url
+      method: POST
+      path: '/apis/backup/v1/plans/restore/checkurl'
+      pathType: Exact
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
 ---
@@ -32,4 +98,16 @@ spec:
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
     targetRef: desktop-backup
-    capabilities: [list-plans]
+    capabilities:
+      - regions
+      - list-plans
+      - create-plan
+      - read-plan
+      - update-plan
+      - control-plan
+      - delete-plan
+      - list-snapshots
+      - create-snapshot
+      - read-snapshot
+      - cancel-snapshot
+      - check-restore-url
