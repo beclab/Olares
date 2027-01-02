@@ -187,3 +187,27 @@ func GetUser(ctx context.Context, kubeconfig *rest.Config, username string) (*Us
 
 	return &user, nil
 }
+
+func ListUsers(ctx context.Context, kubeconfig *rest.Config) ([]*User, error) {
+	client, err := dynamic.NewForConfig(kubeconfig)
+	if err != nil {
+		return nil, err
+	}
+	list, err := client.Resource(schema.GroupVersionResource{
+		Group:    "iam.kubesphere.io",
+		Version:  "v1alpha2",
+		Resource: "users",
+	}).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	users := make([]*User, 0, len(list.Items))
+	for _, item := range list.Items {
+		var user User
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, &user); err != nil {
+			return nil, err
+		}
+		users = append(users, &user)
+	}
+	return users, nil
+}

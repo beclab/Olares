@@ -69,6 +69,9 @@ func (s *Server) ServerRun() {
 		user: func(ctx context.Context, name string) (*kubesphere.User, error) {
 			return kubesphere.GetUser(ctx, s.KubeConfig, name)
 		},
+		users: func(ctx context.Context) ([]*kubesphere.User, error) {
+			return kubesphere.ListUsers(ctx, s.KubeConfig)
+		},
 	}
 
 	app := s.routes(verify)
@@ -90,14 +93,6 @@ func (s *Server) routes(verify verifier) *fiber.App {
 		WithDynamicClient(dynamic.NewForConfigOrDie(s.KubeConfig))
 
 	tokenIssuer := infisical.NewTokenIssuer(s.KubeConfig).WithUserAndPwd(s.getPostgresUserAndPwd)
-	// tapr auth token for infisical
-	app.Post("/tapr/auth/token",
-		middleware.GetUserInfo(s.KubeConfig,
-			tokenIssuer.IssueInfisicalToken(routes.AuthToken)))
-
-	app.Post("/tapr/privatekey",
-		middleware.GetUserInfo(s.KubeConfig,
-			tokenIssuer.IssueInfisicalToken(routes.PrivateKey)))
 
 	// put secret in workspace
 	app.Post("/CreateSecret",
@@ -170,9 +165,16 @@ func (s *Server) routes(verify verifier) *fiber.App {
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.UpdateAppSecret)))))
 
-	events := lifecycle{lookup: verify.user, owners: s.owners, drop: clientSet.DeleteOwnedWorkspace}
+	events := lifecycle{verifier: verify, owners: s.owners, drop: clientSet.DeleteOwnedWorkspace}
 	app.Post("/user/create", verify.guard("/user/create", "user-create", events.create))
 	app.Post("/user/delete", verify.guard("/user/delete", "user-delete", events.remove(tokenIssuer.IssueInfisicalToken(events.finish))))
+
+	// Leftover accounts are found and timed by the credential service. These
+	// operations only carry out what it asks for, after checking the User again.
+	app.Post("/owners/list", verify.guard("/owners/list", ownersList, events.list))
+	app.Post("/owners/mark", verify.guard("/owners/mark", ownerMark, events.mark))
+	app.Post("/owners/unmark", verify.guard("/owners/unmark", ownerUnmark, events.unmark))
+	app.Post("/history/purge", verify.guard("/history/purge", historyPurge, events.purge))
 	return app
 }
 

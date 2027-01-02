@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
 	"bytetrade.io/web3os/tapr/pkg/app/middleware"
 	"bytetrade.io/web3os/tapr/pkg/kubesphere"
 	"bytetrade.io/web3os/tapr/pkg/vault/infisical"
+	"bytetrade.io/web3os/tapr/pkg/vault/infisical/controllers"
 	"github.com/gofiber/fiber/v2"
 	auth "k8s.io/api/authentication/v1"
 	v1 "k8s.io/api/core/v1"
@@ -28,14 +30,26 @@ const (
 	peerSuffix      = ".serviceaccount.identity.os-mesh.cluster.local"
 	integrationPeer = "integration.os-protected" + peerSuffix
 	eventPeer       = "tapr-sysevent.os-framework" + peerSuffix
+
+	settingsWorkspace = "settings"
+
+	ownersList   = "owners-list"
+	ownerMark    = "owner-mark"
+	ownerUnmark  = "owner-unmark"
+	historyPurge = "history-purge"
 )
 
 var denied = errors.New("unverified vault caller")
+
+// recordName is the closed set of names the credential service may use in its
+// own workspace. Names never carry a domain or an account.
+var recordName = regexp.MustCompile(`^[a-z][a-z0-9_-]{2,79}$`)
 
 type verifier struct {
 	kube    kubernetes.Interface
 	objects dynamic.Interface
 	user    func(context.Context, string) (*kubesphere.User, error)
+	users   func(context.Context) ([]*kubesphere.User, error)
 }
 
 func field(obj *unstructured.Unstructured, path ...string) string {
@@ -157,7 +171,7 @@ func (v verifier) tenant(ctx context.Context, owner string, ns *v1.Namespace) (*
 
 func reject(c *fiber.Ctx, err error) error {
 	status := fiber.StatusForbidden
-	if err != denied && !errors.Is(err, infisical.ErrOwnership) && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
+	if !errors.Is(err, denied) && !errors.Is(err, infisical.ErrOwnership) && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
 		status = fiber.StatusServiceUnavailable
 	}
 	return c.Status(status).JSON(fiber.Map{"code": status, "message": "vault identity unavailable"})
@@ -173,11 +187,18 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 		}
 		peer := c.Get("l5d-client-id")
 		event := capability == "user-create" || capability == "user-delete"
-		expected := path + "?workspace=settings"
-		if event {
-			expected = path
+		maintenance := capability == ownersList || capability == ownerMark || capability == ownerUnmark || capability == historyPurge
+		if maintenance && peer != integrationPeer {
+			return reject(c, denied)
 		}
-		if c.OriginalURL() != expected || c.Method() != "POST" {
+		workspace, matched := settingsWorkspace, c.OriginalURL() == path+"?workspace="+settingsWorkspace
+		switch {
+		case event || maintenance:
+			workspace, matched = "", c.OriginalURL() == path
+		case peer == integrationPeer && c.OriginalURL() == path+"?workspace="+infisical.IntegrationWorkspace:
+			workspace, matched = infisical.IntegrationWorkspace, true
+		}
+		if !matched || c.Method() != "POST" {
 			return reject(c, denied)
 		}
 		for _, name := range []string{"Cookie", "Remote-User", "X-Authorization", "X-Caller-User", "X-HTTP-Method-Override", "X-Original-URL", "X-Olares-Caller-Jwt"} {
@@ -188,13 +209,19 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 		if len(h.PeekAll("Content-Encoding")) != 0 {
 			return reject(c, denied)
 		}
+		if peer == integrationPeer && (maintenance || capability == "user-delete") {
+			if len(h.PeekAll("X-Bfl-User")) != 0 || len(h.PeekAll("Authorization")) != 0 {
+				return reject(c, denied)
+			}
+			return next(c)
+		}
 		if peer == integrationPeer {
 			// Integration authenticates the upstream operation. Constrain its
 			// delegation to a live tenant and the credential types it consumes.
 			owner, legacy, ok := integrationOwner(h.PeekAll("X-Bfl-User"), c.BodyRaw())
 			if !ok || len(validation.IsDNS1123Label(owner)) != 0 ||
 				len(validation.IsDNS1123Label("user-space-"+owner)) != 0 || len(h.PeekAll("Authorization")) != 0 ||
-				!validWorkspaceBody(c.BodyRaw(), capability, owner) {
+				!validWorkspaceBody(c.BodyRaw(), capability, owner, workspace) {
 				return reject(c, denied)
 			}
 			if legacy {
@@ -208,11 +235,13 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 			if err != nil {
 				return reject(c, err)
 			}
-			c.Locals(infisical.IntegrationReadKey{}, true)
+			if workspace == settingsWorkspace {
+				c.Locals(infisical.LegacyOnlyKey{}, true)
+			}
 			return middleware.WithVaultUser(c, u, next)
 		}
 		if len(h.PeekAll("X-Bfl-User")) != 0 || len(h.PeekAll("Authorization")) != 1 ||
-			(!event && !validWorkspaceBody(c.BodyRaw(), capability, "")) {
+			(!event && !validWorkspaceBody(c.BodyRaw(), capability, "", workspace)) {
 			return reject(c, denied)
 		}
 		user, err := v.resolve(ctx, peer, c.Get("Authorization"), capability)
@@ -252,7 +281,7 @@ func integrationOwner(users [][]byte, body []byte) (string, bool, bool) {
 }
 
 // Use a closed schema. Only integration may name the tenant in the body.
-func validWorkspaceBody(body []byte, op, delegate string) bool {
+func validWorkspaceBody(body []byte, op, delegate, workspace string) bool {
 	var args map[string]string
 	if json.Unmarshal(body, &args) != nil || args == nil {
 		return false
@@ -262,6 +291,10 @@ func validWorkspaceBody(body []byte, op, delegate string) bool {
 		case "env":
 		case "tenant":
 			if delegate == "" || args["tenant"] != delegate {
+				return false
+			}
+		case "include":
+			if delegate == "" || op != "list" || args["include"] != controllers.IncludeUnreadable {
 				return false
 			}
 		case "name":
@@ -277,15 +310,31 @@ func validWorkspaceBody(body []byte, op, delegate string) bool {
 		}
 	}
 	if delegate != "" {
-		if args["env"] != "prod" || (op != "list" && op != "retrieve") {
+		if args["env"] != "prod" {
 			return false
 		}
-		if op == "retrieve" {
-			key := args["name"]
-			backup, ok := strings.CutPrefix(key, "settings-backup-")
-			cookie, forOwner := strings.CutSuffix(key, ":"+delegate)
-			domain, isCookie := strings.CutPrefix(cookie, "cookie:")
-			return infisical.IntegrationAccount(key) || (ok && backup != "") || (forOwner && isCookie && domain != "")
+		key := args["name"]
+		if workspace == infisical.IntegrationWorkspace {
+			if op != "list" && !recordName.MatchString(key) {
+				return false
+			}
+		} else {
+			// Records written before 1.12.9 are only read and, once copied,
+			// deleted. Other settings stay out of reach.
+			backup, isBackup := strings.CutPrefix(key, "settings-backup-")
+			switch op {
+			case "list":
+			case "retrieve":
+				if !infisical.LegacyCredential(key) && (!isBackup || backup == "") {
+					return false
+				}
+			case "delete":
+				if !infisical.LegacyCredential(key) {
+					return false
+				}
+			default:
+				return false
+			}
 		}
 	}
 	if op == "list" {

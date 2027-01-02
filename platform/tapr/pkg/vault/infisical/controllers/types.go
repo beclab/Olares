@@ -6,6 +6,17 @@ type Secret struct {
 	Name        string `json:"name"`
 	Value       string `json:"value"`
 	Environment string `json:"env"`
+	// Unreadable marks an entry that cannot be decrypted. Name is empty when
+	// not even that can be.
+	Unreadable bool `json:"unreadable,omitempty"`
+}
+
+// IncludeUnreadable asks a list to report damaged entries instead of failing.
+const IncludeUnreadable = "unreadable"
+
+type plainSecret struct {
+	name, value string
+	unreadable  bool
 }
 
 type RequiredOp struct {
