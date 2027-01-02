@@ -59,7 +59,7 @@ type ApplicationReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
-	AppClientset *versioned.Clientset
+	AppClientset versioned.Interface
 	Kubeconfig   *rest.Config
 }
 
@@ -377,6 +377,11 @@ func (r *ApplicationReconciler) createApplication(ctx context.Context, req ctrl.
 		klog.Warningf("apply gateway route-mode for new app %s err=%v", name, err)
 	}
 	if err := r.bindAccessAccount(ctx, deployment, newapp.Annotations); err != nil {
+		return err
+	}
+	// A CR without a declaration means the app no longer asks, which takes back
+	// what the user granted. A rebuilt CR must therefore carry it from the start.
+	if newapp.Spec.Credentials, _, err = r.declaredCredentials(ctx, newapp); err != nil {
 		return err
 	}
 	app, err := r.AppClientset.AppV1alpha1().Applications().Create(ctx, newapp, metav1.CreateOptions{})
