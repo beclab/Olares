@@ -272,6 +272,8 @@ spec:
       labels:
         app: olares-app
         io.bytetrade.app: "true"
+        # Credentials are moved once no Pod without this label is left.
+        integration.olares.io/client: v2
       annotations:
         access.olares.io/assertion-proxy: "v1"
         linkerd.io/inject: enabled
@@ -648,6 +650,9 @@ spec:
             - name: vault-identity
               mountPath: /var/run/olares/vault
               readOnly: true
+            - name: integration-identity
+              mountPath: /var/run/olares/integration
+              readOnly: true
           image: beclab/user-service:v0.2.17-mesh-c78e95a58
           imagePullPolicy: IfNotPresent
           ports:
@@ -759,6 +764,13 @@ spec:
               - serviceAccountToken:
                   path: token
                   audience: settings-secrets.os-protected
+                  expirationSeconds: 600
+        - name: integration-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: olares-integration
                   expirationSeconds: 600
         - name: userspace-dir
           hostPath:

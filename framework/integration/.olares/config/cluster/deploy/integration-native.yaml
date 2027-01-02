@@ -1,3 +1,26 @@
+{{- $keys := (lookup "v1" "Secret" "os-protected" "integration-keys") }}
+---
+# Every stored credential is encrypted with these keys. Losing them makes the
+# credentials unreadable, so existing values always win and uninstalling keeps
+# the Secret. Credentials that do not fit the keys have to be connected again.
+# They are kept, so restoring the original keys makes them usable.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: integration-keys
+  namespace: os-protected
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+{{- if $keys }}
+{{- range $name, $value := $keys.data }}
+  {{ $name }}: {{ $value }}
+{{- end }}
+{{- else }}
+  master-1: {{ randBytes 32 | b64enc }}
+  migration: {{ randBytes 32 | b64enc }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -13,6 +36,13 @@ rules:
   - apiGroups: ["authorization.k8s.io"]
     resources: [subjectaccessreviews]
     verbs: [create]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  # Finds desktop Pods that still renew the old records.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -20,13 +50,39 @@ metadata: {name: olares-integration-reviewer}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-integration-reviewer}
 subjects:
   - {kind: ServiceAccount, name: integration, namespace: os-protected}
+{{- /* The service reviews these fixed paths on every request. */}}
+{{- range $purpose, $accounts := dict
+  "credentials-read" (list "files-server" "search3" "backup-cluster-view")
+  "credentials-refresh" (list "files-server" "search3")
+  "cookies-lookup" (list "download-cluster-view")
+  "manage" (list) }}
 ---
-# The original provider forwards to /api. It must not select native-only Pods.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "olares-integration-{{ $purpose }}"}
+rules:
+  - nonResourceURLs: ["/olares/integration/v2/{{ $purpose }}"]
+    verbs: [post]
+{{- if $accounts }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "olares-integration-{{ $purpose }}"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "olares-integration-{{ $purpose }}"}
+subjects:
+{{- range $accounts }}
+  - {kind: ServiceAccount, name: {{ . }}, namespace: os-framework}
+{{- end }}
+{{- end }}
+{{- end }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: integration-api, namespace: os-protected}
 spec:
+  # Renewals and writes are serialized in memory.
   replicas: 1
+  strategy: {type: Recreate}
   selector:
     matchLabels: {app: integration-api}
   template:
@@ -38,6 +94,15 @@ spec:
         config.linkerd.io/default-inbound-policy: all-authenticated
     spec:
       serviceAccountName: integration
+      priorityClassName: system-cluster-critical
+      # A renewal cut off halfway can lose the only valid refresh token.
+      terminationGracePeriodSeconds: 60
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: Exists}
       securityContext:
         seccompProfile: {type: RuntimeDefault}
       containers:
@@ -48,13 +113,18 @@ spec:
             capabilities: {drop: ["ALL"]}
           env:
             - name: INFISICAL_URL
-              value: http://infisical-integration-reader.os-protected:8080
+              value: http://infisical-integration-reader.os-protected
           ports:
             - {name: http, containerPort: 8090}
             # Destination-specific name for the Pod's Linkerd inbound port.
             - {name: integration-in, containerPort: 4143}
           readinessProbe:
             httpGet: {path: /ping, port: http}
+          volumeMounts:
+            - {name: keys, mountPath: /var/run/olares/integration-keys, readOnly: true}
+      volumes:
+        - name: keys
+          secret: {secretName: integration-keys}
 ---
 apiVersion: v1
 kind: Service

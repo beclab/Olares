@@ -528,7 +528,7 @@ spec:
           projected:
             sources:
               - serviceAccountToken:
-                  audience: olares-integration-files
+                  audience: olares-integration
                   expirationSeconds: 600
                   path: token
         - name: userspace-dir

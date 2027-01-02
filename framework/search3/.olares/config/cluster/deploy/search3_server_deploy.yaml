@@ -178,6 +178,50 @@ spec:
         - ALTER TEXT SEARCH CONFIGURATION yiddish ADD MAPPING FOR asciiword WITH simple;
         - commit;
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: search3, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-search3}
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: ["apps"]
+    resources: [statefulsets]
+    resourceNames: [bfl]
+    verbs: [get]
+  - apiGroups: ["sys.bytetrade.search3"]
+    resources: ["*"]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-search3}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-search3}
+subjects:
+  - {kind: ServiceAccount, name: search3, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: search3, namespace: {{ .Release.Namespace }}}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: search3, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: search3}
+subjects:
+  - {kind: ServiceAccount, name: search3, namespace: {{ .Release.Namespace }}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -194,10 +238,18 @@ spec:
       app: search3
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: deny
+        # Only the calls to the credential service need an identity. The
+        # provider tells Search3 apart by address on both of its paths.
+        config.linkerd.io/skip-inbound-ports: "8080"
+        config.linkerd.io/skip-outbound-ports: "4222,5432,18081"
       labels:
         app: search3
     spec:
-      serviceAccountName: os-internal
+      serviceAccountName: search3
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -207,6 +259,13 @@ spec:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
       volumes:
+        - name: integration-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: olares-integration
+                  expirationSeconds: 600
+                  path: token
         - name: userspace-dir
           hostPath:
             path: /olares/rootfs/userspace
@@ -257,6 +316,8 @@ spec:
         ports:
         - containerPort: 8080
         env:
+        - name: INTEGRATION_URL
+          value: http://integration-api.os-protected:8090
         - name: MARKET_SERVICE_URL
           value: http://search3-mesh.os-framework:18081
         - name: FILES_SERVICE_URL
@@ -302,6 +363,10 @@ spec:
           value: "true"
         - name: JINA_CLIP_V2_URL
           value: http://sharedentrances-api.jinaclipv2embed-shared
+        volumeMounts:
+        - name: integration-token
+          mountPath: /var/run/secrets/olares-integration
+          readOnly: true
 ---
 apiVersion: apps/v1
 kind: DaemonSet
