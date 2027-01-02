@@ -141,6 +141,23 @@ func (c *Controller) affected(ctx context.Context, obj client.Object) []reconcil
 	return requests
 }
 
+func protectedReceiver(context.Context, client.Object) []reconcile.Request {
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: Control, Name: prefix + "os-protected"}}}
+}
+
+func requestsCredentials(o client.Object) bool {
+	a, ok := o.(*app.Application)
+	return ok && a.Spec.Credentials != nil
+}
+
+var credentialsChanged = predicate.Funcs{
+	CreateFunc: func(e event.CreateEvent) bool { return requestsCredentials(e.Object) },
+	DeleteFunc: func(e event.DeleteEvent) bool { return requestsCredentials(e.Object) },
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		return requestsCredentials(e.ObjectOld) != requestsCredentials(e.ObjectNew)
+	},
+}
+
 const (
 	networkWorkers = 4
 	// The manager can create a separate REST client per resource type.
@@ -204,7 +221,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		return err
 	}
 	mapEvent := handler.EnqueueRequestsFromMapFunc(c.affected)
-	if err = ctrl.NewControllerManagedBy(mgr).Named("network-baseline").For(&core.ConfigMap{}).
+	baseline := ctrl.NewControllerManagedBy(mgr).Named("network-baseline").For(&core.ConfigMap{}).
 		Watches(&net.NetworkPolicy{}, mapEvent).Watches(&core.Namespace{}, mapEvent).Watches(&core.Node{}, mapEvent, builder.WithPredicates(predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 		a, b := e.ObjectOld.(*core.Node), e.ObjectNew.(*core.Node)
 		return a.UID != b.UID || !a.DeletionTimestamp.Equal(b.DeletionTimestamp) ||
@@ -212,7 +229,14 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			a.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"] != b.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"] ||
 			a.Annotations["projectcalico.org/IPv4Address"] != b.Annotations["projectcalico.org/IPv4Address"]
 	}})).
-		WithOptions(controller.Options{MaxConcurrentReconciles: networkWorkers}).Complete(c); err != nil {
+		WithOptions(controller.Options{MaxConcurrentReconciles: networkWorkers})
+	if mode != "" {
+		if err = app.AddToScheme(mgr.GetScheme()); err != nil {
+			return err
+		}
+		baseline = baseline.Watches(&app.Application{}, handler.EnqueueRequestsFromMapFunc(protectedReceiver), builder.WithPredicates(credentialsChanged))
+	}
+	if err = baseline.Complete(c); err != nil {
 		return err
 	}
 	if mode != "" {

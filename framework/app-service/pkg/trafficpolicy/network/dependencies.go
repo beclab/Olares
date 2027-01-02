@@ -66,6 +66,8 @@ var paths = map[string]path{
 	"integration-desktop":   {"user-space", "os-protected", desktop, meshed(selector{"app": "integration-api"}), []int32{4143}},
 	"integration-download":  {"os-framework", "os-protected", meshed(selector{"app": "download"}), meshed(selector{"app": "integration-api"}), []int32{4143}},
 	"integration-search":    {"os-framework", "os-protected", meshed(selector{"app": "search3"}), meshed(selector{"app": "integration-api"}), []int32{4143}},
+	"integration-app":       {"application", "os-protected", proxy, meshed(selector{"app": "integration-api"}), []int32{4143}},
+	"integration-shared":    {"shared", "os-protected", proxy, meshed(selector{"app": "integration-api"}), []int32{4143}},
 	"infisical-gateway":     {"os-gateway", "os-protected", meshed(gateway), meshed(selector{"app": "infisical"}), []int32{4143}},
 	"infisical-integration": {"os-protected", "os-protected", meshed(selector{"app": "integration-api"}), meshed(selector{"app": "infisical"}), []int32{4143}},
 	"infisical-desktop":     {"user-space", "os-protected", desktop, meshed(selector{"app": "infisical"}), []int32{4143}},
