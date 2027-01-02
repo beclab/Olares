@@ -262,7 +262,7 @@ spec:
           subPath: nginx.conf
 
       - name: tapr-sidecar
-        image: beclab/secret-vault:1.12.9-mesh-3ded6a558
+        image: beclab/secret-vault:1.12.9-39859d2f7
         imagePullPolicy: IfNotPresent
         ports:
         - name: sidecar

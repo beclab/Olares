@@ -296,7 +296,7 @@ spec:
           imagePullPolicy: IfNotPresent
           name: check-auth
         - name: olares-app-init
-          image: beclab/system-frontend:v1.13.38
+          image: beclab/system-frontend:v1.13.39
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -653,7 +653,7 @@ spec:
             - name: integration-identity
               mountPath: /var/run/olares/integration
               readOnly: true
-          image: beclab/user-service:v0.2.17-mesh-c78e95a58
+          image: beclab/user-service:v0.2.18
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000

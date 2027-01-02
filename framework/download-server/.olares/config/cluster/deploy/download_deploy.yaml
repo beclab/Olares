@@ -159,7 +159,7 @@ spec:
             memory: 300Mi
             
       - name: download-server
-        image: "beclab/download-server:v1.0.26"
+        image: "beclab/download-server:v1.0.27"
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000
