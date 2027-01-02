@@ -148,6 +148,7 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
+	var result ctrl.Result
 	for name, validAppObject := range validAppObjects {
 		app, err := r.AppClientset.AppV1alpha1().Applications().Get(ctx, fmtAppName(name, req.Namespace), metav1.GetOptions{})
 		klog.Infof("get app err=%v, validateAPpis nil %v,app=%v", err, validAppObject == nil, fmtAppName(name, req.Namespace))
@@ -168,8 +169,12 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			} // end if error
 
 			ctrl.Log.Info("Application update", "name", app.Name, "spec.name", app.Spec.Name, "spec.owner", app.Spec.Owner)
-			if err = r.syncCredentials(ctx, app); err != nil {
+			pending, err := r.syncCredentials(ctx, app)
+			if err != nil {
 				return ctrl.Result{}, err
+			}
+			if pending {
+				result.RequeueAfter = 10 * time.Second
 			}
 			err = r.updateApplication(ctx, req, validAppObject, app, name)
 			if err != nil {
@@ -198,7 +203,7 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			}
 		}
 	}
-	return ctrl.Result{}, nil
+	return result, nil
 }
 
 // SetupWithManager sets up the controller with the Manager.

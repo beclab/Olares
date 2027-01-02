@@ -43,3 +43,13 @@ func Inject(pod *corev1.Pod) {
 		c.VolumeMounts = append(mounts, corev1.VolumeMount{Name: volumeName, MountPath: MountPath, ReadOnly: true})
 	}
 }
+
+// Mounted reports whether the pod already carries the token.
+func Mounted(pod *corev1.Pod) bool {
+	for _, v := range pod.Spec.Volumes {
+		if v.Name == volumeName {
+			return true
+		}
+	}
+	return false
+}
