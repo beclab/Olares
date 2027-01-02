@@ -55,7 +55,7 @@
     "@fontsource/inter": "^5.2.8",
     "@icebergtsn/k8s-resources": "^0.1.6",
     "@ionic/pwa-elements": "^3.1.1",
-    "@microsoft/fetch-event-source": "2.0.1",
+    "fetch-sse-kit": "^0.1.0",
     "@noble/ed25519": "1.7.1",
     "@quasar/extras": "^1.16.11",
     "@sqlite.org/sqlite-wasm": "^3.49.1-build1",

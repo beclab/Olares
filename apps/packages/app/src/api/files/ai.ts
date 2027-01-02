@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { fetchEventSource } from 'fetch-sse-kit';
 import { useUserStore } from 'src/stores/user';
 
 const develop = false;
