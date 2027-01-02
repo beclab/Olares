@@ -168,6 +168,9 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			} // end if error
 
 			ctrl.Log.Info("Application update", "name", app.Name, "spec.name", app.Spec.Name, "spec.owner", app.Spec.Owner)
+			if err = r.syncCredentials(ctx, app); err != nil {
+				return ctrl.Result{}, err
+			}
 			err = r.updateApplication(ctx, req, validAppObject, app, name)
 			if err != nil {
 				return ctrl.Result{Requeue: true}, err
@@ -221,6 +224,29 @@ func (r *ApplicationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			}),
 	))
 
+	if err != nil {
+		return err
+	}
+
+	// An upgrade can change the declared credentials without touching the workload.
+	err = c.Watch(source.Kind(
+		mgr.GetCache(),
+		&appv1alpha1.ApplicationManager{},
+		handler.TypedEnqueueRequestsFromMapFunc(
+			func(ctx context.Context, am *appv1alpha1.ApplicationManager) []reconcile.Request {
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{
+					Name:      am.Spec.AppName,
+					Namespace: am.Spec.AppNamespace}},
+				}
+			}),
+		predicate.TypedFuncs[*appv1alpha1.ApplicationManager]{
+			CreateFunc: func(event.TypedCreateEvent[*appv1alpha1.ApplicationManager]) bool { return false },
+			DeleteFunc: func(event.TypedDeleteEvent[*appv1alpha1.ApplicationManager]) bool { return false },
+			UpdateFunc: func(e event.TypedUpdateEvent[*appv1alpha1.ApplicationManager]) bool {
+				return e.ObjectOld.Spec.Config != e.ObjectNew.Spec.Config
+			},
+		},
+	))
 	if err != nil {
 		return err
 	}

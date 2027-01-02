@@ -38,6 +38,8 @@ type (
 	Entrance                = appv1alpha1.Entrance
 	ServicePort             = appv1alpha1.ServicePort
 	TailScale               = appv1alpha1.TailScale
+	CredentialRequest       = appv1alpha1.CredentialRequest
+	CredentialAccess        = appv1alpha1.CredentialAccess
 	Middleware              = manifest.Middleware
 	Application             = appv1alpha1.Application
 	ApplicationSpec         = appv1alpha1.ApplicationSpec
