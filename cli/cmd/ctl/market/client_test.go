@@ -132,3 +132,26 @@ func TestDoRequestAcceptsStillRunningSyncTask(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyUploadSendsOrigin(t *testing.T) {
+	origins := map[string]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origins[r.URL.Path] = r.Header.Get("Origin")
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewMarketClient(server.Client(), server.Client(), &credential.ResolvedProfile{MarketURL: server.URL}, "")
+	if _, err := client.doMultipart(t.Context(), "/apps/upload", "a.tgz", strings.NewReader("x"), "upload"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.doRequest(t.Context(), http.MethodPost, "/apps", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := origins[apiPrefix+"/apps/upload"]; got != server.URL {
+		t.Fatalf("upload Origin %q, want %q", got, server.URL)
+	}
+	if got := origins[apiPrefix+"/apps"]; got != "" {
+		t.Fatalf("unexpected Origin %q", got)
+	}
+}

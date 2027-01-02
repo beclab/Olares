@@ -132,6 +132,9 @@ func (c *MarketClient) doMultipart(ctx context.Context, path, filename string, d
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
+	// Since 1.12.9 the Market site answers 403 to an upload whose Origin is
+	// not its own address.
+	req.Header.Set("Origin", req.URL.Scheme+"://"+req.URL.Host)
 	// X-Authorization is injected by the factory's refreshingTransport;
 	// we just pick the no-timeout client so large pushes aren't killed
 	// by the default 30s deadline. The body is a *bytes.Buffer so
