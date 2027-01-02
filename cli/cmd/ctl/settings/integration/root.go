@@ -1,6 +1,6 @@
 // Package integration implements the `olares-cli settings integration`
 // subtree (Settings -> Integration). Backed by user-service's
-// account.controller.ts. The cloud-binding / NFT
+// account and credential controllers. The cloud-binding / NFT
 // subsets are wallet-bound and stay out of CLI scope.
 package integration
 
@@ -23,6 +23,8 @@ Subcommands:
   accounts add awss3   [flags]
   accounts add tencent [flags]
   accounts delete <type> [name]
+  credentials list | delete | set-default | set-readers
+  grants      list | set | reset
 
 OAuth flows (Google Drive, Dropbox) and the Olares-Space / NFT
 cloud-binding flows stay in the SPA — they are browser- and
@@ -30,6 +32,6 @@ wallet-bound by design.
 `,
 	}
 	cmd.SilenceUsage = true
-	cmd.AddCommand(NewAccountsCommand(f))
+	cmd.AddCommand(NewAccountsCommand(f), NewCredentialsCommand(f), NewGrantsCommand(f))
 	return cmd
 }

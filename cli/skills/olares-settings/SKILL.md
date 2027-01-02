@@ -30,6 +30,7 @@ Load the shared [platform model](../olares-shared/references/olares-platform.md)
 |---|---|---|
 | Find out who this profile is and what version it is on | this file | `olares-cli settings me version -o json` |
 | Read or change one app's configuration | [post-install app configuration](references/olares-settings-apps.md) | `olares-cli settings apps get <app> -o json` |
+| Limit what a system service may read from accounts and cookies | [integration accounts](references/olares-settings-integration.md) | `olares-cli settings integration grants list` |
 | See whether a cloud account is bound | [integration accounts](references/olares-settings-integration.md) | `olares-cli settings integration accounts list -o json` |
 | List the users on this Olares | [user lifecycle and password handling](references/olares-settings-users.md) | `olares-cli settings users list -o json` |
 
@@ -42,7 +43,7 @@ Load the shared [platform model](../olares-shared/references/olares-platform.md)
 | `apps` | list/get, entrances, env, suspend/resume | [post-install app configuration](references/olares-settings-apps.md) |
 | `apps` (one entrance) | domain, policy, auth-level | [per-entrance configuration](references/olares-settings-apps-entrance.md) |
 | `vpn` | devices, hidden `routes enable/disable`, SSH, subroutes (hidden enable/disable), ACL, public-domain-policy | [VPN and ACL decisions](references/olares-settings-vpn.md) |
-| `integration` | account list/list-by-type/add/delete | [integration accounts](references/olares-settings-integration.md) |
+| `integration` | account list/list-by-type/add/delete; credentials list/delete/set-default/set-readers; grants list/set/reset | [integration accounts](references/olares-settings-integration.md) |
 | `backup` | plans, snapshots | [backup decisions](references/olares-settings-backup.md) |
 | `appearance` | `get` (whole page), `language set`, `widget set`, `wallpaper list/set/style/upload/delete`, `layout reset` | [appearance and wallpaper](references/olares-settings-appearance.md) |
 | `network` | reverse-proxy, FRP, hosts-file, overlay gateway/app | Overlay writes are asynchronous and a per-app one can restart the app; gateway master and reverse-proxy set are owner-only |
