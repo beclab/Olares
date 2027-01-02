@@ -519,6 +519,7 @@ func (r *ApplicationReconciler) updateApplication(ctx context.Context, req ctrl.
 	// Preserve callee / intent / explicit decide already stored on the Application CR.
 	if app.Spec.Settings != nil {
 		for _, k := range []string{
+			meshinagent.SettingOptOutMesh,
 			meshinagent.SettingSharedAppDeps,
 			meshinagent.SettingClusterAppRef,
 			meshinagent.SettingAppRef,
