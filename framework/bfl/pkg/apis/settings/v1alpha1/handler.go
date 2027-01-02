@@ -16,6 +16,7 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/apiserver/runtime"
 	app_service "bytetrade.io/web3os/bfl/pkg/app_service/v1"
 	"bytetrade.io/web3os/bfl/pkg/constants"
+	"bytetrade.io/web3os/bfl/pkg/spaceaccount"
 	"bytetrade.io/web3os/bfl/pkg/userenv"
 	"bytetrade.io/web3os/bfl/pkg/utils"
 	"bytetrade.io/web3os/bfl/pkg/utils/certmanager"
@@ -384,7 +385,7 @@ func (h *Handler) handleUpdateExternalNetworkSwitch(req *restful.Request, resp *
 
 	terminusName := userOp.GetUserAnnotation(user, constants.UserAnnotationTerminusNameKey)
 	// validate the integration account is available before updating spec.
-	if _, err := external_network.GetIntegrationAccount(ctx, user.Name, terminusName); err != nil {
+	if _, err := spaceaccount.Get(ctx, user.Name, terminusName); err != nil {
 		response.HandleError(resp, errors.Wrap(err, "failed to retrieve integration account token"))
 		return
 	}

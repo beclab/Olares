@@ -20,6 +20,7 @@ import (
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook/clicredential"
+	"github.com/beclab/Olares/framework/app-service/pkg/webhook/integrationtoken"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	wfv1alpha1 "github.com/argoproj/argo-workflows/v3/pkg/apis/workflow/v1alpha1"
@@ -1040,7 +1041,8 @@ func (h *Handler) handleCliCredentialMutate(ctx context.Context, req *admissionv
 }
 
 // cliCredentialInject mounts the long-lived Olares credential for apps that
-// declared permission.loginOlaresCLI. It is a separate admission path from
+// declared permission.loginOlaresCLI, and the integration token for apps that
+// declared permission.credentials. It is a separate admission path from
 // runAsUserInject: an app can ask for the credential without running as
 // uid 1000, and the other way around.
 func (h *Handler) cliCredentialInject(pod *corev1.Pod, namespace string) (*corev1.Pod, error) {
@@ -1060,7 +1062,13 @@ func (h *Handler) cliCredentialInject(pod *corev1.Pod, namespace string) (*corev
 		klog.Errorf("clicredential: resolve app config for namespace=%s err=%v", namespace, err)
 		return nil, err
 	}
-	if cfg == nil || !cfg.LoginOlaresCLI {
+	if cfg == nil {
+		return pod, nil
+	}
+	if len(cfg.Credentials) > 0 && cfg.ServiceAccountName != nil && pod.Spec.ServiceAccountName == *cfg.ServiceAccountName {
+		integrationtoken.Inject(pod)
+	}
+	if !cfg.LoginOlaresCLI {
 		return pod, nil
 	}
 

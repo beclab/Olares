@@ -5,7 +5,6 @@ import "k8s.io/client-go/dynamic"
 type controllers struct {
 	workspaceController
 	secretController
-	authController
 	adminController
 }
 

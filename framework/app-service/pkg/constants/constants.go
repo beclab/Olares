@@ -207,6 +207,8 @@ const (
 	OIDCSecret = "oidc-secret"
 
 	AppMarketSourceKey = "bytetrade.io/market-source"
+	// OfficialMarketSource is the source ID Market assigns to the official index.
+	OfficialMarketSource = "market.olares"
 
 	// AppChartOwnerKey records the user who uploaded the chart the app was
 	// installed from. It is only meaningful for uploaded (non-market) apps;

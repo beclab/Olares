@@ -31,14 +31,22 @@ type tokenClaims struct {
 }
 
 type SubjectKey struct{}
-type IntegrationReadKey struct{}
+type LegacyOnlyKey struct{}
 type RemovalKey struct{}
 
-// IntegrationAccount matches the same key format for list and retrieve.
-func IntegrationAccount(name string) bool {
-	key, ok := strings.CutPrefix(name, "integration-account:")
-	provider, account, _ := strings.Cut(key, ":")
-	return ok && provider != "" && account != ""
+// IntegrationWorkspace holds the records of the credential service.
+const IntegrationWorkspace = "integration"
+
+// LegacyCredential matches the accounts, cookies and split refresh credentials
+// that used to be kept next to unrelated settings. Some of them have no
+// account name.
+func LegacyCredential(name string) bool {
+	for _, prefix := range []string{"integration-account:", "cookie:", "drive-pkce:"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok {
+			return rest != "" && rest[0] != ':'
+		}
+	}
+	return false
 }
 
 var errPending = errors.New("vault account pending")
@@ -199,7 +207,7 @@ func (t *tokenIssuer) getUserFromInfisicalPostgres(ctx context.Context, email st
 		if subject == nil || subject.UID == "" || subject.DeletionTimestamp != nil || subject.Spec.Email != email {
 			return nil, nil, ErrOwnership
 		}
-		if err := pg.Enroll(ctx, string(subject.UID), subject.Name, email, userEnc.UserID, subject.CreationTimestamp.Time); err != nil {
+		if err := pg.Enroll(ctx, string(subject.UID), subject.Name, email, userEnc.UserID); err != nil {
 			return nil, nil, err
 		}
 	}

@@ -26,6 +26,22 @@ List external integration accounts, add S3 or Tencent COS accounts, and remove e
 | `accounts add awss3 [flags]` | normal | AWS S3 / S3-compatible |
 | `accounts add tencent [flags]` | normal | Tencent COS |
 | `accounts delete <type> [name]` | normal | `name` optional for single-tenant types |
+| `credentials list [--kind] [--site]` | owner | Accounts and site cookies with their ids, never secret values |
+| `credentials delete <id>` | owner | One account, or one cookie account of a site |
+| `credentials set-default <id>` | owner | The cookie account used when a service names none |
+| `credentials set-readers <id> [--only <service>]... [--none]` | owner | Which services may read one cookie account |
+| `grants list` | owner | What each system service may read |
+| `grants set <service> (--scope <scope>... \| --none)` | owner | Replaces the service's scopes |
+| `grants reset <service>` | owner | Restores everything the service is allowed to read |
+
+## Accounts, cookies and grants
+
+- Needs an Olares release with the credential center. On an older one these verbs fail with 404; use `accounts` instead.
+- `grants set` replaces the whole list. Run `grants list` first and pass every scope that should stay.
+- Scopes: `provider:<name>`, `credential:<id>`, `cookie:*`, `cookie:<site>`. For a site with several cookie accounts, `credential:<id>` picks the one the service uses.
+- Turning a service off breaks the feature behind it: cloud drives in Files, cloud drive search, backups, downloads that need a login, or changing how Olares is reached from the internet. Tell the user which one before running `--none`.
+- A `needs_reauth` status means the user must add the account again in LarePass.
+- Importing cookies stays in Settings and the browser extension.
 
 ## `accounts add awss3`
 

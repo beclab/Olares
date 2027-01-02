@@ -59,7 +59,7 @@ type ApplicationReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
-	AppClientset *versioned.Clientset
+	AppClientset versioned.Interface
 	Kubeconfig   *rest.Config
 }
 
@@ -148,6 +148,7 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
+	var result ctrl.Result
 	for name, validAppObject := range validAppObjects {
 		app, err := r.AppClientset.AppV1alpha1().Applications().Get(ctx, fmtAppName(name, req.Namespace), metav1.GetOptions{})
 		klog.Infof("get app err=%v, validateAPpis nil %v,app=%v", err, validAppObject == nil, fmtAppName(name, req.Namespace))
@@ -168,6 +169,13 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			} // end if error
 
 			ctrl.Log.Info("Application update", "name", app.Name, "spec.name", app.Spec.Name, "spec.owner", app.Spec.Owner)
+			pending, err := r.syncCredentials(ctx, app)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if pending {
+				result.RequeueAfter = 10 * time.Second
+			}
 			err = r.updateApplication(ctx, req, validAppObject, app, name)
 			if err != nil {
 				return ctrl.Result{Requeue: true}, err
@@ -195,7 +203,7 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			}
 		}
 	}
-	return ctrl.Result{}, nil
+	return result, nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -221,6 +229,29 @@ func (r *ApplicationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			}),
 	))
 
+	if err != nil {
+		return err
+	}
+
+	// An upgrade can change the declared credentials without touching the workload.
+	err = c.Watch(source.Kind(
+		mgr.GetCache(),
+		&appv1alpha1.ApplicationManager{},
+		handler.TypedEnqueueRequestsFromMapFunc(
+			func(ctx context.Context, am *appv1alpha1.ApplicationManager) []reconcile.Request {
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{
+					Name:      am.Spec.AppName,
+					Namespace: am.Spec.AppNamespace}},
+				}
+			}),
+		predicate.TypedFuncs[*appv1alpha1.ApplicationManager]{
+			CreateFunc: func(event.TypedCreateEvent[*appv1alpha1.ApplicationManager]) bool { return false },
+			DeleteFunc: func(event.TypedDeleteEvent[*appv1alpha1.ApplicationManager]) bool { return false },
+			UpdateFunc: func(e event.TypedUpdateEvent[*appv1alpha1.ApplicationManager]) bool {
+				return e.ObjectOld.Spec.Config != e.ObjectNew.Spec.Config
+			},
+		},
+	))
 	if err != nil {
 		return err
 	}
@@ -346,6 +377,11 @@ func (r *ApplicationReconciler) createApplication(ctx context.Context, req ctrl.
 		klog.Warningf("apply gateway route-mode for new app %s err=%v", name, err)
 	}
 	if err := r.bindAccessAccount(ctx, deployment, newapp.Annotations); err != nil {
+		return err
+	}
+	// A CR without a declaration means the app no longer asks, which takes back
+	// what the user granted. A rebuilt CR must therefore carry it from the start.
+	if newapp.Spec.Credentials, _, err = r.declaredCredentials(ctx, newapp); err != nil {
 		return err
 	}
 	app, err := r.AppClientset.AppV1alpha1().Applications().Create(ctx, newapp, metav1.CreateOptions{})
@@ -483,6 +519,7 @@ func (r *ApplicationReconciler) updateApplication(ctx context.Context, req ctrl.
 	// Preserve callee / intent / explicit decide already stored on the Application CR.
 	if app.Spec.Settings != nil {
 		for _, k := range []string{
+			meshinagent.SettingOptOutMesh,
 			meshinagent.SettingSharedAppDeps,
 			meshinagent.SettingClusterAppRef,
 			meshinagent.SettingAppRef,

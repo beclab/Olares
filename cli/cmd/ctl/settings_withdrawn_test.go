@@ -52,6 +52,8 @@ func TestRetainedCommandsRemainRegistered(t *testing.T) {
 		"settings backup plans list", "settings backup snapshots list",
 		"settings integration accounts list", "settings integration accounts list-by-type",
 		"settings integration accounts add awss3", "settings integration accounts delete",
+		"settings integration credentials list", "settings integration credentials set-readers",
+		"settings integration grants list", "settings integration grants set",
 		"settings advanced env system set", "settings advanced env user set",
 		"cluster middleware list",
 		"settings apps domain get", "settings apps domain list",

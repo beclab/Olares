@@ -24,10 +24,12 @@ rules:
 - apiGroups: ["app.bytetrade.io"]
   resources: ["applications"]
   verbs: ["get"]
+- apiGroups: ["iam.kubesphere.io"]
+  resources: ["users"]
+  verbs: ["get", "list"]
 - apiGroups:
   - "*"
   resources:
-  - secrets
   - applicationpermissions
   verbs:
   - get
@@ -58,18 +60,20 @@ roleRef:
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: {{ $namespace }}:vault-ro-user-rb
+kind: Role
+metadata: {name: vault-secrets, namespace: {{ $namespace }}}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [infisical-postgres, infisical-backend]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: vault-secrets, namespace: {{ $namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: vault-secrets}
 subjects:
-  - kind: ServiceAccount
-    namespace: {{ $namespace }}
-    name: infisical-sa
-roleRef:
-  kind: ClusterRole
-  name: tapr-images-role
-  apiGroup: rbac.authorization.k8s.io
-
+  - {kind: ServiceAccount, name: infisical-sa, namespace: {{ $namespace }}}
 ---
 apiVersion: v1
 kind: Secret
@@ -258,7 +262,7 @@ spec:
           subPath: nginx.conf
 
       - name: tapr-sidecar
-        image: beclab/secret-vault:1.12.9-mesh-3ded6a558
+        image: beclab/secret-vault:1.12.9-39859d2f7
         imagePullPolicy: IfNotPresent
         ports:
         - name: sidecar
@@ -340,7 +344,7 @@ data:
   SECRET_KEY: {{ $backend_secret.data.SECRET_KEY }}
 {{ else -}}
 stringData:
-  ENCRYPTION_KEY: "b318446cc6cd8ac7159ccc8245b32be5"
+  ENCRYPTION_KEY: {{ randAlphaNum 32 | sha256sum | trunc 32 | quote }}
   #INVITE_ONLY_SIGNUP: ""
   JWT_AUTH_SECRET: {{ randAlphaNum 32 | lower }}
   JWT_MFA_SECRET: {{ randAlphaNum 32 | lower }}
@@ -391,20 +395,6 @@ data:
                 proxy_set_header X-NginX-Proxy true;
 
                 proxy_pass http://localhost:4000; # for backend
-                proxy_redirect off;
-
-                # proxy_cookie_path / "/; secure; HttpOnly; SameSite=strict";
-                proxy_cookie_path / "/; HttpOnly; SameSite=strict";
-            }
-
-            location /tapr {
-                proxy_set_header X-Real-RIP $remote_addr;
-                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-
-                proxy_set_header Host $http_host;
-                proxy_set_header X-NginX-Proxy true;
-
-                proxy_pass http://localhost:8080; # for tapr
                 proxy_redirect off;
 
                 # proxy_cookie_path / "/; secure; HttpOnly; SameSite=strict";

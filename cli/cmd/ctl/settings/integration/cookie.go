@@ -20,7 +20,7 @@ import (
 //
 // Backed by user-service's /api/cookie/* (cookie.controller.ts), served on
 // the settings host. This is the same store the Settings SPA writes and
-// download-server reads through integration-provider, so a cookie imported
+// download-server reads, so a cookie imported
 // here is immediately usable by `knowledge download`.
 //
 //	GET  /api/cookie/all           → []DomainCookie          (list)

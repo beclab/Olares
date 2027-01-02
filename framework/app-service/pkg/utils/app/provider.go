@@ -92,12 +92,11 @@ func (c ProviderPermissionsConvertor) ToPermissionCfg(ctx context.Context, owner
 
 func (c ProviderPermissionsConvertor) findProviderInMarket(ctx context.Context, owner string, appName string, marksetSrouce string) (*appcfg.ApplicationConfig, error) {
 
-	const defaultMarketSource = "market.olares"
 	var marketSources []string
-	if marksetSrouce != "" && marksetSrouce != defaultMarketSource {
+	if marksetSrouce != "" && marksetSrouce != constants.OfficialMarketSource {
 		marketSources = append(marketSources, marksetSrouce)
 	}
-	marketSources = append(marketSources, defaultMarketSource)
+	marketSources = append(marketSources, constants.OfficialMarketSource)
 	klog.Info("try to find provider from market source, ", marketSources)
 
 	var appCfg *appcfg.ApplicationConfig

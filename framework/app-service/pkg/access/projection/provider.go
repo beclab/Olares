@@ -199,8 +199,8 @@ func (w Worker) tokenVerification(ctx context.Context, l Listener, nodes *core.N
 	return routes, nil
 }
 
-// Search3's clients send plain HTTP. Bind the two source queries to the
-// running Pods of this Helm deployment, never to the shared os-internal SA.
+// Search3's clients send plain HTTP past its proxy. Bind the two source
+// queries to the running Pods of this Helm deployment.
 // A missing or changing deployment withdraws only these two queries.
 func (w Worker) searchSources(ctx context.Context) ([]unstructured.Unstructured, error) {
 	const ns, name = "os-framework", "search3-sources"
@@ -210,7 +210,7 @@ func (w Worker) searchSources(ctx context.Context) ([]unstructured.Unstructured,
 		return nil, err
 	}
 	if err != nil || dep.UID == "" || dep.DeletionTimestamp != nil || !helmOwned(dep, ns, ns) ||
-		dep.Spec.Template.Labels["app"] != "search3" || dep.Spec.Template.Spec.ServiceAccountName != "os-internal" {
+		dep.Spec.Template.Labels["app"] != "search3" || dep.Spec.Template.Spec.ServiceAccountName != "search3" {
 		return nil, nil
 	}
 	pods, err := w.providerPods(ctx, ns, "search3")
@@ -222,7 +222,7 @@ func (w Worker) searchSources(ctx context.Context) ([]unstructured.Unstructured,
 		pod := &pods[i]
 		ref := meta.GetControllerOf(pod)
 		if pod.UID == "" || pod.DeletionTimestamp != nil || pod.Spec.HostNetwork || pod.Status.Phase != core.PodRunning ||
-			pod.Spec.ServiceAccountName != "os-internal" || ref == nil || ref.Kind != "ReplicaSet" || ref.UID == "" {
+			pod.Spec.ServiceAccountName != "search3" || ref == nil || ref.Kind != "ReplicaSet" || ref.UID == "" {
 			continue
 		}
 		rs, err := k.AppsV1().ReplicaSets(ns).Get(ctx, ref.Name, meta.GetOptions{})

@@ -13,6 +13,10 @@ rules:
   - apiGroups: [app.bytetrade.io]
     resources: [applications, applicationmanagers]
     verbs: [get]
+  # Applications that declare saved credentials may reach the protected receiver.
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications]
+    verbs: [list, watch]
   - apiGroups: [iam.kubesphere.io]
     resources: [users]
     verbs: [get, list]

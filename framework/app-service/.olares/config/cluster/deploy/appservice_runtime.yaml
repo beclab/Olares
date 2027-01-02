@@ -36,7 +36,7 @@ rules:
     verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
   - nonResourceURLs: ["/headscale/policy/self-mesh"]
     verbs: [get, update]
-  - nonResourceURLs: ["/olares/integration/native/tenant/*"]
+  - nonResourceURLs: ["/olares/integration/native/tenant/*", "/olares/integration/v2/*"]
     verbs: [post]
   # The release role can only be bound locally. Admission restricts the
   # subject and disallows cluster bindings and platform namespaces.

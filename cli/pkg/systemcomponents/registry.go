@@ -162,7 +162,7 @@ func osFramework() []Component {
 func osProtected() []Component {
 	return []Component{
 		{Namespace: NamespaceOsProtected, Kind: Deployment, Name: "infisical-deployment"},
-		{Namespace: NamespaceOsProtected, Kind: Deployment, Name: "integration"},
+		{Namespace: NamespaceOsProtected, Kind: Deployment, Name: "integration-api"},
 	}
 }
 

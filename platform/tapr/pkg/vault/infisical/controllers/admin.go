@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"bytetrade.io/web3os/tapr/pkg/constants"
 	"bytetrade.io/web3os/tapr/pkg/vault/infisical"
@@ -115,7 +116,7 @@ func (a *adminController) ListAppSecret(c *fiber.Ctx) error {
 			continue
 		}
 
-		workspaceSecrets, err := a.Clientset().ListSecretInWorkspace(token.(string), w.workspaceId, w.projectKey, DefaulSecretEnv)
+		workspaceSecrets, err := a.Clientset().ListSecretInWorkspace(token.(string), w.workspaceId, w.projectKey, DefaulSecretEnv, false)
 		if err != nil {
 			return c.JSON(fiber.Map{
 				"code":    http.StatusInternalServerError,
@@ -336,6 +337,12 @@ func (a *adminController) UpdateAppSecret(c *fiber.Ctx) error {
 	})
 }
 
+// An application names its workspace in its own permission request, so it must
+// not be able to name the one that holds user credentials.
+func reservedWorkspace(name string) bool {
+	return name == infisical.IntegrationWorkspace || strings.HasPrefix(name, infisical.IntegrationWorkspace+"-")
+}
+
 func (a *adminController) getAppSecretWorkspaces(ctx context.Context,
 	token, orgId, userPrivateKey, username, appName string) ([]*struct{ workspaceName, workspaceId, projectKey string }, error) {
 	namespace := fmt.Sprintf("user-system-%s", username)
@@ -369,7 +376,7 @@ func (a *adminController) getAppSecretWorkspaces(ctx context.Context,
 					if len(pr.Ops) > 0 {
 						// assume one workspace per app
 						op := DecodeOps(pr.Ops[0])
-						if workspaceName, ok := op.Params["workspace"]; ok {
+						if workspaceName, ok := op.Params["workspace"]; ok && !reservedWorkspace(workspaceName) {
 							userWorkspace := UserWorkspaceName(workspaceName, username)
 							w := &struct {
 								workspaceName string

@@ -17,6 +17,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
@@ -226,14 +227,41 @@ func (c *Controller) runtimeTenants(ctx context.Context, visit func(string, stri
 	return nil
 }
 
+// credentialRequesters maps the namespace of every application that declares
+// saved credentials. Only app-service can write that declaration.
+func (c *Controller) credentialRequesters(ctx context.Context) (map[string]*app.Application, error) {
+	var list app.ApplicationList
+	if err := c.List(ctx, &list); err != nil {
+		return nil, err
+	}
+	out := map[string]*app.Application{}
+	for i := range list.Items {
+		a := &list.Items[i]
+		if a.DeletionTimestamp == nil && a.Spec.Credentials != nil && len(a.Spec.Credentials.Requests) > 0 {
+			out[a.Spec.Namespace] = a
+		}
+	}
+	return out, nil
+}
+
 func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target string) error {
 	if err := c.runtimeTenants(ctx, func(name, owner string, tenant projection.Tenant) {
 		inv.Dependencies = append(inv.Dependencies, Source{name, owner, tenant.UID, network.BaselineServices(target, name)})
 	}); err != nil {
 		return err
 	}
-	if target == "os-protected" || target == "os-network" {
+	if target == "os-network" {
 		return nil
+	}
+	var requesters map[string]*app.Application
+	if target == "os-protected" {
+		if c.reader == nil {
+			return nil
+		}
+		var err error
+		if requesters, err = c.credentialRequesters(ctx); err != nil || len(requesters) == 0 {
+			return err
+		}
 	}
 	var workloads core.ConfigMapList
 	if err := c.List(ctx, &workloads, client.InNamespace(Control), client.HasLabels{workloadKey}); err != nil {
@@ -281,6 +309,13 @@ func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target 
 		case "os-platform":
 			if name == "user-system-"+v.Owner {
 				grants = []string{"jfsnotify-kvrocks"}
+			}
+		case "os-protected":
+			if a := requesters[name]; a != nil && a.Spec.Name == ns.Labels[constants.ApplicationNameLabel] && a.Spec.Credentials.Owner == v.Owner {
+				grants = []string{"integration-app"}
+				if ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue {
+					grants = []string{"integration-shared"}
+				}
 			}
 		}
 		if len(grants) > 0 {

@@ -89,29 +89,6 @@ rules:
   - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: download-token
-  namespace: {{ .Release.Namespace }}
-rules:
-  - apiGroups: [""]
-    resources: [serviceaccounts/token]
-    resourceNames: [download-cluster-view]
-    verbs: [create]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: download-token
-  namespace: {{ .Release.Namespace }}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: download-token}
-subjects:
-  - kind: ServiceAccount
-    name: download-cluster-view
-    namespace: {{ .Release.Namespace }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: namespace-download-binding
@@ -182,7 +159,7 @@ spec:
             memory: 300Mi
             
       - name: download-server
-        image: "beclab/download-server:v1.0.26"
+        image: "beclab/download-server:v1.0.27"
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000
@@ -192,14 +169,10 @@ spec:
         env:
         - name: DEBUG
           value: "false"
-        - name: SA_TOKEN_NAMESPACE
-          value: {{ .Release.Namespace }}
-        - name: SA_TOKEN_NAME
-          value: download-cluster-view
         - name: YTDLP_SERVER_URL
           value: http://ytdlp-svc.ytdlpv3-shared:3082
-        - name: INTEGRATION_PROVIDER_URL
-          value: http://integration-provider-svc.os-protected:28080
+        - name: INTEGRATION_URL
+          value: http://integration-api.os-protected:8090
         - name: ARIA2_RPC_URL
           value: http://127.0.0.1:6800/jsonrpc
         - name: PG_USERNAME
@@ -250,6 +223,9 @@ spec:
           mountPath: /app/ytdlp/downloads
         - name: common-data
           mountPath: /appcommon
+        - name: integration-token
+          mountPath: /var/run/secrets/olares-integration
+          readOnly: true
         ports:
         - containerPort: 8080
         resources:
@@ -261,6 +237,13 @@ spec:
             memory: 2000Mi
 
       volumes:
+      - name: integration-token
+        projected:
+          sources:
+            - serviceAccountToken:
+                audience: olares-integration
+                expirationSeconds: 600
+                path: token
       - name: config-dir
         hostPath: 
           type: DirectoryOrCreate
@@ -294,17 +277,3 @@ spec:
       protocol: TCP
       port: 6800
       targetPort: 6800
-    
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: backend:{{ .Release.Namespace }}:download-server:integration-provider-svc
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: backend:integration-provider-svc-cookie
-subjects:
-  - kind: ServiceAccount
-    name: download-cluster-view
-    namespace: {{ .Release.Namespace }}

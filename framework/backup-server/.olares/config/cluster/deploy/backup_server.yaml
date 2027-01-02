@@ -1,6 +1,6 @@
 
 
-{{ $backupVersion := "0.3.76-mesh-a3268d34c" }}
+{{ $backupVersion := "0.3.77" }}
 {{ $backup_server_rootpath := printf "%s%s" .Values.rootPath "/rootfs/backup-server" }}
 
 {{- $backup_nats_secret := (lookup "v1" "Secret" .Release.Namespace "backup-nats-secret") -}}
@@ -51,20 +51,6 @@ metadata:
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: backend:{{ .Release.Namespace }}:backup:integration-provider-svc
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: backend:integration-provider-svc-account
-subjects:
-  - kind: ServiceAccount
-    name: backup-cluster-view
-    namespace: {{ .Release.Namespace }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: backend:framework:backup-provider
@@ -85,12 +71,6 @@ rules:
     verbs:
       - list
       - watch
-  - apiGroups:
-      - "*"
-    resources:
-      - serviceaccounts/token
-    verbs:
-      - create
   - apiGroups:
       - "*"
     resources:
@@ -149,6 +129,13 @@ spec:
               - key: node-role.kubernetes.io/control-plane
                 operator: Exists
       volumes:
+      - name: integration-token
+        projected:
+          sources:
+            - serviceAccountToken:
+                audience: olares-integration
+                expirationSeconds: 600
+                path: token
       - name: dbdata
         hostPath:
           type: DirectoryOrCreate
@@ -224,6 +211,9 @@ spec:
         - containerPort: 8082
           protocol: TCP
         volumeMounts:
+        - name: integration-token
+          mountPath: /var/run/secrets/olares-integration
+          readOnly: true
         - mountPath: /rootfs
           name: rootfs
         - mountPath: /appcache
@@ -280,6 +270,9 @@ spec:
         - containerPort: 8081
           protocol: TCP
         volumeMounts:
+        - name: integration-token
+          mountPath: /var/run/secrets/olares-integration
+          readOnly: true
         - mountPath: /rootfs
           name: rootfs
         - mountPath: /appcache

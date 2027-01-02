@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"io"
 )
 
@@ -51,6 +52,11 @@ func Decrypt(ciphertext, iv, tag, secret string) (string, error) {
 	aesgcm, err := cipher.NewGCMWithNonceSize(block, BLOCK_SIZE_BYTES)
 	if err != nil {
 		return "", err
+	}
+
+	// Open panics on any other length.
+	if len(nonce) != BLOCK_SIZE_BYTES {
+		return "", errors.New("invalid nonce length")
 	}
 
 	cipherIn, err := base64.StdEncoding.DecodeString(ciphertext)

@@ -171,6 +171,10 @@ type ApplicationConfig struct {
 
 	// UserDirectory mirrors permission.userDirectory in OlaresManifest.yaml.
 	UserDirectory bool
+
+	// Credentials holds the validated permission.credentials requests, with
+	// reasons keyed by locale.
+	Credentials []CredentialRequest `json:",omitempty"`
 }
 
 func (c *ApplicationConfig) IsMiddleware() bool {

@@ -92,6 +92,54 @@ spec:
                   - workload
                   type: object
                 type: array
+              credentials:
+                description: |-
+                  Credentials records what the installed manifest asks to read. Only
+                  app-service writes it.
+                properties:
+                  installation:
+                    description: |-
+                      Installation is the UID of the app's namespace. It survives upgrades and
+                      restarts but not a reinstall, so a consent given earlier can be told apart.
+                    type: string
+                  owner:
+                    description: |-
+                      Owner is the installing user from the install record. Unlike spec.owner
+                      it does not come from labels the app can edit.
+                    type: string
+                  requests:
+                    items:
+                      properties:
+                        kind:
+                          type: string
+                        name:
+                          type: string
+                        reason:
+                          additionalProperties:
+                            type: string
+                          description: Reason is keyed by locale.
+                          type: object
+                        sites:
+                          items:
+                            type: string
+                          type: array
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    type: array
+                  serviceAccount:
+                    type: string
+                  shared:
+                    description: Shared means one instance serves every user, so each
+                      read names a user.
+                    type: boolean
+                required:
+                - installation
+                - owner
+                - requests
+                - serviceAccount
+                type: object
               deployment:
                 description: the deployment of the application
                 type: string

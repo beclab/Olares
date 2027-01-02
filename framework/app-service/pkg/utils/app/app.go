@@ -1211,6 +1211,14 @@ func getAppConfigFromConfigurationFile(opt *ConfigOptions, chartPath string) (*a
 	if err != nil {
 		return app, chart, err
 	}
+	if app.Credentials, err = credentialRequests(chartPath, cfg); err != nil {
+		return nil, chart, err
+	}
+	// Shared apps may act for every user, so only the official index can
+	// deliver one that reads credentials.
+	if len(app.Credentials) > 0 && app.IsShared() && opt.MarketSource != constants.OfficialMarketSource {
+		return nil, chart, fmt.Errorf("shared app %s requests saved credentials and must be installed from the official market", app.AppName)
+	}
 	// The pinned manifest module predates permission.userDirectory. Decode the
 	// new field from modern manifests until the API upgrade lands. Legacy
 	// template manifests are already handled by OAC.

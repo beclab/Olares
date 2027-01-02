@@ -82,7 +82,10 @@ func (s *secretController) CreateSecret(c *fiber.Ctx) error {
 		})
 	}
 
-	return nil
+	return c.JSON(fiber.Map{
+		"code":    StatusOK,
+		"message": "create secret succeed",
+	})
 }
 
 func (s *secretController) RetrieveSecret(c *fiber.Ctx) error {
@@ -162,7 +165,10 @@ func (s *secretController) ListSecret(c *fiber.Ctx) error {
 	}
 
 	body := c.Request().Body()
-	var secret Secret
+	var secret struct {
+		Secret
+		Include string `json:"include"`
+	}
 	err := json.Unmarshal(body, &secret)
 	if err != nil {
 		klog.Error("decode request error: ", err)
@@ -210,7 +216,7 @@ func (s *secretController) ListSecret(c *fiber.Ctx) error {
 	}
 
 	list, err := s.Clientset().ListSecretInWorkspace(token.(string), workspaceId, projectKey,
-		secret.Environment)
+		secret.Environment, secret.Include == IncludeUnreadable)
 	if err != nil {
 		return c.JSON(fiber.Map{
 			"code":    http.StatusInternalServerError,
@@ -218,7 +224,7 @@ func (s *secretController) ListSecret(c *fiber.Ctx) error {
 		})
 	}
 
-	resData = visibleSecrets(list, secret.Environment, c.Locals(infisical.IntegrationReadKey{}) == true)
+	resData = visibleSecrets(list, secret.Environment, c.Locals(infisical.LegacyOnlyKey{}) == true)
 
 	return c.JSON(fiber.Map{
 		"code":    StatusOK,
@@ -227,16 +233,17 @@ func (s *secretController) ListSecret(c *fiber.Ctx) error {
 	})
 }
 
-func visibleSecrets(list []*struct{ name, value string }, env string, accountsOnly bool) []*Secret {
+func visibleSecrets(list []plainSecret, env string, legacyOnly bool) []*Secret {
 	resData := []*Secret{}
 	for _, nv := range list {
-		if accountsOnly && !infisical.IntegrationAccount(nv.name) {
+		if legacyOnly && !infisical.LegacyCredential(nv.name) && !(nv.unreadable && nv.name == "") {
 			continue
 		}
 		resData = append(resData, &Secret{
 			Environment: env,
 			Name:        nv.name,
 			Value:       nv.value,
+			Unreadable:  nv.unreadable,
 		})
 	}
 	return resData
@@ -491,7 +498,9 @@ func (s *secretClient) GetSecretInWorkspace(token, workspaceId, projectKey, env,
 	return
 }
 
-func (s *secretClient) ListSecretInWorkspace(token, workspaceId, projectKey, env string) (secrets []*struct{ name, value string }, err error) {
+// ListSecretInWorkspace fails as a whole if one entry cannot be decrypted,
+// unless the caller asks for such entries to be reported.
+func (s *secretClient) ListSecretInWorkspace(token, workspaceId, projectKey, env string, includeUnreadable bool) (secrets []plainSecret, err error) {
 	url := infisical.InfisicalAddr + "/api/v3/secrets/"
 	if env == "" {
 		env = DefaulSecretEnv
@@ -521,40 +530,33 @@ func (s *secretClient) ListSecretInWorkspace(token, workspaceId, projectKey, env
 	resultList := resp.Result().(*map[string][]*fiber.Map)
 
 	for _, result := range (*resultList)["secrets"] {
-		valueOf := func(k string) string {
-			if v, ok := (*result)[k]; !ok {
-				return ""
-			} else {
-				return v.(string)
+		decrypt := func(field string) (string, error) {
+			valueOf := func(part string) string {
+				v, _ := (*result)[field+part].(string)
+				return v
+			}
+			return infisical_crypto.Decrypt(valueOf("Ciphertext"), valueOf("IV"), valueOf("Tag"), projectKey)
+		}
+
+		name, err := decrypt("secretKey")
+		if err != nil {
+			klog.Error("decrypt secret key error, ", err)
+			if !includeUnreadable {
+				return nil, err
+			}
+			secrets = append(secrets, plainSecret{unreadable: true})
+			continue
+		}
+
+		value, err := decrypt("secretValue")
+		if err != nil {
+			klog.Error("decrypt secret value error, ", err)
+			if !includeUnreadable {
+				return nil, err
 			}
 		}
 
-		name, err := infisical_crypto.Decrypt(
-			valueOf("secretKeyCiphertext"),
-			valueOf("secretKeyIV"),
-			valueOf("secretKeyTag"),
-			projectKey,
-		)
-		if err != nil {
-			klog.Error("decrypt secret key error, ", err)
-			return nil, err
-		}
-
-		value, err := infisical_crypto.Decrypt(
-			valueOf("secretValueCiphertext"),
-			valueOf("secretValueIV"),
-			valueOf("secretValueTag"),
-			projectKey,
-		)
-		if err != nil {
-			klog.Error("decrypt secret key error, ", err)
-			return nil, err
-		}
-
-		secrets = append(secrets, &struct {
-			name  string
-			value string
-		}{name, value})
+		secrets = append(secrets, plainSecret{name: name, value: value, unreadable: err != nil})
 	}
 
 	return
