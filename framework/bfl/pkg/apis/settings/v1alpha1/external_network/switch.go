@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"strings"
 	"time"
 
 	"bytetrade.io/web3os/bfl/pkg/apiserver/runtime"
@@ -18,7 +16,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 	apply "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -144,69 +141,6 @@ func updateSwitch(ctx context.Context, kube kubernetes.Interface, mutate func(*S
 		return err
 	})
 	return cfg, err
-}
-
-type IntegrationAccount struct {
-	AccessToken string
-	UserID      string
-	RawData     any
-}
-
-type settingsRetrieveAccountResponse struct {
-	Code    int `json:"code"`
-	Message any `json:"message"`
-	Data    *struct {
-		Name    string `json:"name"`
-		Type    string `json:"type"`
-		RawData struct {
-			RefreshToken string `json:"refresh_token"`
-			AccessToken  string `json:"access_token"`
-			ExpiresIn    int64  `json:"expires_in"`
-			ExpiresAt    int64  `json:"expires_at"`
-			UserID       string `json:"userid"`
-			Available    bool   `json:"available"`
-			CreateAt     int64  `json:"create_at"`
-		} `json:"raw_data"`
-	} `json:"data"`
-}
-
-const accountToken = "/var/run/secrets/olares-integration/token"
-
-var accountClient = resty.NewWithClient(&http.Client{Transport: &http.Transport{IdleConnTimeout: 90 * time.Second}, Timeout: 15 * time.Second}).SetRedirectPolicy(resty.NoRedirectPolicy())
-
-// Read the projected credential for every request so rotation does not require
-// restarting BFL. A failed native request must never mint a tenant token.
-func GetIntegrationAccount(ctx context.Context, ownerUsername, terminusName string) (*IntegrationAccount, error) {
-	return getAccount(ctx, ownerUsername, terminusName, accountToken, accountClient)
-}
-
-func getAccount(ctx context.Context, owner, name, tokenFile string, client *resty.Client) (*IntegrationAccount, error) {
-	if len(validation.IsDNS1123Label(owner)) != 0 || len(owner) > 51 || name == "" || len(name) > 512 || strings.ContainsAny(name, "\x00\r\n") {
-		return nil, errors.New("invalid owner or space account")
-	}
-	raw, err := os.ReadFile(tokenFile)
-	token := string(raw)
-	if os.Getenv("TRAFFIC_INTEGRATION_NATIVE") != "true" || err != nil || token == "" || strings.ContainsAny(token, " \t\r\n,") {
-		return nil, errors.New("integration credential unavailable")
-	}
-	endpoint := "http://integration-api.os-protected:8090/native/tenant/" + owner + "/space-account"
-	req := client.R().SetContext(ctx).SetHeader("l5d-require-id", "integration.os-protected.serviceaccount.identity.os-mesh.cluster.local")
-	var out settingsRetrieveAccountResponse
-	r, err := req.SetAuthToken(token).SetBody(map[string]string{"name": name}).SetResult(&out).Post(endpoint)
-	if err != nil {
-		return nil, errors.New("space account receiver unavailable")
-	}
-	if r.StatusCode() != http.StatusOK || out.Code != 0 || out.Data == nil {
-		return nil, fmt.Errorf("space account lookup failed (HTTP %d)", r.StatusCode())
-	}
-	if out.Data.RawData.AccessToken == "" || out.Data.RawData.UserID == "" {
-		return nil, fmt.Errorf("settings retrieve account: missing access_token/userid")
-	}
-	return &IntegrationAccount{
-		AccessToken: out.Data.RawData.AccessToken,
-		UserID:      out.Data.RawData.UserID,
-		RawData:     out.Data.RawData,
-	}, nil
 }
 
 type PublicDNSDeleteResponse struct {

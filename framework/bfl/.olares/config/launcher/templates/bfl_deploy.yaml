@@ -438,24 +438,27 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: backup-password-token}
 subjects:
   - {kind: ServiceAccount, name: backup-cluster-view, namespace: os-framework}
-{{- range $operation, $reader := dict "space-account" "bytetrade-controller" "backup-password" "backup-password-reader" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata: {name: "{{ $.Release.Namespace }}:{{ $operation }}"}
+metadata: {name: "{{ .Release.Namespace }}:backup-password"}
 rules:
-  - nonResourceURLs: ["/olares/integration/native/tenant/{{ $.Values.bfl.username }}/{{ $operation }}"]
+  - nonResourceURLs: ["/olares/integration/native/tenant/{{ .Values.bfl.username }}/backup-password"]
     verbs: [post]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata: {name: "{{ $.Release.Namespace }}:{{ $operation }}"}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "{{ $.Release.Namespace }}:{{ $operation }}"}
+metadata: {name: "{{ .Release.Namespace }}:backup-password"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "{{ .Release.Namespace }}:backup-password"}
 subjects:
-  - kind: ServiceAccount
-    name: {{ $reader }}
-    namespace: {{ $.Release.Namespace }}
-{{- end }}
+  - {kind: ServiceAccount, name: backup-password-reader, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "{{ .Release.Namespace }}:credentials-read"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-integration-credentials-read}
+subjects:
+  - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ .Release.Namespace }}}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -618,8 +621,6 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.labels['linkerd.io/control-plane-ns']
-        - name: TRAFFIC_INTEGRATION_NATIVE
-          value: "true"
         {{- if $proxy }}
         - name: TRAFFIC_ENTRY_DEPLOYMENT_UID
           value: {{ required "missing L4 deployment UID" $proxy.metadata.uid | quote }}
@@ -644,7 +645,7 @@ spec:
         projected:
           sources:
             - serviceAccountToken:
-                audience: olares-integration-space-account
+                audience: olares-integration
                 expirationSeconds: 600
                 path: token
       - name: ngxlog

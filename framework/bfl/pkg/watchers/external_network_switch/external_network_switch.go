@@ -11,6 +11,7 @@ import (
 	external_network "bytetrade.io/web3os/bfl/pkg/apis/settings/v1alpha1/external_network"
 	"bytetrade.io/web3os/bfl/pkg/apiserver/runtime"
 	"bytetrade.io/web3os/bfl/pkg/constants"
+	"bytetrade.io/web3os/bfl/pkg/spaceaccount"
 	"bytetrade.io/web3os/bfl/pkg/watchers"
 
 	corev1 "k8s.io/api/core/v1"
@@ -137,7 +138,7 @@ func (s *Subscriber) reconcile(ctx context.Context, cfg *external_network.Switch
 		return errors.New("external network switch requires the active owner")
 	}
 	terminusName := userOp.GetUserAnnotation(ownerUser, constants.UserAnnotationTerminusNameKey)
-	acc, err := external_network.GetIntegrationAccount(ctx, ownerUser.Name, terminusName)
+	acc, err := spaceaccount.Get(ctx, ownerUser.Name, terminusName)
 	if err != nil {
 		klog.Errorf("external network switch: get integration account error: %v", err)
 		return err
