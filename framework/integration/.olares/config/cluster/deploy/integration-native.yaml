@@ -39,6 +39,10 @@ rules:
   - apiGroups: ["iam.kubesphere.io"]
     resources: [users]
     verbs: [get, list, watch]
+  # Which saved credentials each application asks for.
+  - apiGroups: ["app.bytetrade.io"]
+    resources: [applications]
+    verbs: [get, list, watch]
   # Finds desktop Pods that still renew the old records.
   - apiGroups: [""]
     resources: [pods]
